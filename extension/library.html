@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en" class="studio">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recordings · Offview Studio</title>
+<link rel="icon" href="icons/icon-32.png">
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/base.css">
+<link rel="stylesheet" href="ui/shell.css">
+<link rel="stylesheet" href="library.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to recordings</a>
+<header class="appbar shell lb-bar" data-shell="recordings">
+  <div class="shell-lead"></div>
+  <div class="shell-ctx">
+    <div class="search lb-search" role="search">
+      <span id="search-ic"></span>
+      <input class="input" id="q" type="search" placeholder="Search recordings, sites, files, commands…" aria-label="Search recordings" autocomplete="off" spellcheck="false" maxlength="512">
+      <kbd class="kbd lb-slash" aria-hidden="true">/</kbd>
+      <button class="btn btn-ghost btn-icon" id="q-clear" type="button" data-act="clear" aria-label="Clear search"></button>
+    </div>
+  </div>
+  <div class="shell-actions">
+    <button class="btn btn-primary" type="button" id="import"></button>
+    <input type="file" id="import-file" accept=".json,application/json" hidden>
+    <button class="btn btn-ghost btn-icon" type="button" id="help" aria-label="Keyboard shortcuts" data-tip="Keyboard shortcuts  ?"></button>
+  </div>
+</header>
+<main id="main" class="lb-main" tabindex="-1">
+  <div id="safe" class="lb-safe"></div>
+  <div id="welcome"></div>
+  <div id="live"></div>
+  <div id="content" aria-busy="true"></div>
+</main>
+<footer class="lb-foot" id="foot"></footer>
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+<script type="module" src="library.js"></script>
+</body>
+</html>

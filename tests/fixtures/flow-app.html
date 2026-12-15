@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Reports · Acme Analytics</title>
+<style>
+body{margin:0;font:14px/1.45 system-ui,sans-serif;color:#1f1d1a;background:#fff}
+.side{position:fixed;inset:0 auto 0 0;width:210px;background:#f3f1ec;border-right:1px solid #e3dfd6;padding:18px 12px;box-sizing:border-box}
+.side b{display:block;margin:0 8px 16px} .side a{display:block;padding:7px 10px;border-radius:6px;color:#3d3a35;text-decoration:none}
+.side a.on{background:#fff;box-shadow:0 0 0 1px #e3dfd6;font-weight:600}
+main{margin-left:210px;padding:24px 32px} h1{font-size:22px;margin:0 0 6px} .sub{color:#6b665d;margin-bottom:20px}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px} .card{border:1px solid #e3dfd6;border-radius:8px;padding:14px}
+.card .v{font-size:24px;font-weight:700;margin-top:6px} table{width:100%;border-collapse:collapse;margin-top:22px}
+td,th{text-align:left;padding:8px;border-bottom:1px solid #eee} button{padding:7px 14px;border-radius:6px;border:1px solid #d6d1c7;background:#fff;font:inherit}
+</style></head><body>
+<div class="side"><b>Acme Analytics</b><a href="/overview" data-r="overview" class="on">Overview</a><a href="/campaigns" data-r="campaigns">Campaigns</a><a href="/billing" data-r="billing">Billing</a></div>
+<main><h1 id="t">Overview</h1><div class="sub" id="s">Last 30 days</div>
+<div class="cards"><div class="card">Spend<div class="v" id="v1">$12,480</div></div><div class="card">Leads<div class="v" id="v2">342</div></div><div class="card">Cost per lead<div class="v" id="v3">$36.49</div></div></div>
+<p><button id="exp">Export CSV</button> <button id="ref">Refresh</button></p>
+<table id="tb"><tr><th>Campaign</th><th>Owner</th><th>Spend</th></tr><tr><td>Winter promo</td><td>Bilal Khan</td><td>$4,210</td></tr><tr><td>Retargeting</td><td>Ayesha Malik</td><td>$2,980</td></tr></table>
+</main>
+<script>
+const data={overview:['Overview','Last 30 days'],campaigns:['Campaigns','12 active'],billing:['Billing','Card ending 4242 · invoices to billing@acme.test']};
+document.querySelectorAll('.side a').forEach(a=>a.addEventListener('click',e=>{e.preventDefault();const r=a.dataset.r;history.pushState({},'',location.pathname.replace(/[^/]*$/,'')+'flow-app.html#/'+r);
+document.querySelectorAll('.side a').forEach(x=>x.classList.toggle('on',x===a));document.getElementById('t').textContent=data[r][0];document.getElementById('s').textContent=data[r][1];}));
+document.getElementById('ref').addEventListener('click',()=>{document.getElementById('v2').textContent=String(300+Math.floor(Math.random()*90));});
+</script></body></html>

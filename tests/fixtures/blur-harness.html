@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Blur harness</title>
+<style>
+  body { margin: 0; background: #ece7df; }
+  #stage { position: relative; width: 1280px; height: 800px; overflow: hidden; }
+  iframe { border: 0; width: 1280px; height: 800px; background: #fff; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<script type="module">
+  import { createBlur, hitTestElement, blurHtml } from '/extension/stage/blur.js';
+  window.ABXBlur = { createBlur, hitTestElement, blurHtml };
+  // Like the replayer: a same-origin iframe with scripts disabled.
+  const f = document.createElement('iframe');
+  f.setAttribute('sandbox', 'allow-same-origin');
+  f.src = '/tests/fixtures/blur-inbox.html';
+  f.onload = () => { window.harnessReady = true; };
+  document.getElementById('stage').appendChild(f);
+</script>
+</body>
+</html>

@@ -1,0 +1,134 @@
+{
+  "edit": {
+    "offviewEdit": 1,
+    "title": {
+      "text": "Send the March summary and log it"
+    },
+    "segments": [
+      {
+        "from": 1300,
+        "to": 6900,
+        "lane": 1
+      },
+      {
+        "from": 3600,
+        "to": 6600,
+        "lane": 4
+      },
+      {
+        "from": 7300,
+        "to": 12500,
+        "lane": 2
+      },
+      {
+        "card": {
+          "title": "Meanwhile",
+          "text": "in crm.example.com",
+          "ms": 1200
+        }
+      },
+      {
+        "from": 9300,
+        "to": 16000,
+        "lane": 3
+      },
+      {
+        "from": 16000,
+        "to": 25000,
+        "lane": 1
+      },
+      {
+        "card": {
+          "title": "Share the sheet",
+          "text": "The link goes to the team",
+          "ms": 3500
+        }
+      },
+      {
+        "from": 39300,
+        "to": 43000,
+        "lane": 2
+      },
+      {
+        "card": {
+          "title": "Result",
+          "text": "Summary sent, sheet shared",
+          "ms": 3150
+        }
+      }
+    ],
+    "captions": {
+      "items": [
+        {
+          "at": 9000,
+          "lane": 2,
+          "text": "agent: filling the sheet",
+          "ms": 3100
+        }
+      ]
+    },
+    "camera": "auto"
+  },
+  "why": [
+    {
+      "code": "open",
+      "text": "The walkthrough starts where the work starts: lane 1 (mail.example.com) at 0:01."
+    },
+    {
+      "code": "read",
+      "text": "Recording started on lane 4 (docs.example.com) at 0:03. No click, scroll or typing was recorded. It is shown once for 3 s, after the work it overlapped."
+    },
+    {
+      "code": "cutaway",
+      "text": "Lane 1 (mail.example.com) waits for a page from 0:06 to 0:16. Lane 2 (sheets.example.com) starts working at 0:07."
+    },
+    {
+      "code": "meanwhile-card",
+      "text": "The next shot happened at the same time as the work before."
+    },
+    {
+      "code": "meanwhile",
+      "text": "Lane 3 (crm.example.com) worked from 0:09 to 0:16 while lane 2 (sheets.example.com) was on screen (0:07 to 0:12), so it is shown after it."
+    },
+    {
+      "code": "return",
+      "text": "Back to lane 1 (mail.example.com): its next work starts at 0:16, the earliest left."
+    },
+    {
+      "code": "chapter",
+      "text": "A note written at 0:39."
+    },
+    {
+      "code": "return",
+      "text": "Back to lane 2 (sheets.example.com): its next work starts at 0:39, the earliest left."
+    },
+    {
+      "code": "closing",
+      "text": "The result note written at 0:45."
+    }
+  ],
+  "dropped": [
+    {
+      "lane": 5,
+      "site": "blank.example.com",
+      "reason": "blank",
+      "text": "The page stayed blank.",
+      "restorable": false
+    },
+    {
+      "lane": 6,
+      "site": "broken.example.com",
+      "reason": "load_error",
+      "text": "The page failed to load.",
+      "restorable": false
+    },
+    {
+      "lane": 7,
+      "site": "mail.example.com",
+      "reason": "copy",
+      "text": "The same address is already shown in lane 1.",
+      "restorable": true
+    }
+  ],
+  "durationMs": 43667
+}

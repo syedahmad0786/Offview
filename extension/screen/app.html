@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en" class="studio">
+<head>
+<meta charset="utf-8">
+<title>Share an app window · Offview</title>
+<link rel="stylesheet" href="../ui/tokens.css">
+<link rel="stylesheet" href="../ui/base.css">
+<style>
+body { min-height: 100vh; display: grid; place-items: center; background: var(--panel); }
+main { width: min(100%, 36rem); padding: 24px; background: var(--bg); border-radius: var(--r-12); box-shadow: var(--shadow-frame); }
+h1 { margin: 16px 0; font-size: 22px; line-height: 1.2; overflow-wrap: anywhere; }
+p { line-height: 1.5; color: var(--ink-2); }
+footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="brand"><img class="brand-mark" src="../icons/offview.svg" alt="">Offview</div>
+  <h1 id="title">Share an app window?</h1>
+  <p>Choose only the window the agent is using. Everything visible in that window, including what you type, is recorded and exported without automatic blur.</p>
+  <p id="status" role="status"></p>
+  <footer><button class="btn" id="skip">Not now</button><button class="btn btn-primary" id="pick" disabled>Choose window</button></footer>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

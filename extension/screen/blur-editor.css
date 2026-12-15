@@ -1,0 +1,86 @@
+.blur-editor {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  overflow: hidden;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+
+.blur-editor:not([hidden]) { pointer-events: auto; }
+.blur-editor:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+
+.blur-editor__outlines { pointer-events: none; }
+
+.blur-editor__outline {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px dashed var(--accent);
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+}
+
+.blur-editor__outline.is-selected { border-style: solid; }
+.blur-editor__outline.is-faint { opacity: .35; }
+
+.blur-editor__toolbar {
+  position: absolute;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 100%;
+  max-height: 100%;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-8);
+  background: var(--bg);
+  color: var(--ink);
+  box-shadow: 0 4px 16px rgb(31 29 26 / .24);
+  font: 500 12px/1.25 var(--font);
+  cursor: default;
+}
+
+.blur-editor__toolbar[hidden] { display: none; }
+
+.blur-editor__scopes {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--r-6);
+  background: var(--panel);
+}
+
+.blur-editor__button {
+  box-sizing: border-box;
+  min-height: 28px;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  cursor: pointer;
+}
+
+.blur-editor__button:hover:not(:disabled) { background: var(--panel-2); color: var(--ink); }
+.blur-editor__button[aria-pressed="true"],
+.blur-editor__button[aria-pressed="true"]:hover { background: var(--accent-tint-2); color: var(--accent-strong); }
+.blur-editor__button:disabled { color: var(--ink-4); cursor: not-allowed; }
+.blur-editor__button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+
+.blur-editor__delete {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  padding-inline: 0;
+}
+
+.blur-editor__delete:hover:not(:disabled) { background: var(--accent-tint); color: var(--accent-strong); }

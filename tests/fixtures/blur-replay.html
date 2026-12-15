@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Blur replay harness</title>
+<link rel="stylesheet" href="/extension/lib/afr-replay.css">
+<style>body { margin: 0; background: #ece7df; } #root { width: 1280px; height: 800px; position: relative; overflow: hidden; }</style>
+<script src="/extension/lib/afr-replay.js"></script>
+</head>
+<body>
+<div id="root"></div>
+<script type="module">
+  import { createBlur } from '/extension/stage/blur.js';
+  window.ABXBlur = { createBlur };
+  window.harnessReady = true;
+</script>
+</body>
+</html>

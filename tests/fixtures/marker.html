@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Marker page</title>
+<style>
+  html, body { margin: 0; height: 100%; font: 16px system-ui, sans-serif; background: #fff; }
+  #block { position: absolute; left: 0; right: 0; top: 64px; bottom: 0; display: flex; flex-direction: column; gap: 24px; padding: 24px 0; }
+  #block i { flex: 1; }
+  header { height: 64px; display: flex; align-items: center; gap: 16px; padding: 0 16px; }
+  #go { font-size: 18px; padding: 8px 18px; }
+  #label { font-size: 28px; font-weight: 700; }
+</style>
+</head>
+<body>
+<header><button id="go" type="button"></button><span id="label"></span></header>
+<div id="block"></div>
+<script>
+// SOP marker fixture: tab A, B or C paints k + 1 solid bands in its own colour (red, green, blue) at step k; every
+// click on "Go Xn" moves tab X to step n. Colour says the tab and the band count says the step, so the check
+// (tests/e2e/sop-markers.mjs) survives the colour shifts of a video capture.
+const tab = new URLSearchParams(location.search).get('tab') || 'A';
+const COLOR = { A: '#E01010', B: '#10B020', C: '#1030E0' }[tab];
+let k = 0;
+const paint = () => {
+  document.getElementById('block').innerHTML = Array.from({ length: k + 1 }, () => `<i style="background:${COLOR}"></i>`).join('');
+  document.getElementById('label').textContent = `TAB-${tab} STEP-${k}`;
+  document.getElementById('go').textContent = `Go ${tab}${k + 1}`;
+  document.title = `Marker ${tab}`;
+};
+document.getElementById('go').addEventListener('click', () => { k++; paint(); });
+paint();
+</script>
+</body>
+</html>

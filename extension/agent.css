@@ -1,0 +1,48 @@
+html, body { background: var(--bg); }
+.ag-bar { display: flex; align-items: center; gap: 10px; height: var(--shell-h); padding: 0 clamp(16px, 5vw, 64px); background: var(--bg); }
+.ag-bar .brand { min-height: 32px; padding: 0 6px; margin-left: -6px; border-radius: var(--r-6); font-size: 17px; font-weight: 680; letter-spacing: -.04em; }
+.ag-bar .brand-mark { width: 24px; height: 24px; }
+.ag-crumb { color: var(--ink-4); }
+.ag-title { font-weight: 600; font-size: var(--t-14); color: var(--ink-2); }
+.ag-main { max-width: 880px; margin: 0 auto; padding: 40px 24px 80px; }
+.ag-main h1 { font-size: var(--t-28); font-weight: 650; letter-spacing: -.035em; line-height: 1.15; margin: 0 0 10px; }
+.ag-main h2 { font-size: var(--t-20); font-weight: 620; letter-spacing: -.025em; margin: 0 0 14px; }
+.ag-intro { color: var(--ink-2); font-size: var(--t-14); line-height: 1.6; max-width: 68ch; }
+.ag-state { margin: 24px 0 0; padding: 14px 18px; border-radius: var(--r-12); background: var(--raised); box-shadow: var(--shadow-sheet); font-size: var(--t-13); line-height: 1.55; color: var(--ink-2); }
+.ag-state b { color: var(--ink); font-weight: 620; }
+.ag-state[data-on="false"] { box-shadow: inset 3px 0 0 var(--accent), var(--shadow-sheet); }
+.ag-status-action { margin-top: 12px; }
+.ag-out { margin-top: 32px; padding: 20px 22px 22px; border-radius: var(--r-12); background: var(--matte); color: var(--ink); box-shadow: var(--shadow-matte); }
+.ag-out h2 { color: var(--ink); }
+.ag-result-status { margin: 0 0 10px; color: var(--ink-2); overflow-wrap: anywhere; white-space: pre-line; }
+.ag-result-status:empty { margin: 0; }
+.ag-result { white-space: pre-wrap; word-break: break-word; max-height: 60vh; overflow: auto; margin: 0; padding: 16px; border-radius: var(--r-8); border: 1px solid var(--line); background: var(--panel); color: var(--ink); font-size: 12.5px; line-height: 1.6; }
+.ag-result:is([data-cmd="status"], [data-cmd="start"], [data-cmd="stop"]) { max-height: 11rem; }
+.ag-result[data-state="error"] { border-color: var(--accent); }
+.ag-result[data-state="idle"] { color: var(--ink-3); }
+.ag-dl { margin-top: 14px; }
+.ag-card { margin-top: 32px; padding: 22px 24px 24px; border-radius: var(--r-12); background: var(--raised); box-shadow: var(--shadow-sheet); }
+.ag-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; max-width: 640px; }
+.ag-form label { font-weight: 600; font-size: var(--t-13); }
+.ag-form label + * { margin-bottom: 6px; }
+.ag-form textarea { height: auto; min-height: 88px; padding: 10px 12px; resize: vertical; background: var(--bg); line-height: 1.55; }
+.ag-form select { background: var(--bg); }
+.ag-form > div:last-child { margin-top: 8px; }
+.ag-help { color: var(--ink-2); font-size: var(--t-13); line-height: 1.55; overflow-wrap: anywhere; }
+.ag-main summary { width: fit-content; min-height: 32px; line-height: 32px; cursor: pointer; color: var(--ink); font-weight: 600; }
+.ag-form details { margin: 4px 0; padding: 4px 16px 8px; border-radius: var(--r-8); background: var(--panel); }
+.ag-help p, .ag-reference > p { margin: 8px 0; }
+.ag-examples { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 6px 14px; margin: 10px 0; }
+.ag-examples dt { font-weight: 600; color: var(--ink); }
+.ag-examples dd { margin: 0; }
+.ag-help code { font-family: var(--mono); font-size: 12px; }
+.ag-dl.hidden { display: none; }
+.ag-reference { margin-top: 32px; padding: 14px 24px; border-radius: var(--r-12); background: var(--panel); }
+.ag-reference[open] { padding-bottom: 20px; }
+.ag-reference-table { overflow-x: auto; margin-top: 8px; border-radius: var(--r-8); background: var(--raised); }
+.ag-ref { width: 100%; border-collapse: collapse; font-size: var(--t-13); }
+.ag-ref th { font-size: var(--t-12); font-weight: 600; color: var(--ink-2); }
+.ag-ref th, .ag-ref td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.ag-ref tr:last-child td { border-bottom: 0; }
+.ag-ref td:first-child { white-space: nowrap; }
+.ag-picture { display: block; max-width: 100%; height: auto; margin-top: 8px; border: 1px solid var(--line); border-radius: var(--r-8); }

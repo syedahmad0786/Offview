@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Live: Build log - perf tube</title>
+<!--BASE-->
+<style>
+body{margin:0;font:14px/1.4 Roboto,Arial,sans-serif;background:#fff;color:#0f0f0f}
+header{height:56px;display:flex;align-items:center;gap:16px;padding:0 16px}
+header input{width:480px;height:38px;border:1px solid #ccc;border-radius:20px;padding:0 16px}
+.wrap{display:flex;gap:24px;padding:0 24px}
+.left{flex:1;max-width:1000px}
+video{width:100%;aspect-ratio:16/9;background:#000;border-radius:12px;display:block}
+.meta{display:flex;align-items:center;gap:12px;margin:10px 0}.meta button{border:0;border-radius:18px;padding:8px 16px;background:#f2f2f2;cursor:pointer}
+#viewers{font-variant-numeric:tabular-nums;color:#c00}
+.chat{width:380px;border:1px solid #e5e5e5;border-radius:12px;display:flex;flex-direction:column;height:600px}
+#msgs{flex:1;overflow:auto;padding:8px}.m{padding:3px 0}.m b{color:#606060;margin-right:6px}
+.chat input{margin:8px;padding:8px;border:1px solid #ccc;border-radius:18px}
+.cm{display:flex;gap:10px;margin:14px 0}.av{width:40px;height:40px;border-radius:50%;flex:none}
+.recs .rec{display:flex;gap:8px;margin-bottom:8px}.recs img{width:168px;aspect-ratio:16/9;border-radius:8px}
+</style></head>
+<body>
+<header><b>perf tube</b><input data-agent="search" placeholder="Search" aria-label="Search"></header>
+<div class="wrap">
+<div class="left">
+<video id="v" src="/_/media/clip.webm" autoplay muted loop playsinline data-agent="video"></video>
+<h2>Live build log: shipping the recorder</h2>
+<div class="meta"><span id="chan"></span><button data-agent="subscribe">Subscribe</button><button data-agent="playpause">Pause</button><span id="viewers"></span><span id="likes"></span></div>
+<div id="comments"><h3>Comments</h3></div>
+</div>
+<div>
+<div class="chat"><div style="padding:8px;border-bottom:1px solid #eee">Live chat</div><div id="msgs"></div><input data-agent="chat" placeholder="Chat..." aria-label="Chat message"></div>
+<div class="recs" id="recs"></div>
+</div>
+</div>
+<script src="/_/fake.js"></script><script src="/_/common.js"></script>
+<script>
+(function () {
+  const { fake: f, el, push } = PerfKit;
+  const host = f.person();
+  document.getElementById('chan').textContent = host.name + ' · ' + host.email;
+  const v = document.getElementById('v');
+  const pp = document.querySelector('[data-agent="playpause"]');
+  pp.onclick = () => { if (v.paused) { v.play(); pp.textContent = 'Pause'; } else { v.pause(); pp.textContent = 'Play'; } };
+  const comments = document.getElementById('comments');
+  for (let i = 0; i < 40; i++) { const p = f.person(); comments.appendChild(el('div', { class: 'cm' }, [el('div', { class: 'av', style: 'background:hsl(' + f.int(0, 359) + ',50%,60%)' }), el('div', {}, [el('b', { text: '@' + p.first.toLowerCase() + p.last.toLowerCase() }), el('div', { text: f.sentence(6, 30) })])])); }
+  const recs = document.getElementById('recs');
+  for (let i = 0; i < 15; i++) recs.appendChild(el('div', { class: 'rec' }, [el('img', { src: '/_/img/' + (100 + i) + '.svg', alt: '' }), el('div', {}, [el('b', { text: f.sentence(3, 7) }), el('div', { text: f.person().name })])]));
+  const msgs = document.getElementById('msgs');
+  const viewers = document.getElementById('viewers'), likes = document.getElementById('likes');
+  let n = 12345, l = 2200, tick = 0;
+  push(500, () => {
+    tick++;
+    n += f.int(-20, 25); viewers.textContent = n.toLocaleString() + ' watching now';
+    if (tick % 3 === 0) {
+      const p = f.person();
+      msgs.appendChild(el('div', { class: 'm' }, [el('b', { text: p.name }), f.sentence(2, 10)]));
+      while (msgs.childNodes.length > 60) msgs.removeChild(msgs.firstChild);
+      msgs.scrollTop = 1e9;
+    }
+    if (tick % 4 === 0) { l += f.int(0, 3); likes.textContent = l.toLocaleString() + ' likes'; }
+  });
+  document.querySelector('[data-agent="chat"]').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.value) { msgs.appendChild(el('div', { class: 'm' }, [el('b', { text: 'You' }), '(message sent)'])); e.target.value = ''; } });
+})();
+</script>
+</body></html>

@@ -1,0 +1,1067 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Inbox (200) - fixture</title>
+<style>
+  body { margin: 0; font: 13px/1.4 system-ui, sans-serif; color: #1f1d1a; background: #f6f3ee; }
+  header { display: flex; gap: 16px; align-items: center; padding: 10px 16px; background: #fff; border-bottom: 1px solid #e5e0d8; }
+  header .me { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+  main { display: grid; grid-template-columns: 1fr 300px; gap: 12px; padding: 12px; }
+  table { width: 100%; border-collapse: collapse; background: #fff; }
+  td { padding: 6px 8px; border-bottom: 1px solid #efebe4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 560px; }
+  tr.unread b, tr.unread .sender { font-weight: 700; }
+  .who { width: 210px; } .when { width: 60px; text-align: right; color: #6b645a; }
+  .avatar img { width: 22px; height: 22px; border-radius: 50%; vertical-align: middle; margin-right: 8px; }
+  .snip { color: #6b645a; }
+  aside { background: #fff; padding: 12px; border: 1px solid #e5e0d8; border-radius: 8px; align-self: start; }
+  aside h3 { margin: 0 0 8px; font-size: 13px; }
+  aside dd { margin: 0 0 8px; }
+  label { display: block; margin-top: 8px; font-size: 12px; color: #6b645a; }
+  input { width: 100%; box-sizing: border-box; padding: 4px 6px; }
+  footer { padding: 8px 16px; color: #6b645a; }
+</style>
+</head>
+<body>
+<header>
+  <strong>Inbox</strong><span>200 conversations</span><span class="fp-h">Last sync 14:35</span>
+  <span class="me"><span class="avatar"><img alt="Tovan Mirello" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23e8590c'/%3E%3C/svg%3E"></span><span id="me-email">tovan@offview.test</span></span>
+</header>
+<main>
+<table id="inbox"><tbody>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Jane Doe" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%233b82f6'/%3E%3C/svg%3E"></span><span class="sender" email="jane.doe@acme.test" name="Jane Doe">Jane Doe</span></td>
+  <td class="subj"><b>Your order has shipped</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">4111 1111 1111 1111</span>. Updated <span class="fp">2026-12-09</span>, see <span class="fp">09.12.2026</span>.</span></td>
+  <td class="when"><span class="fp">08:00</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Ali Raza" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%233ba9eb'/%3E%3C/svg%3E"></span><span class="sender" email="ali.raza@brightpath.test" name="Ali Raza">Ali Raza</span></td>
+  <td class="subj"><b>Re: onboarding call</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">PK36 SCBL 0000 0011 2345 6702</span>. Updated <span class="fp">09/12/2026</span>, see <span class="fp">v2.3</span>.</span></td>
+  <td class="when"><span class="fp">09:13</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Maria Garcia" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%233bd0e0'/%3E%3C/svg%3E"></span><span class="sender" email="maria.garcia@contoso.test" name="Maria Garcia">Maria Garcia</span></td>
+  <td class="subj"><b>Your order has shipped</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">12345678901</span>. Updated <span class="fp">9 Dec 2026</span>, see <span class="fp">09/12/2026</span>.</span></td>
+  <td class="when"><span class="fp">10:26</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Omar Farooq" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%233bf7d5'/%3E%3C/svg%3E"></span><span class="sender" email="omar@farooq-legal.test" name="Omar Farooq">Omar Farooq</span></td>
+  <td class="subj"><b>Renewal reminder</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">550e8400-e29b-41d4-a716-446655440000</span>. Updated <span class="fp">09.12.2026</span>, see <span class="fp">PKR 12,000</span>.</span></td>
+  <td class="when"><span class="fp">11:39</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Sophie Turner" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%233c1eca'/%3E%3C/svg%3E"></span><span class="sender" email="sophie.t@northwind.co.test" name="Sophie Turner">Sophie Turner</span></td>
+  <td class="subj"><b>Weekly sync notes</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">sk_live_51HxYzAbCdEf12345678</span>. Updated <span class="fp">14:35</span>, see <span class="fp">3 Steps Ahead</span>.</span></td>
+  <td class="when"><span class="fp">12:52</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Hamza Sheikh" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%233c45bf'/%3E%3C/svg%3E"></span><span class="sender" email="hamza.sheikh@gmail.test" name="Hamza Sheikh">Hamza Sheikh</span></td>
+  <td class="subj"><b>Your order has shipped</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">221B Baker Street</span>. Updated <span class="fp">10:30:00</span>, see <span class="fp">2:05 PM</span>.</span></td>
+  <td class="when"><span class="fp">13:05</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Priya Nair" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%233c6cb4'/%3E%3C/svg%3E"></span><span class="sender" email="priya@lumen.test" name="Priya Nair">Priya Nair</span></td>
+  <td class="subj"><b>Agent run summary</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">House 12, Street 5, Sector F-7/2</span>. Updated <span class="fp">2:05 PM</span>, see <span class="fp">12 items</span>.</span></td>
+  <td class="when"><span class="fp">14:18</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Daniel Kim" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%233c93a9'/%3E%3C/svg%3E"></span><span class="sender" email="dkim@fabrikam.test" name="Daniel Kim">Daniel Kim</span></td>
+  <td class="subj"><b>Renewal reminder</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">4111 1111 1111 1111</span>. Updated <span class="fp">$1,234.56</span>, see <span class="fp">14:35</span>.</span></td>
+  <td class="when"><span class="fp">15:31</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Ayesha Khan" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%233cba9e'/%3E%3C/svg%3E"></span><span class="sender" email="ayesha.khan@clinicplus.test" name="Ayesha Khan">Ayesha Khan</span></td>
+  <td class="subj"><b>Quarterly report</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">PK36 SCBL 0000 0011 2345 6702</span>. Updated <span class="fp">PKR 12,000</span>, see <span class="fp">45%</span>.</span></td>
+  <td class="when"><span class="fp">16:44</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Lucas Silva" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%233ce193'/%3E%3C/svg%3E"></span><span class="sender" email="lucas@silvaimoveis.com.test" name="Lucas Silva">Lucas Silva</span></td>
+  <td class="subj"><b>Renewal reminder</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">12345678901</span>. Updated <span class="fp">v1.109.2.0</span>, see <span class="fp">9 Dec 2026</span>.</span></td>
+  <td class="when"><span class="fp">17:57</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Jane Doe" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%233d0888'/%3E%3C/svg%3E"></span><span class="sender" email="jane.doe@acme.test" name="Jane Doe">Jane Doe</span></td>
+  <td class="subj"><b>Re: onboarding call</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">550e8400-e29b-41d4-a716-446655440000</span>. Updated <span class="fp">v2.3</span>, see <span class="fp">v1.109.2.0</span>.</span></td>
+  <td class="when"><span class="fp">08:10</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Ali Raza" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%233d2f7d'/%3E%3C/svg%3E"></span><span class="sender" email="ali.raza@brightpath.test" name="Ali Raza">Ali Raza</span></td>
+  <td class="subj"><b>Invoice for December</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">sk_live_51HxYzAbCdEf12345678</span>. Updated <span class="fp">45%</span>, see <span class="fp">2026-12-09</span>.</span></td>
+  <td class="when"><span class="fp">09:23</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Maria Garcia" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%233d5672'/%3E%3C/svg%3E"></span><span class="sender" email="maria.garcia@contoso.test" name="Maria Garcia">Maria Garcia</span></td>
+  <td class="subj"><b>Renewal reminder</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">221B Baker Street</span>. Updated <span class="fp">2026</span>, see <span class="fp">$1,234.56</span>.</span></td>
+  <td class="when"><span class="fp">10:36</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Omar Farooq" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%233d7d67'/%3E%3C/svg%3E"></span><span class="sender" email="omar@farooq-legal.test" name="Omar Farooq">Omar Farooq</span></td>
+  <td class="subj"><b>Quarterly report</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">House 12, Street 5, Sector F-7/2</span>. Updated <span class="fp">12 items</span>, see <span class="fp">10-20</span>.</span></td>
+  <td class="when"><span class="fp">11:49</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Sophie Turner" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%233da45c'/%3E%3C/svg%3E"></span><span class="sender" email="sophie.t@northwind.co.test" name="Sophie Turner">Sophie Turner</span></td>
+  <td class="subj"><b>Pipeline update</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">4111 1111 1111 1111</span>. Updated <span class="fp">10-20</span>, see <span class="fp">10:30:00</span>.</span></td>
+  <td class="when"><span class="fp">12:02</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Hamza Sheikh" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%233dcb51'/%3E%3C/svg%3E"></span><span class="sender" email="hamza.sheikh@gmail.test" name="Hamza Sheikh">Hamza Sheikh</span></td>
+  <td class="subj"><b>Quarterly report</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">PK36 SCBL 0000 0011 2345 6702</span>. Updated <span class="fp">3 Steps Ahead</span>, see <span class="fp">2026</span>.</span></td>
+  <td class="when"><span class="fp">13:15</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Priya Nair" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%233df246'/%3E%3C/svg%3E"></span><span class="sender" email="priya@lumen.test" name="Priya Nair">Priya Nair</span></td>
+  <td class="subj"><b>Quarterly report</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">12345678901</span>. Updated <span class="fp">2026-12-09</span>, see <span class="fp">09.12.2026</span>.</span></td>
+  <td class="when"><span class="fp">14:28</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Daniel Kim" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%233e193b'/%3E%3C/svg%3E"></span><span class="sender" email="dkim@fabrikam.test" name="Daniel Kim">Daniel Kim</span></td>
+  <td class="subj"><b>Weekly sync notes</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">550e8400-e29b-41d4-a716-446655440000</span>. Updated <span class="fp">09/12/2026</span>, see <span class="fp">v2.3</span>.</span></td>
+  <td class="when"><span class="fp">15:41</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Ayesha Khan" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%233e4030'/%3E%3C/svg%3E"></span><span class="sender" email="ayesha.khan@clinicplus.test" name="Ayesha Khan">Ayesha Khan</span></td>
+  <td class="subj"><b>Renewal reminder</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">sk_live_51HxYzAbCdEf12345678</span>. Updated <span class="fp">9 Dec 2026</span>, see <span class="fp">09/12/2026</span>.</span></td>
+  <td class="when"><span class="fp">16:54</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Lucas Silva" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%233e6725'/%3E%3C/svg%3E"></span><span class="sender" email="lucas@silvaimoveis.com.test" name="Lucas Silva">Lucas Silva</span></td>
+  <td class="subj"><b>Agent run summary</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">221B Baker Street</span>. Updated <span class="fp">09.12.2026</span>, see <span class="fp">PKR 12,000</span>.</span></td>
+  <td class="when"><span class="fp">17:07</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Jane Doe" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%233e8e1a'/%3E%3C/svg%3E"></span><span class="sender" email="jane.doe@acme.test" name="Jane Doe">Jane Doe</span></td>
+  <td class="subj"><b>Lead follow-up</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">House 12, Street 5, Sector F-7/2</span>. Updated <span class="fp">14:35</span>, see <span class="fp">3 Steps Ahead</span>.</span></td>
+  <td class="when"><span class="fp">08:20</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Ali Raza" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%233eb50f'/%3E%3C/svg%3E"></span><span class="sender" email="ali.raza@brightpath.test" name="Ali Raza">Ali Raza</span></td>
+  <td class="subj"><b>Quarterly report</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">4111 1111 1111 1111</span>. Updated <span class="fp">10:30:00</span>, see <span class="fp">2:05 PM</span>.</span></td>
+  <td class="when"><span class="fp">09:33</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Maria Garcia" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%233edc04'/%3E%3C/svg%3E"></span><span class="sender" email="maria.garcia@contoso.test" name="Maria Garcia">Maria Garcia</span></td>
+  <td class="subj"><b>Weekly sync notes</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">PK36 SCBL 0000 0011 2345 6702</span>. Updated <span class="fp">2:05 PM</span>, see <span class="fp">12 items</span>.</span></td>
+  <td class="when"><span class="fp">10:46</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Omar Farooq" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%233f02f9'/%3E%3C/svg%3E"></span><span class="sender" email="omar@farooq-legal.test" name="Omar Farooq">Omar Farooq</span></td>
+  <td class="subj"><b>Contract draft</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">12345678901</span>. Updated <span class="fp">$1,234.56</span>, see <span class="fp">14:35</span>.</span></td>
+  <td class="when"><span class="fp">11:59</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Sophie Turner" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%233f29ee'/%3E%3C/svg%3E"></span><span class="sender" email="sophie.t@northwind.co.test" name="Sophie Turner">Sophie Turner</span></td>
+  <td class="subj"><b>Re: onboarding call</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">550e8400-e29b-41d4-a716-446655440000</span>. Updated <span class="fp">PKR 12,000</span>, see <span class="fp">45%</span>.</span></td>
+  <td class="when"><span class="fp">12:12</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Hamza Sheikh" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%233f50e3'/%3E%3C/svg%3E"></span><span class="sender" email="hamza.sheikh@gmail.test" name="Hamza Sheikh">Hamza Sheikh</span></td>
+  <td class="subj"><b>Agent run summary</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">sk_live_51HxYzAbCdEf12345678</span>. Updated <span class="fp">v1.109.2.0</span>, see <span class="fp">9 Dec 2026</span>.</span></td>
+  <td class="when"><span class="fp">13:25</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Priya Nair" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%233f77d8'/%3E%3C/svg%3E"></span><span class="sender" email="priya@lumen.test" name="Priya Nair">Priya Nair</span></td>
+  <td class="subj"><b>Quarterly report</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">221B Baker Street</span>. Updated <span class="fp">v2.3</span>, see <span class="fp">v1.109.2.0</span>.</span></td>
+  <td class="when"><span class="fp">14:38</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Daniel Kim" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%233f9ecd'/%3E%3C/svg%3E"></span><span class="sender" email="dkim@fabrikam.test" name="Daniel Kim">Daniel Kim</span></td>
+  <td class="subj"><b>Agent run summary</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">House 12, Street 5, Sector F-7/2</span>. Updated <span class="fp">45%</span>, see <span class="fp">2026-12-09</span>.</span></td>
+  <td class="when"><span class="fp">15:51</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Ayesha Khan" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%233fc5c2'/%3E%3C/svg%3E"></span><span class="sender" email="ayesha.khan@clinicplus.test" name="Ayesha Khan">Ayesha Khan</span></td>
+  <td class="subj"><b>Invoice for December</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">4111 1111 1111 1111</span>. Updated <span class="fp">2026</span>, see <span class="fp">$1,234.56</span>.</span></td>
+  <td class="when"><span class="fp">16:04</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Lucas Silva" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%233fecb7'/%3E%3C/svg%3E"></span><span class="sender" email="lucas@silvaimoveis.com.test" name="Lucas Silva">Lucas Silva</span></td>
+  <td class="subj"><b>Quarterly report</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">PK36 SCBL 0000 0011 2345 6702</span>. Updated <span class="fp">12 items</span>, see <span class="fp">10-20</span>.</span></td>
+  <td class="when"><span class="fp">17:17</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Jane Doe" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234013ac'/%3E%3C/svg%3E"></span><span class="sender" email="jane.doe@acme.test" name="Jane Doe">Jane Doe</span></td>
+  <td class="subj"><b>Lead follow-up</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">12345678901</span>. Updated <span class="fp">10-20</span>, see <span class="fp">10:30:00</span>.</span></td>
+  <td class="when"><span class="fp">08:30</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Ali Raza" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23403aa1'/%3E%3C/svg%3E"></span><span class="sender" email="ali.raza@brightpath.test" name="Ali Raza">Ali Raza</span></td>
+  <td class="subj"><b>Lead follow-up</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">550e8400-e29b-41d4-a716-446655440000</span>. Updated <span class="fp">3 Steps Ahead</span>, see <span class="fp">2026</span>.</span></td>
+  <td class="when"><span class="fp">09:43</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Maria Garcia" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23406196'/%3E%3C/svg%3E"></span><span class="sender" email="maria.garcia@contoso.test" name="Maria Garcia">Maria Garcia</span></td>
+  <td class="subj"><b>Agent run summary</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">sk_live_51HxYzAbCdEf12345678</span>. Updated <span class="fp">2026-12-09</span>, see <span class="fp">09.12.2026</span>.</span></td>
+  <td class="when"><span class="fp">10:56</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Omar Farooq" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2340888b'/%3E%3C/svg%3E"></span><span class="sender" email="omar@farooq-legal.test" name="Omar Farooq">Omar Farooq</span></td>
+  <td class="subj"><b>Agent run summary</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">221B Baker Street</span>. Updated <span class="fp">09/12/2026</span>, see <span class="fp">v2.3</span>.</span></td>
+  <td class="when"><span class="fp">11:09</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Sophie Turner" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2340af80'/%3E%3C/svg%3E"></span><span class="sender" email="sophie.t@northwind.co.test" name="Sophie Turner">Sophie Turner</span></td>
+  <td class="subj"><b>Agent run summary</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">House 12, Street 5, Sector F-7/2</span>. Updated <span class="fp">9 Dec 2026</span>, see <span class="fp">09/12/2026</span>.</span></td>
+  <td class="when"><span class="fp">12:22</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Hamza Sheikh" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2340d675'/%3E%3C/svg%3E"></span><span class="sender" email="hamza.sheikh@gmail.test" name="Hamza Sheikh">Hamza Sheikh</span></td>
+  <td class="subj"><b>Lead follow-up</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">4111 1111 1111 1111</span>. Updated <span class="fp">09.12.2026</span>, see <span class="fp">PKR 12,000</span>.</span></td>
+  <td class="when"><span class="fp">13:35</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Priya Nair" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2340fd6a'/%3E%3C/svg%3E"></span><span class="sender" email="priya@lumen.test" name="Priya Nair">Priya Nair</span></td>
+  <td class="subj"><b>Quarterly report</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">PK36 SCBL 0000 0011 2345 6702</span>. Updated <span class="fp">14:35</span>, see <span class="fp">3 Steps Ahead</span>.</span></td>
+  <td class="when"><span class="fp">14:48</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Daniel Kim" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2341245f'/%3E%3C/svg%3E"></span><span class="sender" email="dkim@fabrikam.test" name="Daniel Kim">Daniel Kim</span></td>
+  <td class="subj"><b>Pipeline update</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">12345678901</span>. Updated <span class="fp">10:30:00</span>, see <span class="fp">2:05 PM</span>.</span></td>
+  <td class="when"><span class="fp">15:01</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Ayesha Khan" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23414b54'/%3E%3C/svg%3E"></span><span class="sender" email="ayesha.khan@clinicplus.test" name="Ayesha Khan">Ayesha Khan</span></td>
+  <td class="subj"><b>Invoice for December</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">550e8400-e29b-41d4-a716-446655440000</span>. Updated <span class="fp">2:05 PM</span>, see <span class="fp">12 items</span>.</span></td>
+  <td class="when"><span class="fp">16:14</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Lucas Silva" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23417249'/%3E%3C/svg%3E"></span><span class="sender" email="lucas@silvaimoveis.com.test" name="Lucas Silva">Lucas Silva</span></td>
+  <td class="subj"><b>Weekly sync notes</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">sk_live_51HxYzAbCdEf12345678</span>. Updated <span class="fp">$1,234.56</span>, see <span class="fp">14:35</span>.</span></td>
+  <td class="when"><span class="fp">17:27</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Jane Doe" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2341993e'/%3E%3C/svg%3E"></span><span class="sender" email="jane.doe@acme.test" name="Jane Doe">Jane Doe</span></td>
+  <td class="subj"><b>Pipeline update</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">221B Baker Street</span>. Updated <span class="fp">PKR 12,000</span>, see <span class="fp">45%</span>.</span></td>
+  <td class="when"><span class="fp">08:40</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Ali Raza" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2341c033'/%3E%3C/svg%3E"></span><span class="sender" email="ali.raza@brightpath.test" name="Ali Raza">Ali Raza</span></td>
+  <td class="subj"><b>Re: onboarding call</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">House 12, Street 5, Sector F-7/2</span>. Updated <span class="fp">v1.109.2.0</span>, see <span class="fp">9 Dec 2026</span>.</span></td>
+  <td class="when"><span class="fp">09:53</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Maria Garcia" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2341e728'/%3E%3C/svg%3E"></span><span class="sender" email="maria.garcia@contoso.test" name="Maria Garcia">Maria Garcia</span></td>
+  <td class="subj"><b>Lead follow-up</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">4111 1111 1111 1111</span>. Updated <span class="fp">v2.3</span>, see <span class="fp">v1.109.2.0</span>.</span></td>
+  <td class="when"><span class="fp">10:06</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Omar Farooq" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23420e1d'/%3E%3C/svg%3E"></span><span class="sender" email="omar@farooq-legal.test" name="Omar Farooq">Omar Farooq</span></td>
+  <td class="subj"><b>Pipeline update</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">PK36 SCBL 0000 0011 2345 6702</span>. Updated <span class="fp">45%</span>, see <span class="fp">2026-12-09</span>.</span></td>
+  <td class="when"><span class="fp">11:19</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Sophie Turner" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23423512'/%3E%3C/svg%3E"></span><span class="sender" email="sophie.t@northwind.co.test" name="Sophie Turner">Sophie Turner</span></td>
+  <td class="subj"><b>Agent run summary</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">12345678901</span>. Updated <span class="fp">2026</span>, see <span class="fp">$1,234.56</span>.</span></td>
+  <td class="when"><span class="fp">12:32</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Hamza Sheikh" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23425c07'/%3E%3C/svg%3E"></span><span class="sender" email="hamza.sheikh@gmail.test" name="Hamza Sheikh">Hamza Sheikh</span></td>
+  <td class="subj"><b>Your order has shipped</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">550e8400-e29b-41d4-a716-446655440000</span>. Updated <span class="fp">12 items</span>, see <span class="fp">10-20</span>.</span></td>
+  <td class="when"><span class="fp">13:45</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Priya Nair" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234282fc'/%3E%3C/svg%3E"></span><span class="sender" email="priya@lumen.test" name="Priya Nair">Priya Nair</span></td>
+  <td class="subj"><b>Re: onboarding call</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">sk_live_51HxYzAbCdEf12345678</span>. Updated <span class="fp">10-20</span>, see <span class="fp">10:30:00</span>.</span></td>
+  <td class="when"><span class="fp">14:58</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Daniel Kim" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2342a9f1'/%3E%3C/svg%3E"></span><span class="sender" email="dkim@fabrikam.test" name="Daniel Kim">Daniel Kim</span></td>
+  <td class="subj"><b>Contract draft</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">221B Baker Street</span>. Updated <span class="fp">3 Steps Ahead</span>, see <span class="fp">2026</span>.</span></td>
+  <td class="when"><span class="fp">15:11</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Ayesha Khan" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2342d0e6'/%3E%3C/svg%3E"></span><span class="sender" email="ayesha.khan@clinicplus.test" name="Ayesha Khan">Ayesha Khan</span></td>
+  <td class="subj"><b>Your order has shipped</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">House 12, Street 5, Sector F-7/2</span>. Updated <span class="fp">2026-12-09</span>, see <span class="fp">09.12.2026</span>.</span></td>
+  <td class="when"><span class="fp">16:24</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Lucas Silva" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2342f7db'/%3E%3C/svg%3E"></span><span class="sender" email="lucas@silvaimoveis.com.test" name="Lucas Silva">Lucas Silva</span></td>
+  <td class="subj"><b>Contract draft</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">4111 1111 1111 1111</span>. Updated <span class="fp">09/12/2026</span>, see <span class="fp">v2.3</span>.</span></td>
+  <td class="when"><span class="fp">17:37</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Jane Doe" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23431ed0'/%3E%3C/svg%3E"></span><span class="sender" email="jane.doe@acme.test" name="Jane Doe">Jane Doe</span></td>
+  <td class="subj"><b>Re: onboarding call</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">PK36 SCBL 0000 0011 2345 6702</span>. Updated <span class="fp">9 Dec 2026</span>, see <span class="fp">09/12/2026</span>.</span></td>
+  <td class="when"><span class="fp">08:50</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Ali Raza" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234345c5'/%3E%3C/svg%3E"></span><span class="sender" email="ali.raza@brightpath.test" name="Ali Raza">Ali Raza</span></td>
+  <td class="subj"><b>Agent run summary</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">12345678901</span>. Updated <span class="fp">09.12.2026</span>, see <span class="fp">PKR 12,000</span>.</span></td>
+  <td class="when"><span class="fp">09:03</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Maria Garcia" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23436cba'/%3E%3C/svg%3E"></span><span class="sender" email="maria.garcia@contoso.test" name="Maria Garcia">Maria Garcia</span></td>
+  <td class="subj"><b>Weekly sync notes</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">550e8400-e29b-41d4-a716-446655440000</span>. Updated <span class="fp">14:35</span>, see <span class="fp">3 Steps Ahead</span>.</span></td>
+  <td class="when"><span class="fp">10:16</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Omar Farooq" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234393af'/%3E%3C/svg%3E"></span><span class="sender" email="omar@farooq-legal.test" name="Omar Farooq">Omar Farooq</span></td>
+  <td class="subj"><b>Pipeline update</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">sk_live_51HxYzAbCdEf12345678</span>. Updated <span class="fp">10:30:00</span>, see <span class="fp">2:05 PM</span>.</span></td>
+  <td class="when"><span class="fp">11:29</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Sophie Turner" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2343baa4'/%3E%3C/svg%3E"></span><span class="sender" email="sophie.t@northwind.co.test" name="Sophie Turner">Sophie Turner</span></td>
+  <td class="subj"><b>Lead follow-up</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">221B Baker Street</span>. Updated <span class="fp">2:05 PM</span>, see <span class="fp">12 items</span>.</span></td>
+  <td class="when"><span class="fp">12:42</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Hamza Sheikh" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2343e199'/%3E%3C/svg%3E"></span><span class="sender" email="hamza.sheikh@gmail.test" name="Hamza Sheikh">Hamza Sheikh</span></td>
+  <td class="subj"><b>Your order has shipped</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">House 12, Street 5, Sector F-7/2</span>. Updated <span class="fp">$1,234.56</span>, see <span class="fp">14:35</span>.</span></td>
+  <td class="when"><span class="fp">13:55</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Priya Nair" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2344088e'/%3E%3C/svg%3E"></span><span class="sender" email="priya@lumen.test" name="Priya Nair">Priya Nair</span></td>
+  <td class="subj"><b>Pipeline update</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">4111 1111 1111 1111</span>. Updated <span class="fp">PKR 12,000</span>, see <span class="fp">45%</span>.</span></td>
+  <td class="when"><span class="fp">14:08</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Daniel Kim" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23442f83'/%3E%3C/svg%3E"></span><span class="sender" email="dkim@fabrikam.test" name="Daniel Kim">Daniel Kim</span></td>
+  <td class="subj"><b>Your order has shipped</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">PK36 SCBL 0000 0011 2345 6702</span>. Updated <span class="fp">v1.109.2.0</span>, see <span class="fp">9 Dec 2026</span>.</span></td>
+  <td class="when"><span class="fp">15:21</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Ayesha Khan" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23445678'/%3E%3C/svg%3E"></span><span class="sender" email="ayesha.khan@clinicplus.test" name="Ayesha Khan">Ayesha Khan</span></td>
+  <td class="subj"><b>Re: onboarding call</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">12345678901</span>. Updated <span class="fp">v2.3</span>, see <span class="fp">v1.109.2.0</span>.</span></td>
+  <td class="when"><span class="fp">16:34</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Lucas Silva" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23447d6d'/%3E%3C/svg%3E"></span><span class="sender" email="lucas@silvaimoveis.com.test" name="Lucas Silva">Lucas Silva</span></td>
+  <td class="subj"><b>Quarterly report</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">550e8400-e29b-41d4-a716-446655440000</span>. Updated <span class="fp">45%</span>, see <span class="fp">2026-12-09</span>.</span></td>
+  <td class="when"><span class="fp">17:47</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Jane Doe" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2344a462'/%3E%3C/svg%3E"></span><span class="sender" email="jane.doe@acme.test" name="Jane Doe">Jane Doe</span></td>
+  <td class="subj"><b>Your order has shipped</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">sk_live_51HxYzAbCdEf12345678</span>. Updated <span class="fp">2026</span>, see <span class="fp">$1,234.56</span>.</span></td>
+  <td class="when"><span class="fp">08:00</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Ali Raza" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2344cb57'/%3E%3C/svg%3E"></span><span class="sender" email="ali.raza@brightpath.test" name="Ali Raza">Ali Raza</span></td>
+  <td class="subj"><b>Your order has shipped</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">221B Baker Street</span>. Updated <span class="fp">12 items</span>, see <span class="fp">10-20</span>.</span></td>
+  <td class="when"><span class="fp">09:13</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Maria Garcia" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2344f24c'/%3E%3C/svg%3E"></span><span class="sender" email="maria.garcia@contoso.test" name="Maria Garcia">Maria Garcia</span></td>
+  <td class="subj"><b>Contract draft</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">House 12, Street 5, Sector F-7/2</span>. Updated <span class="fp">10-20</span>, see <span class="fp">10:30:00</span>.</span></td>
+  <td class="when"><span class="fp">10:26</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Omar Farooq" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23451941'/%3E%3C/svg%3E"></span><span class="sender" email="omar@farooq-legal.test" name="Omar Farooq">Omar Farooq</span></td>
+  <td class="subj"><b>Re: onboarding call</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">4111 1111 1111 1111</span>. Updated <span class="fp">3 Steps Ahead</span>, see <span class="fp">2026</span>.</span></td>
+  <td class="when"><span class="fp">11:39</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Sophie Turner" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23454036'/%3E%3C/svg%3E"></span><span class="sender" email="sophie.t@northwind.co.test" name="Sophie Turner">Sophie Turner</span></td>
+  <td class="subj"><b>Contract draft</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">PK36 SCBL 0000 0011 2345 6702</span>. Updated <span class="fp">2026-12-09</span>, see <span class="fp">09.12.2026</span>.</span></td>
+  <td class="when"><span class="fp">12:52</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Hamza Sheikh" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2345672b'/%3E%3C/svg%3E"></span><span class="sender" email="hamza.sheikh@gmail.test" name="Hamza Sheikh">Hamza Sheikh</span></td>
+  <td class="subj"><b>Quarterly report</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">12345678901</span>. Updated <span class="fp">09/12/2026</span>, see <span class="fp">v2.3</span>.</span></td>
+  <td class="when"><span class="fp">13:05</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Priya Nair" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23458e20'/%3E%3C/svg%3E"></span><span class="sender" email="priya@lumen.test" name="Priya Nair">Priya Nair</span></td>
+  <td class="subj"><b>Lead follow-up</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">550e8400-e29b-41d4-a716-446655440000</span>. Updated <span class="fp">9 Dec 2026</span>, see <span class="fp">09/12/2026</span>.</span></td>
+  <td class="when"><span class="fp">14:18</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Daniel Kim" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2345b515'/%3E%3C/svg%3E"></span><span class="sender" email="dkim@fabrikam.test" name="Daniel Kim">Daniel Kim</span></td>
+  <td class="subj"><b>Re: onboarding call</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">sk_live_51HxYzAbCdEf12345678</span>. Updated <span class="fp">09.12.2026</span>, see <span class="fp">PKR 12,000</span>.</span></td>
+  <td class="when"><span class="fp">15:31</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Ayesha Khan" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2345dc0a'/%3E%3C/svg%3E"></span><span class="sender" email="ayesha.khan@clinicplus.test" name="Ayesha Khan">Ayesha Khan</span></td>
+  <td class="subj"><b>Invoice for December</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">221B Baker Street</span>. Updated <span class="fp">14:35</span>, see <span class="fp">3 Steps Ahead</span>.</span></td>
+  <td class="when"><span class="fp">16:44</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Lucas Silva" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234602ff'/%3E%3C/svg%3E"></span><span class="sender" email="lucas@silvaimoveis.com.test" name="Lucas Silva">Lucas Silva</span></td>
+  <td class="subj"><b>Agent run summary</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">House 12, Street 5, Sector F-7/2</span>. Updated <span class="fp">10:30:00</span>, see <span class="fp">2:05 PM</span>.</span></td>
+  <td class="when"><span class="fp">17:57</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Jane Doe" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234629f4'/%3E%3C/svg%3E"></span><span class="sender" email="jane.doe@acme.test" name="Jane Doe">Jane Doe</span></td>
+  <td class="subj"><b>Weekly sync notes</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">4111 1111 1111 1111</span>. Updated <span class="fp">2:05 PM</span>, see <span class="fp">12 items</span>.</span></td>
+  <td class="when"><span class="fp">08:10</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Ali Raza" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234650e9'/%3E%3C/svg%3E"></span><span class="sender" email="ali.raza@brightpath.test" name="Ali Raza">Ali Raza</span></td>
+  <td class="subj"><b>Weekly sync notes</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">PK36 SCBL 0000 0011 2345 6702</span>. Updated <span class="fp">$1,234.56</span>, see <span class="fp">14:35</span>.</span></td>
+  <td class="when"><span class="fp">09:23</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Maria Garcia" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234677de'/%3E%3C/svg%3E"></span><span class="sender" email="maria.garcia@contoso.test" name="Maria Garcia">Maria Garcia</span></td>
+  <td class="subj"><b>Renewal reminder</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">12345678901</span>. Updated <span class="fp">PKR 12,000</span>, see <span class="fp">45%</span>.</span></td>
+  <td class="when"><span class="fp">10:36</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Omar Farooq" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23469ed3'/%3E%3C/svg%3E"></span><span class="sender" email="omar@farooq-legal.test" name="Omar Farooq">Omar Farooq</span></td>
+  <td class="subj"><b>Re: onboarding call</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">550e8400-e29b-41d4-a716-446655440000</span>. Updated <span class="fp">v1.109.2.0</span>, see <span class="fp">9 Dec 2026</span>.</span></td>
+  <td class="when"><span class="fp">11:49</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Sophie Turner" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2346c5c8'/%3E%3C/svg%3E"></span><span class="sender" email="sophie.t@northwind.co.test" name="Sophie Turner">Sophie Turner</span></td>
+  <td class="subj"><b>Contract draft</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">sk_live_51HxYzAbCdEf12345678</span>. Updated <span class="fp">v2.3</span>, see <span class="fp">v1.109.2.0</span>.</span></td>
+  <td class="when"><span class="fp">12:02</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Hamza Sheikh" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2346ecbd'/%3E%3C/svg%3E"></span><span class="sender" email="hamza.sheikh@gmail.test" name="Hamza Sheikh">Hamza Sheikh</span></td>
+  <td class="subj"><b>Pipeline update</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">221B Baker Street</span>. Updated <span class="fp">45%</span>, see <span class="fp">2026-12-09</span>.</span></td>
+  <td class="when"><span class="fp">13:15</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Priya Nair" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234713b2'/%3E%3C/svg%3E"></span><span class="sender" email="priya@lumen.test" name="Priya Nair">Priya Nair</span></td>
+  <td class="subj"><b>Weekly sync notes</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">House 12, Street 5, Sector F-7/2</span>. Updated <span class="fp">2026</span>, see <span class="fp">$1,234.56</span>.</span></td>
+  <td class="when"><span class="fp">14:28</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Daniel Kim" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23473aa7'/%3E%3C/svg%3E"></span><span class="sender" email="dkim@fabrikam.test" name="Daniel Kim">Daniel Kim</span></td>
+  <td class="subj"><b>Weekly sync notes</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">4111 1111 1111 1111</span>. Updated <span class="fp">12 items</span>, see <span class="fp">10-20</span>.</span></td>
+  <td class="when"><span class="fp">15:41</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Ayesha Khan" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2347619c'/%3E%3C/svg%3E"></span><span class="sender" email="ayesha.khan@clinicplus.test" name="Ayesha Khan">Ayesha Khan</span></td>
+  <td class="subj"><b>Re: onboarding call</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">PK36 SCBL 0000 0011 2345 6702</span>. Updated <span class="fp">10-20</span>, see <span class="fp">10:30:00</span>.</span></td>
+  <td class="when"><span class="fp">16:54</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Lucas Silva" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23478891'/%3E%3C/svg%3E"></span><span class="sender" email="lucas@silvaimoveis.com.test" name="Lucas Silva">Lucas Silva</span></td>
+  <td class="subj"><b>Invoice for December</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">12345678901</span>. Updated <span class="fp">3 Steps Ahead</span>, see <span class="fp">2026</span>.</span></td>
+  <td class="when"><span class="fp">17:07</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Jane Doe" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2347af86'/%3E%3C/svg%3E"></span><span class="sender" email="jane.doe@acme.test" name="Jane Doe">Jane Doe</span></td>
+  <td class="subj"><b>Weekly sync notes</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">550e8400-e29b-41d4-a716-446655440000</span>. Updated <span class="fp">2026-12-09</span>, see <span class="fp">09.12.2026</span>.</span></td>
+  <td class="when"><span class="fp">08:20</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Ali Raza" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2347d67b'/%3E%3C/svg%3E"></span><span class="sender" email="ali.raza@brightpath.test" name="Ali Raza">Ali Raza</span></td>
+  <td class="subj"><b>Quarterly report</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">sk_live_51HxYzAbCdEf12345678</span>. Updated <span class="fp">09/12/2026</span>, see <span class="fp">v2.3</span>.</span></td>
+  <td class="when"><span class="fp">09:33</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Maria Garcia" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2347fd70'/%3E%3C/svg%3E"></span><span class="sender" email="maria.garcia@contoso.test" name="Maria Garcia">Maria Garcia</span></td>
+  <td class="subj"><b>Re: onboarding call</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">221B Baker Street</span>. Updated <span class="fp">9 Dec 2026</span>, see <span class="fp">09/12/2026</span>.</span></td>
+  <td class="when"><span class="fp">10:46</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Omar Farooq" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23482465'/%3E%3C/svg%3E"></span><span class="sender" email="omar@farooq-legal.test" name="Omar Farooq">Omar Farooq</span></td>
+  <td class="subj"><b>Lead follow-up</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">House 12, Street 5, Sector F-7/2</span>. Updated <span class="fp">09.12.2026</span>, see <span class="fp">PKR 12,000</span>.</span></td>
+  <td class="when"><span class="fp">11:59</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Sophie Turner" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23484b5a'/%3E%3C/svg%3E"></span><span class="sender" email="sophie.t@northwind.co.test" name="Sophie Turner">Sophie Turner</span></td>
+  <td class="subj"><b>Lead follow-up</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">4111 1111 1111 1111</span>. Updated <span class="fp">14:35</span>, see <span class="fp">3 Steps Ahead</span>.</span></td>
+  <td class="when"><span class="fp">12:12</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Hamza Sheikh" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2348724f'/%3E%3C/svg%3E"></span><span class="sender" email="hamza.sheikh@gmail.test" name="Hamza Sheikh">Hamza Sheikh</span></td>
+  <td class="subj"><b>Contract draft</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">PK36 SCBL 0000 0011 2345 6702</span>. Updated <span class="fp">10:30:00</span>, see <span class="fp">2:05 PM</span>.</span></td>
+  <td class="when"><span class="fp">13:25</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Priya Nair" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23489944'/%3E%3C/svg%3E"></span><span class="sender" email="priya@lumen.test" name="Priya Nair">Priya Nair</span></td>
+  <td class="subj"><b>Pipeline update</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">12345678901</span>. Updated <span class="fp">2:05 PM</span>, see <span class="fp">12 items</span>.</span></td>
+  <td class="when"><span class="fp">14:38</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Daniel Kim" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2348c039'/%3E%3C/svg%3E"></span><span class="sender" email="dkim@fabrikam.test" name="Daniel Kim">Daniel Kim</span></td>
+  <td class="subj"><b>Your order has shipped</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">550e8400-e29b-41d4-a716-446655440000</span>. Updated <span class="fp">$1,234.56</span>, see <span class="fp">14:35</span>.</span></td>
+  <td class="when"><span class="fp">15:51</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Ayesha Khan" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2348e72e'/%3E%3C/svg%3E"></span><span class="sender" email="ayesha.khan@clinicplus.test" name="Ayesha Khan">Ayesha Khan</span></td>
+  <td class="subj"><b>Re: onboarding call</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">sk_live_51HxYzAbCdEf12345678</span>. Updated <span class="fp">PKR 12,000</span>, see <span class="fp">45%</span>.</span></td>
+  <td class="when"><span class="fp">16:04</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Lucas Silva" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23490e23'/%3E%3C/svg%3E"></span><span class="sender" email="lucas@silvaimoveis.com.test" name="Lucas Silva">Lucas Silva</span></td>
+  <td class="subj"><b>Re: onboarding call</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">221B Baker Street</span>. Updated <span class="fp">v1.109.2.0</span>, see <span class="fp">9 Dec 2026</span>.</span></td>
+  <td class="when"><span class="fp">17:17</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Jane Doe" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23493518'/%3E%3C/svg%3E"></span><span class="sender" email="jane.doe@acme.test" name="Jane Doe">Jane Doe</span></td>
+  <td class="subj"><b>Agent run summary</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">House 12, Street 5, Sector F-7/2</span>. Updated <span class="fp">v2.3</span>, see <span class="fp">v1.109.2.0</span>.</span></td>
+  <td class="when"><span class="fp">08:30</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Ali Raza" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23495c0d'/%3E%3C/svg%3E"></span><span class="sender" email="ali.raza@brightpath.test" name="Ali Raza">Ali Raza</span></td>
+  <td class="subj"><b>Re: onboarding call</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">4111 1111 1111 1111</span>. Updated <span class="fp">45%</span>, see <span class="fp">2026-12-09</span>.</span></td>
+  <td class="when"><span class="fp">09:43</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Maria Garcia" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23498302'/%3E%3C/svg%3E"></span><span class="sender" email="maria.garcia@contoso.test" name="Maria Garcia">Maria Garcia</span></td>
+  <td class="subj"><b>Your order has shipped</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">PK36 SCBL 0000 0011 2345 6702</span>. Updated <span class="fp">2026</span>, see <span class="fp">$1,234.56</span>.</span></td>
+  <td class="when"><span class="fp">10:56</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Omar Farooq" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2349a9f7'/%3E%3C/svg%3E"></span><span class="sender" email="omar@farooq-legal.test" name="Omar Farooq">Omar Farooq</span></td>
+  <td class="subj"><b>Quarterly report</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">12345678901</span>. Updated <span class="fp">12 items</span>, see <span class="fp">10-20</span>.</span></td>
+  <td class="when"><span class="fp">11:09</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Sophie Turner" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2349d0ec'/%3E%3C/svg%3E"></span><span class="sender" email="sophie.t@northwind.co.test" name="Sophie Turner">Sophie Turner</span></td>
+  <td class="subj"><b>Agent run summary</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">550e8400-e29b-41d4-a716-446655440000</span>. Updated <span class="fp">10-20</span>, see <span class="fp">10:30:00</span>.</span></td>
+  <td class="when"><span class="fp">12:22</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Hamza Sheikh" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2349f7e1'/%3E%3C/svg%3E"></span><span class="sender" email="hamza.sheikh@gmail.test" name="Hamza Sheikh">Hamza Sheikh</span></td>
+  <td class="subj"><b>Weekly sync notes</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">sk_live_51HxYzAbCdEf12345678</span>. Updated <span class="fp">3 Steps Ahead</span>, see <span class="fp">2026</span>.</span></td>
+  <td class="when"><span class="fp">13:35</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Priya Nair" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234a1ed6'/%3E%3C/svg%3E"></span><span class="sender" email="priya@lumen.test" name="Priya Nair">Priya Nair</span></td>
+  <td class="subj"><b>Contract draft</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">221B Baker Street</span>. Updated <span class="fp">2026-12-09</span>, see <span class="fp">09.12.2026</span>.</span></td>
+  <td class="when"><span class="fp">14:48</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Daniel Kim" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234a45cb'/%3E%3C/svg%3E"></span><span class="sender" email="dkim@fabrikam.test" name="Daniel Kim">Daniel Kim</span></td>
+  <td class="subj"><b>Invoice for December</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">House 12, Street 5, Sector F-7/2</span>. Updated <span class="fp">09/12/2026</span>, see <span class="fp">v2.3</span>.</span></td>
+  <td class="when"><span class="fp">15:01</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Ayesha Khan" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234a6cc0'/%3E%3C/svg%3E"></span><span class="sender" email="ayesha.khan@clinicplus.test" name="Ayesha Khan">Ayesha Khan</span></td>
+  <td class="subj"><b>Agent run summary</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">4111 1111 1111 1111</span>. Updated <span class="fp">9 Dec 2026</span>, see <span class="fp">09/12/2026</span>.</span></td>
+  <td class="when"><span class="fp">16:14</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Lucas Silva" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234a93b5'/%3E%3C/svg%3E"></span><span class="sender" email="lucas@silvaimoveis.com.test" name="Lucas Silva">Lucas Silva</span></td>
+  <td class="subj"><b>Re: onboarding call</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">PK36 SCBL 0000 0011 2345 6702</span>. Updated <span class="fp">09.12.2026</span>, see <span class="fp">PKR 12,000</span>.</span></td>
+  <td class="when"><span class="fp">17:27</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Jane Doe" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234abaaa'/%3E%3C/svg%3E"></span><span class="sender" email="jane.doe@acme.test" name="Jane Doe">Jane Doe</span></td>
+  <td class="subj"><b>Re: onboarding call</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">12345678901</span>. Updated <span class="fp">14:35</span>, see <span class="fp">3 Steps Ahead</span>.</span></td>
+  <td class="when"><span class="fp">08:40</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Ali Raza" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234ae19f'/%3E%3C/svg%3E"></span><span class="sender" email="ali.raza@brightpath.test" name="Ali Raza">Ali Raza</span></td>
+  <td class="subj"><b>Contract draft</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">550e8400-e29b-41d4-a716-446655440000</span>. Updated <span class="fp">10:30:00</span>, see <span class="fp">2:05 PM</span>.</span></td>
+  <td class="when"><span class="fp">09:53</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Maria Garcia" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234b0894'/%3E%3C/svg%3E"></span><span class="sender" email="maria.garcia@contoso.test" name="Maria Garcia">Maria Garcia</span></td>
+  <td class="subj"><b>Lead follow-up</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">sk_live_51HxYzAbCdEf12345678</span>. Updated <span class="fp">2:05 PM</span>, see <span class="fp">12 items</span>.</span></td>
+  <td class="when"><span class="fp">10:06</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Omar Farooq" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234b2f89'/%3E%3C/svg%3E"></span><span class="sender" email="omar@farooq-legal.test" name="Omar Farooq">Omar Farooq</span></td>
+  <td class="subj"><b>Pipeline update</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">221B Baker Street</span>. Updated <span class="fp">$1,234.56</span>, see <span class="fp">14:35</span>.</span></td>
+  <td class="when"><span class="fp">11:19</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Sophie Turner" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234b567e'/%3E%3C/svg%3E"></span><span class="sender" email="sophie.t@northwind.co.test" name="Sophie Turner">Sophie Turner</span></td>
+  <td class="subj"><b>Quarterly report</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">House 12, Street 5, Sector F-7/2</span>. Updated <span class="fp">PKR 12,000</span>, see <span class="fp">45%</span>.</span></td>
+  <td class="when"><span class="fp">12:32</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Hamza Sheikh" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234b7d73'/%3E%3C/svg%3E"></span><span class="sender" email="hamza.sheikh@gmail.test" name="Hamza Sheikh">Hamza Sheikh</span></td>
+  <td class="subj"><b>Contract draft</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">4111 1111 1111 1111</span>. Updated <span class="fp">v1.109.2.0</span>, see <span class="fp">9 Dec 2026</span>.</span></td>
+  <td class="when"><span class="fp">13:45</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Priya Nair" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234ba468'/%3E%3C/svg%3E"></span><span class="sender" email="priya@lumen.test" name="Priya Nair">Priya Nair</span></td>
+  <td class="subj"><b>Invoice for December</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">PK36 SCBL 0000 0011 2345 6702</span>. Updated <span class="fp">v2.3</span>, see <span class="fp">v1.109.2.0</span>.</span></td>
+  <td class="when"><span class="fp">14:58</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Daniel Kim" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234bcb5d'/%3E%3C/svg%3E"></span><span class="sender" email="dkim@fabrikam.test" name="Daniel Kim">Daniel Kim</span></td>
+  <td class="subj"><b>Renewal reminder</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">12345678901</span>. Updated <span class="fp">45%</span>, see <span class="fp">2026-12-09</span>.</span></td>
+  <td class="when"><span class="fp">15:11</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Ayesha Khan" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234bf252'/%3E%3C/svg%3E"></span><span class="sender" email="ayesha.khan@clinicplus.test" name="Ayesha Khan">Ayesha Khan</span></td>
+  <td class="subj"><b>Re: onboarding call</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">550e8400-e29b-41d4-a716-446655440000</span>. Updated <span class="fp">2026</span>, see <span class="fp">$1,234.56</span>.</span></td>
+  <td class="when"><span class="fp">16:24</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Lucas Silva" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234c1947'/%3E%3C/svg%3E"></span><span class="sender" email="lucas@silvaimoveis.com.test" name="Lucas Silva">Lucas Silva</span></td>
+  <td class="subj"><b>Your order has shipped</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">sk_live_51HxYzAbCdEf12345678</span>. Updated <span class="fp">12 items</span>, see <span class="fp">10-20</span>.</span></td>
+  <td class="when"><span class="fp">17:37</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Jane Doe" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234c403c'/%3E%3C/svg%3E"></span><span class="sender" email="jane.doe@acme.test" name="Jane Doe">Jane Doe</span></td>
+  <td class="subj"><b>Your order has shipped</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">221B Baker Street</span>. Updated <span class="fp">10-20</span>, see <span class="fp">10:30:00</span>.</span></td>
+  <td class="when"><span class="fp">08:50</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Ali Raza" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234c6731'/%3E%3C/svg%3E"></span><span class="sender" email="ali.raza@brightpath.test" name="Ali Raza">Ali Raza</span></td>
+  <td class="subj"><b>Agent run summary</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">House 12, Street 5, Sector F-7/2</span>. Updated <span class="fp">3 Steps Ahead</span>, see <span class="fp">2026</span>.</span></td>
+  <td class="when"><span class="fp">09:03</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Maria Garcia" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234c8e26'/%3E%3C/svg%3E"></span><span class="sender" email="maria.garcia@contoso.test" name="Maria Garcia">Maria Garcia</span></td>
+  <td class="subj"><b>Lead follow-up</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">4111 1111 1111 1111</span>. Updated <span class="fp">2026-12-09</span>, see <span class="fp">09.12.2026</span>.</span></td>
+  <td class="when"><span class="fp">10:16</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Omar Farooq" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234cb51b'/%3E%3C/svg%3E"></span><span class="sender" email="omar@farooq-legal.test" name="Omar Farooq">Omar Farooq</span></td>
+  <td class="subj"><b>Renewal reminder</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">PK36 SCBL 0000 0011 2345 6702</span>. Updated <span class="fp">09/12/2026</span>, see <span class="fp">v2.3</span>.</span></td>
+  <td class="when"><span class="fp">11:29</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Sophie Turner" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234cdc10'/%3E%3C/svg%3E"></span><span class="sender" email="sophie.t@northwind.co.test" name="Sophie Turner">Sophie Turner</span></td>
+  <td class="subj"><b>Re: onboarding call</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">12345678901</span>. Updated <span class="fp">9 Dec 2026</span>, see <span class="fp">09/12/2026</span>.</span></td>
+  <td class="when"><span class="fp">12:42</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Hamza Sheikh" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234d0305'/%3E%3C/svg%3E"></span><span class="sender" email="hamza.sheikh@gmail.test" name="Hamza Sheikh">Hamza Sheikh</span></td>
+  <td class="subj"><b>Re: onboarding call</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">550e8400-e29b-41d4-a716-446655440000</span>. Updated <span class="fp">09.12.2026</span>, see <span class="fp">PKR 12,000</span>.</span></td>
+  <td class="when"><span class="fp">13:55</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Priya Nair" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234d29fa'/%3E%3C/svg%3E"></span><span class="sender" email="priya@lumen.test" name="Priya Nair">Priya Nair</span></td>
+  <td class="subj"><b>Contract draft</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">sk_live_51HxYzAbCdEf12345678</span>. Updated <span class="fp">14:35</span>, see <span class="fp">3 Steps Ahead</span>.</span></td>
+  <td class="when"><span class="fp">14:08</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Daniel Kim" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234d50ef'/%3E%3C/svg%3E"></span><span class="sender" email="dkim@fabrikam.test" name="Daniel Kim">Daniel Kim</span></td>
+  <td class="subj"><b>Pipeline update</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">221B Baker Street</span>. Updated <span class="fp">10:30:00</span>, see <span class="fp">2:05 PM</span>.</span></td>
+  <td class="when"><span class="fp">15:21</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Ayesha Khan" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234d77e4'/%3E%3C/svg%3E"></span><span class="sender" email="ayesha.khan@clinicplus.test" name="Ayesha Khan">Ayesha Khan</span></td>
+  <td class="subj"><b>Lead follow-up</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">House 12, Street 5, Sector F-7/2</span>. Updated <span class="fp">2:05 PM</span>, see <span class="fp">12 items</span>.</span></td>
+  <td class="when"><span class="fp">16:34</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Lucas Silva" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234d9ed9'/%3E%3C/svg%3E"></span><span class="sender" email="lucas@silvaimoveis.com.test" name="Lucas Silva">Lucas Silva</span></td>
+  <td class="subj"><b>Your order has shipped</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">4111 1111 1111 1111</span>. Updated <span class="fp">$1,234.56</span>, see <span class="fp">14:35</span>.</span></td>
+  <td class="when"><span class="fp">17:47</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Jane Doe" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234dc5ce'/%3E%3C/svg%3E"></span><span class="sender" email="jane.doe@acme.test" name="Jane Doe">Jane Doe</span></td>
+  <td class="subj"><b>Renewal reminder</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">PK36 SCBL 0000 0011 2345 6702</span>. Updated <span class="fp">PKR 12,000</span>, see <span class="fp">45%</span>.</span></td>
+  <td class="when"><span class="fp">08:00</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Ali Raza" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234decc3'/%3E%3C/svg%3E"></span><span class="sender" email="ali.raza@brightpath.test" name="Ali Raza">Ali Raza</span></td>
+  <td class="subj"><b>Lead follow-up</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">12345678901</span>. Updated <span class="fp">v1.109.2.0</span>, see <span class="fp">9 Dec 2026</span>.</span></td>
+  <td class="when"><span class="fp">09:13</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Maria Garcia" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234e13b8'/%3E%3C/svg%3E"></span><span class="sender" email="maria.garcia@contoso.test" name="Maria Garcia">Maria Garcia</span></td>
+  <td class="subj"><b>Your order has shipped</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">550e8400-e29b-41d4-a716-446655440000</span>. Updated <span class="fp">v2.3</span>, see <span class="fp">v1.109.2.0</span>.</span></td>
+  <td class="when"><span class="fp">10:26</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Omar Farooq" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234e3aad'/%3E%3C/svg%3E"></span><span class="sender" email="omar@farooq-legal.test" name="Omar Farooq">Omar Farooq</span></td>
+  <td class="subj"><b>Renewal reminder</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">sk_live_51HxYzAbCdEf12345678</span>. Updated <span class="fp">45%</span>, see <span class="fp">2026-12-09</span>.</span></td>
+  <td class="when"><span class="fp">11:39</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Sophie Turner" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234e61a2'/%3E%3C/svg%3E"></span><span class="sender" email="sophie.t@northwind.co.test" name="Sophie Turner">Sophie Turner</span></td>
+  <td class="subj"><b>Pipeline update</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">221B Baker Street</span>. Updated <span class="fp">2026</span>, see <span class="fp">$1,234.56</span>.</span></td>
+  <td class="when"><span class="fp">12:52</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Hamza Sheikh" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234e8897'/%3E%3C/svg%3E"></span><span class="sender" email="hamza.sheikh@gmail.test" name="Hamza Sheikh">Hamza Sheikh</span></td>
+  <td class="subj"><b>Your order has shipped</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">House 12, Street 5, Sector F-7/2</span>. Updated <span class="fp">12 items</span>, see <span class="fp">10-20</span>.</span></td>
+  <td class="when"><span class="fp">13:05</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Priya Nair" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234eaf8c'/%3E%3C/svg%3E"></span><span class="sender" email="priya@lumen.test" name="Priya Nair">Priya Nair</span></td>
+  <td class="subj"><b>Agent run summary</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">4111 1111 1111 1111</span>. Updated <span class="fp">10-20</span>, see <span class="fp">10:30:00</span>.</span></td>
+  <td class="when"><span class="fp">14:18</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Daniel Kim" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234ed681'/%3E%3C/svg%3E"></span><span class="sender" email="dkim@fabrikam.test" name="Daniel Kim">Daniel Kim</span></td>
+  <td class="subj"><b>Contract draft</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">PK36 SCBL 0000 0011 2345 6702</span>. Updated <span class="fp">3 Steps Ahead</span>, see <span class="fp">2026</span>.</span></td>
+  <td class="when"><span class="fp">15:31</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Ayesha Khan" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234efd76'/%3E%3C/svg%3E"></span><span class="sender" email="ayesha.khan@clinicplus.test" name="Ayesha Khan">Ayesha Khan</span></td>
+  <td class="subj"><b>Pipeline update</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">12345678901</span>. Updated <span class="fp">2026-12-09</span>, see <span class="fp">09.12.2026</span>.</span></td>
+  <td class="when"><span class="fp">16:44</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Lucas Silva" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234f246b'/%3E%3C/svg%3E"></span><span class="sender" email="lucas@silvaimoveis.com.test" name="Lucas Silva">Lucas Silva</span></td>
+  <td class="subj"><b>Lead follow-up</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">550e8400-e29b-41d4-a716-446655440000</span>. Updated <span class="fp">09/12/2026</span>, see <span class="fp">v2.3</span>.</span></td>
+  <td class="when"><span class="fp">17:57</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Jane Doe" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234f4b60'/%3E%3C/svg%3E"></span><span class="sender" email="jane.doe@acme.test" name="Jane Doe">Jane Doe</span></td>
+  <td class="subj"><b>Agent run summary</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">sk_live_51HxYzAbCdEf12345678</span>. Updated <span class="fp">9 Dec 2026</span>, see <span class="fp">09/12/2026</span>.</span></td>
+  <td class="when"><span class="fp">08:10</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Ali Raza" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234f7255'/%3E%3C/svg%3E"></span><span class="sender" email="ali.raza@brightpath.test" name="Ali Raza">Ali Raza</span></td>
+  <td class="subj"><b>Agent run summary</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">221B Baker Street</span>. Updated <span class="fp">09.12.2026</span>, see <span class="fp">PKR 12,000</span>.</span></td>
+  <td class="when"><span class="fp">09:23</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Maria Garcia" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234f994a'/%3E%3C/svg%3E"></span><span class="sender" email="maria.garcia@contoso.test" name="Maria Garcia">Maria Garcia</span></td>
+  <td class="subj"><b>Invoice for December</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">House 12, Street 5, Sector F-7/2</span>. Updated <span class="fp">14:35</span>, see <span class="fp">3 Steps Ahead</span>.</span></td>
+  <td class="when"><span class="fp">10:36</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Omar Farooq" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234fc03f'/%3E%3C/svg%3E"></span><span class="sender" email="omar@farooq-legal.test" name="Omar Farooq">Omar Farooq</span></td>
+  <td class="subj"><b>Re: onboarding call</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">4111 1111 1111 1111</span>. Updated <span class="fp">10:30:00</span>, see <span class="fp">2:05 PM</span>.</span></td>
+  <td class="when"><span class="fp">11:49</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Sophie Turner" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%234fe734'/%3E%3C/svg%3E"></span><span class="sender" email="sophie.t@northwind.co.test" name="Sophie Turner">Sophie Turner</span></td>
+  <td class="subj"><b>Pipeline update</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">PK36 SCBL 0000 0011 2345 6702</span>. Updated <span class="fp">2:05 PM</span>, see <span class="fp">12 items</span>.</span></td>
+  <td class="when"><span class="fp">12:02</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Hamza Sheikh" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23500e29'/%3E%3C/svg%3E"></span><span class="sender" email="hamza.sheikh@gmail.test" name="Hamza Sheikh">Hamza Sheikh</span></td>
+  <td class="subj"><b>Quarterly report</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">12345678901</span>. Updated <span class="fp">$1,234.56</span>, see <span class="fp">14:35</span>.</span></td>
+  <td class="when"><span class="fp">13:15</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Priya Nair" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2350351e'/%3E%3C/svg%3E"></span><span class="sender" email="priya@lumen.test" name="Priya Nair">Priya Nair</span></td>
+  <td class="subj"><b>Invoice for December</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">550e8400-e29b-41d4-a716-446655440000</span>. Updated <span class="fp">PKR 12,000</span>, see <span class="fp">45%</span>.</span></td>
+  <td class="when"><span class="fp">14:28</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Daniel Kim" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23505c13'/%3E%3C/svg%3E"></span><span class="sender" email="dkim@fabrikam.test" name="Daniel Kim">Daniel Kim</span></td>
+  <td class="subj"><b>Weekly sync notes</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">sk_live_51HxYzAbCdEf12345678</span>. Updated <span class="fp">v1.109.2.0</span>, see <span class="fp">9 Dec 2026</span>.</span></td>
+  <td class="when"><span class="fp">15:41</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Ayesha Khan" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23508308'/%3E%3C/svg%3E"></span><span class="sender" email="ayesha.khan@clinicplus.test" name="Ayesha Khan">Ayesha Khan</span></td>
+  <td class="subj"><b>Agent run summary</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">221B Baker Street</span>. Updated <span class="fp">v2.3</span>, see <span class="fp">v1.109.2.0</span>.</span></td>
+  <td class="when"><span class="fp">16:54</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Lucas Silva" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2350a9fd'/%3E%3C/svg%3E"></span><span class="sender" email="lucas@silvaimoveis.com.test" name="Lucas Silva">Lucas Silva</span></td>
+  <td class="subj"><b>Re: onboarding call</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">House 12, Street 5, Sector F-7/2</span>. Updated <span class="fp">45%</span>, see <span class="fp">2026-12-09</span>.</span></td>
+  <td class="when"><span class="fp">17:07</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Jane Doe" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2350d0f2'/%3E%3C/svg%3E"></span><span class="sender" email="jane.doe@acme.test" name="Jane Doe">Jane Doe</span></td>
+  <td class="subj"><b>Your order has shipped</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">4111 1111 1111 1111</span>. Updated <span class="fp">2026</span>, see <span class="fp">$1,234.56</span>.</span></td>
+  <td class="when"><span class="fp">08:20</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Ali Raza" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2350f7e7'/%3E%3C/svg%3E"></span><span class="sender" email="ali.raza@brightpath.test" name="Ali Raza">Ali Raza</span></td>
+  <td class="subj"><b>Re: onboarding call</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">PK36 SCBL 0000 0011 2345 6702</span>. Updated <span class="fp">12 items</span>, see <span class="fp">10-20</span>.</span></td>
+  <td class="when"><span class="fp">09:33</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Maria Garcia" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23511edc'/%3E%3C/svg%3E"></span><span class="sender" email="maria.garcia@contoso.test" name="Maria Garcia">Maria Garcia</span></td>
+  <td class="subj"><b>Invoice for December</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">12345678901</span>. Updated <span class="fp">10-20</span>, see <span class="fp">10:30:00</span>.</span></td>
+  <td class="when"><span class="fp">10:46</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Omar Farooq" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%235145d1'/%3E%3C/svg%3E"></span><span class="sender" email="omar@farooq-legal.test" name="Omar Farooq">Omar Farooq</span></td>
+  <td class="subj"><b>Weekly sync notes</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">550e8400-e29b-41d4-a716-446655440000</span>. Updated <span class="fp">3 Steps Ahead</span>, see <span class="fp">2026</span>.</span></td>
+  <td class="when"><span class="fp">11:59</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Sophie Turner" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23516cc6'/%3E%3C/svg%3E"></span><span class="sender" email="sophie.t@northwind.co.test" name="Sophie Turner">Sophie Turner</span></td>
+  <td class="subj"><b>Weekly sync notes</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">sk_live_51HxYzAbCdEf12345678</span>. Updated <span class="fp">2026-12-09</span>, see <span class="fp">09.12.2026</span>.</span></td>
+  <td class="when"><span class="fp">12:12</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Hamza Sheikh" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%235193bb'/%3E%3C/svg%3E"></span><span class="sender" email="hamza.sheikh@gmail.test" name="Hamza Sheikh">Hamza Sheikh</span></td>
+  <td class="subj"><b>Renewal reminder</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">221B Baker Street</span>. Updated <span class="fp">09/12/2026</span>, see <span class="fp">v2.3</span>.</span></td>
+  <td class="when"><span class="fp">13:25</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Priya Nair" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2351bab0'/%3E%3C/svg%3E"></span><span class="sender" email="priya@lumen.test" name="Priya Nair">Priya Nair</span></td>
+  <td class="subj"><b>Renewal reminder</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">House 12, Street 5, Sector F-7/2</span>. Updated <span class="fp">9 Dec 2026</span>, see <span class="fp">09/12/2026</span>.</span></td>
+  <td class="when"><span class="fp">14:38</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Daniel Kim" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2351e1a5'/%3E%3C/svg%3E"></span><span class="sender" email="dkim@fabrikam.test" name="Daniel Kim">Daniel Kim</span></td>
+  <td class="subj"><b>Re: onboarding call</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">4111 1111 1111 1111</span>. Updated <span class="fp">09.12.2026</span>, see <span class="fp">PKR 12,000</span>.</span></td>
+  <td class="when"><span class="fp">15:51</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Ayesha Khan" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2352089a'/%3E%3C/svg%3E"></span><span class="sender" email="ayesha.khan@clinicplus.test" name="Ayesha Khan">Ayesha Khan</span></td>
+  <td class="subj"><b>Weekly sync notes</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">PK36 SCBL 0000 0011 2345 6702</span>. Updated <span class="fp">14:35</span>, see <span class="fp">3 Steps Ahead</span>.</span></td>
+  <td class="when"><span class="fp">16:04</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Lucas Silva" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23522f8f'/%3E%3C/svg%3E"></span><span class="sender" email="lucas@silvaimoveis.com.test" name="Lucas Silva">Lucas Silva</span></td>
+  <td class="subj"><b>Invoice for December</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">12345678901</span>. Updated <span class="fp">10:30:00</span>, see <span class="fp">2:05 PM</span>.</span></td>
+  <td class="when"><span class="fp">17:17</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Jane Doe" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23525684'/%3E%3C/svg%3E"></span><span class="sender" email="jane.doe@acme.test" name="Jane Doe">Jane Doe</span></td>
+  <td class="subj"><b>Agent run summary</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">550e8400-e29b-41d4-a716-446655440000</span>. Updated <span class="fp">2:05 PM</span>, see <span class="fp">12 items</span>.</span></td>
+  <td class="when"><span class="fp">08:30</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Ali Raza" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23527d79'/%3E%3C/svg%3E"></span><span class="sender" email="ali.raza@brightpath.test" name="Ali Raza">Ali Raza</span></td>
+  <td class="subj"><b>Pipeline update</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">sk_live_51HxYzAbCdEf12345678</span>. Updated <span class="fp">$1,234.56</span>, see <span class="fp">14:35</span>.</span></td>
+  <td class="when"><span class="fp">09:43</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Maria Garcia" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2352a46e'/%3E%3C/svg%3E"></span><span class="sender" email="maria.garcia@contoso.test" name="Maria Garcia">Maria Garcia</span></td>
+  <td class="subj"><b>Pipeline update</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">221B Baker Street</span>. Updated <span class="fp">PKR 12,000</span>, see <span class="fp">45%</span>.</span></td>
+  <td class="when"><span class="fp">10:56</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Omar Farooq" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2352cb63'/%3E%3C/svg%3E"></span><span class="sender" email="omar@farooq-legal.test" name="Omar Farooq">Omar Farooq</span></td>
+  <td class="subj"><b>Weekly sync notes</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">House 12, Street 5, Sector F-7/2</span>. Updated <span class="fp">v1.109.2.0</span>, see <span class="fp">9 Dec 2026</span>.</span></td>
+  <td class="when"><span class="fp">11:09</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Sophie Turner" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2352f258'/%3E%3C/svg%3E"></span><span class="sender" email="sophie.t@northwind.co.test" name="Sophie Turner">Sophie Turner</span></td>
+  <td class="subj"><b>Invoice for December</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">4111 1111 1111 1111</span>. Updated <span class="fp">v2.3</span>, see <span class="fp">v1.109.2.0</span>.</span></td>
+  <td class="when"><span class="fp">12:22</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Hamza Sheikh" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2353194d'/%3E%3C/svg%3E"></span><span class="sender" email="hamza.sheikh@gmail.test" name="Hamza Sheikh">Hamza Sheikh</span></td>
+  <td class="subj"><b>Agent run summary</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">PK36 SCBL 0000 0011 2345 6702</span>. Updated <span class="fp">45%</span>, see <span class="fp">2026-12-09</span>.</span></td>
+  <td class="when"><span class="fp">13:35</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Priya Nair" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23534042'/%3E%3C/svg%3E"></span><span class="sender" email="priya@lumen.test" name="Priya Nair">Priya Nair</span></td>
+  <td class="subj"><b>Pipeline update</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">12345678901</span>. Updated <span class="fp">2026</span>, see <span class="fp">$1,234.56</span>.</span></td>
+  <td class="when"><span class="fp">14:48</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Daniel Kim" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23536737'/%3E%3C/svg%3E"></span><span class="sender" email="dkim@fabrikam.test" name="Daniel Kim">Daniel Kim</span></td>
+  <td class="subj"><b>Re: onboarding call</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">550e8400-e29b-41d4-a716-446655440000</span>. Updated <span class="fp">12 items</span>, see <span class="fp">10-20</span>.</span></td>
+  <td class="when"><span class="fp">15:01</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Ayesha Khan" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23538e2c'/%3E%3C/svg%3E"></span><span class="sender" email="ayesha.khan@clinicplus.test" name="Ayesha Khan">Ayesha Khan</span></td>
+  <td class="subj"><b>Weekly sync notes</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">sk_live_51HxYzAbCdEf12345678</span>. Updated <span class="fp">10-20</span>, see <span class="fp">10:30:00</span>.</span></td>
+  <td class="when"><span class="fp">16:14</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Lucas Silva" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2353b521'/%3E%3C/svg%3E"></span><span class="sender" email="lucas@silvaimoveis.com.test" name="Lucas Silva">Lucas Silva</span></td>
+  <td class="subj"><b>Contract draft</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">221B Baker Street</span>. Updated <span class="fp">3 Steps Ahead</span>, see <span class="fp">2026</span>.</span></td>
+  <td class="when"><span class="fp">17:27</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Jane Doe" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2353dc16'/%3E%3C/svg%3E"></span><span class="sender" email="jane.doe@acme.test" name="Jane Doe">Jane Doe</span></td>
+  <td class="subj"><b>Your order has shipped</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">House 12, Street 5, Sector F-7/2</span>. Updated <span class="fp">2026-12-09</span>, see <span class="fp">09.12.2026</span>.</span></td>
+  <td class="when"><span class="fp">08:40</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Ali Raza" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2354030b'/%3E%3C/svg%3E"></span><span class="sender" email="ali.raza@brightpath.test" name="Ali Raza">Ali Raza</span></td>
+  <td class="subj"><b>Renewal reminder</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">4111 1111 1111 1111</span>. Updated <span class="fp">09/12/2026</span>, see <span class="fp">v2.3</span>.</span></td>
+  <td class="when"><span class="fp">09:53</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Maria Garcia" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23542a00'/%3E%3C/svg%3E"></span><span class="sender" email="maria.garcia@contoso.test" name="Maria Garcia">Maria Garcia</span></td>
+  <td class="subj"><b>Contract draft</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">PK36 SCBL 0000 0011 2345 6702</span>. Updated <span class="fp">9 Dec 2026</span>, see <span class="fp">09/12/2026</span>.</span></td>
+  <td class="when"><span class="fp">10:06</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Omar Farooq" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%235450f5'/%3E%3C/svg%3E"></span><span class="sender" email="omar@farooq-legal.test" name="Omar Farooq">Omar Farooq</span></td>
+  <td class="subj"><b>Renewal reminder</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">12345678901</span>. Updated <span class="fp">09.12.2026</span>, see <span class="fp">PKR 12,000</span>.</span></td>
+  <td class="when"><span class="fp">11:19</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Sophie Turner" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%235477ea'/%3E%3C/svg%3E"></span><span class="sender" email="sophie.t@northwind.co.test" name="Sophie Turner">Sophie Turner</span></td>
+  <td class="subj"><b>Quarterly report</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">550e8400-e29b-41d4-a716-446655440000</span>. Updated <span class="fp">14:35</span>, see <span class="fp">3 Steps Ahead</span>.</span></td>
+  <td class="when"><span class="fp">12:32</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Hamza Sheikh" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23549edf'/%3E%3C/svg%3E"></span><span class="sender" email="hamza.sheikh@gmail.test" name="Hamza Sheikh">Hamza Sheikh</span></td>
+  <td class="subj"><b>Your order has shipped</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">sk_live_51HxYzAbCdEf12345678</span>. Updated <span class="fp">10:30:00</span>, see <span class="fp">2:05 PM</span>.</span></td>
+  <td class="when"><span class="fp">13:45</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Priya Nair" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2354c5d4'/%3E%3C/svg%3E"></span><span class="sender" email="priya@lumen.test" name="Priya Nair">Priya Nair</span></td>
+  <td class="subj"><b>Weekly sync notes</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">221B Baker Street</span>. Updated <span class="fp">2:05 PM</span>, see <span class="fp">12 items</span>.</span></td>
+  <td class="when"><span class="fp">14:58</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Daniel Kim" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2354ecc9'/%3E%3C/svg%3E"></span><span class="sender" email="dkim@fabrikam.test" name="Daniel Kim">Daniel Kim</span></td>
+  <td class="subj"><b>Invoice for December</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">House 12, Street 5, Sector F-7/2</span>. Updated <span class="fp">$1,234.56</span>, see <span class="fp">14:35</span>.</span></td>
+  <td class="when"><span class="fp">15:11</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Ayesha Khan" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%235513be'/%3E%3C/svg%3E"></span><span class="sender" email="ayesha.khan@clinicplus.test" name="Ayesha Khan">Ayesha Khan</span></td>
+  <td class="subj"><b>Weekly sync notes</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">4111 1111 1111 1111</span>. Updated <span class="fp">PKR 12,000</span>, see <span class="fp">45%</span>.</span></td>
+  <td class="when"><span class="fp">16:24</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Lucas Silva" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23553ab3'/%3E%3C/svg%3E"></span><span class="sender" email="lucas@silvaimoveis.com.test" name="Lucas Silva">Lucas Silva</span></td>
+  <td class="subj"><b>Lead follow-up</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">PK36 SCBL 0000 0011 2345 6702</span>. Updated <span class="fp">v1.109.2.0</span>, see <span class="fp">9 Dec 2026</span>.</span></td>
+  <td class="when"><span class="fp">17:37</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Jane Doe" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%235561a8'/%3E%3C/svg%3E"></span><span class="sender" email="jane.doe@acme.test" name="Jane Doe">Jane Doe</span></td>
+  <td class="subj"><b>Your order has shipped</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">12345678901</span>. Updated <span class="fp">v2.3</span>, see <span class="fp">v1.109.2.0</span>.</span></td>
+  <td class="when"><span class="fp">08:50</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Ali Raza" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2355889d'/%3E%3C/svg%3E"></span><span class="sender" email="ali.raza@brightpath.test" name="Ali Raza">Ali Raza</span></td>
+  <td class="subj"><b>Quarterly report</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">550e8400-e29b-41d4-a716-446655440000</span>. Updated <span class="fp">45%</span>, see <span class="fp">2026-12-09</span>.</span></td>
+  <td class="when"><span class="fp">09:03</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Maria Garcia" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2355af92'/%3E%3C/svg%3E"></span><span class="sender" email="maria.garcia@contoso.test" name="Maria Garcia">Maria Garcia</span></td>
+  <td class="subj"><b>Agent run summary</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">sk_live_51HxYzAbCdEf12345678</span>. Updated <span class="fp">2026</span>, see <span class="fp">$1,234.56</span>.</span></td>
+  <td class="when"><span class="fp">10:16</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Omar Farooq" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2355d687'/%3E%3C/svg%3E"></span><span class="sender" email="omar@farooq-legal.test" name="Omar Farooq">Omar Farooq</span></td>
+  <td class="subj"><b>Contract draft</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">221B Baker Street</span>. Updated <span class="fp">12 items</span>, see <span class="fp">10-20</span>.</span></td>
+  <td class="when"><span class="fp">11:29</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Sophie Turner" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2355fd7c'/%3E%3C/svg%3E"></span><span class="sender" email="sophie.t@northwind.co.test" name="Sophie Turner">Sophie Turner</span></td>
+  <td class="subj"><b>Contract draft</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">House 12, Street 5, Sector F-7/2</span>. Updated <span class="fp">10-20</span>, see <span class="fp">10:30:00</span>.</span></td>
+  <td class="when"><span class="fp">12:42</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Hamza Sheikh" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23562471'/%3E%3C/svg%3E"></span><span class="sender" email="hamza.sheikh@gmail.test" name="Hamza Sheikh">Hamza Sheikh</span></td>
+  <td class="subj"><b>Agent run summary</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">4111 1111 1111 1111</span>. Updated <span class="fp">3 Steps Ahead</span>, see <span class="fp">2026</span>.</span></td>
+  <td class="when"><span class="fp">13:55</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Priya Nair" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23564b66'/%3E%3C/svg%3E"></span><span class="sender" email="priya@lumen.test" name="Priya Nair">Priya Nair</span></td>
+  <td class="subj"><b>Lead follow-up</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">PK36 SCBL 0000 0011 2345 6702</span>. Updated <span class="fp">2026-12-09</span>, see <span class="fp">09.12.2026</span>.</span></td>
+  <td class="when"><span class="fp">14:08</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Daniel Kim" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2356725b'/%3E%3C/svg%3E"></span><span class="sender" email="dkim@fabrikam.test" name="Daniel Kim">Daniel Kim</span></td>
+  <td class="subj"><b>Invoice for December</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">12345678901</span>. Updated <span class="fp">09/12/2026</span>, see <span class="fp">v2.3</span>.</span></td>
+  <td class="when"><span class="fp">15:21</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Ayesha Khan" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23569950'/%3E%3C/svg%3E"></span><span class="sender" email="ayesha.khan@clinicplus.test" name="Ayesha Khan">Ayesha Khan</span></td>
+  <td class="subj"><b>Agent run summary</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">550e8400-e29b-41d4-a716-446655440000</span>. Updated <span class="fp">9 Dec 2026</span>, see <span class="fp">09/12/2026</span>.</span></td>
+  <td class="when"><span class="fp">16:34</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Lucas Silva" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2356c045'/%3E%3C/svg%3E"></span><span class="sender" email="lucas@silvaimoveis.com.test" name="Lucas Silva">Lucas Silva</span></td>
+  <td class="subj"><b>Pipeline update</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">sk_live_51HxYzAbCdEf12345678</span>. Updated <span class="fp">09.12.2026</span>, see <span class="fp">PKR 12,000</span>.</span></td>
+  <td class="when"><span class="fp">17:47</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Jane Doe" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2356e73a'/%3E%3C/svg%3E"></span><span class="sender" email="jane.doe@acme.test" name="Jane Doe">Jane Doe</span></td>
+  <td class="subj"><b>Quarterly report</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">221B Baker Street</span>. Updated <span class="fp">14:35</span>, see <span class="fp">3 Steps Ahead</span>.</span></td>
+  <td class="when"><span class="fp">08:00</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Ali Raza" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23570e2f'/%3E%3C/svg%3E"></span><span class="sender" email="ali.raza@brightpath.test" name="Ali Raza">Ali Raza</span></td>
+  <td class="subj"><b>Re: onboarding call</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">House 12, Street 5, Sector F-7/2</span>. Updated <span class="fp">10:30:00</span>, see <span class="fp">2:05 PM</span>.</span></td>
+  <td class="when"><span class="fp">09:13</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Maria Garcia" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23573524'/%3E%3C/svg%3E"></span><span class="sender" email="maria.garcia@contoso.test" name="Maria Garcia">Maria Garcia</span></td>
+  <td class="subj"><b>Quarterly report</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">4111 1111 1111 1111</span>. Updated <span class="fp">2:05 PM</span>, see <span class="fp">12 items</span>.</span></td>
+  <td class="when"><span class="fp">10:26</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Omar Farooq" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23575c19'/%3E%3C/svg%3E"></span><span class="sender" email="omar@farooq-legal.test" name="Omar Farooq">Omar Farooq</span></td>
+  <td class="subj"><b>Lead follow-up</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">PK36 SCBL 0000 0011 2345 6702</span>. Updated <span class="fp">$1,234.56</span>, see <span class="fp">14:35</span>.</span></td>
+  <td class="when"><span class="fp">11:39</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Sophie Turner" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2357830e'/%3E%3C/svg%3E"></span><span class="sender" email="sophie.t@northwind.co.test" name="Sophie Turner">Sophie Turner</span></td>
+  <td class="subj"><b>Lead follow-up</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">12345678901</span>. Updated <span class="fp">PKR 12,000</span>, see <span class="fp">45%</span>.</span></td>
+  <td class="when"><span class="fp">12:52</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Hamza Sheikh" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2357aa03'/%3E%3C/svg%3E"></span><span class="sender" email="hamza.sheikh@gmail.test" name="Hamza Sheikh">Hamza Sheikh</span></td>
+  <td class="subj"><b>Your order has shipped</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">550e8400-e29b-41d4-a716-446655440000</span>. Updated <span class="fp">v1.109.2.0</span>, see <span class="fp">9 Dec 2026</span>.</span></td>
+  <td class="when"><span class="fp">13:05</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Priya Nair" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2357d0f8'/%3E%3C/svg%3E"></span><span class="sender" email="priya@lumen.test" name="Priya Nair">Priya Nair</span></td>
+  <td class="subj"><b>Quarterly report</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">sk_live_51HxYzAbCdEf12345678</span>. Updated <span class="fp">v2.3</span>, see <span class="fp">v1.109.2.0</span>.</span></td>
+  <td class="when"><span class="fp">14:18</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Daniel Kim" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2357f7ed'/%3E%3C/svg%3E"></span><span class="sender" email="dkim@fabrikam.test" name="Daniel Kim">Daniel Kim</span></td>
+  <td class="subj"><b>Contract draft</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">221B Baker Street</span>. Updated <span class="fp">45%</span>, see <span class="fp">2026-12-09</span>.</span></td>
+  <td class="when"><span class="fp">15:31</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Ayesha Khan" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23581ee2'/%3E%3C/svg%3E"></span><span class="sender" email="ayesha.khan@clinicplus.test" name="Ayesha Khan">Ayesha Khan</span></td>
+  <td class="subj"><b>Agent run summary</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">House 12, Street 5, Sector F-7/2</span>. Updated <span class="fp">2026</span>, see <span class="fp">$1,234.56</span>.</span></td>
+  <td class="when"><span class="fp">16:44</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Lucas Silva" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%235845d7'/%3E%3C/svg%3E"></span><span class="sender" email="lucas@silvaimoveis.com.test" name="Lucas Silva">Lucas Silva</span></td>
+  <td class="subj"><b>Contract draft</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">4111 1111 1111 1111</span>. Updated <span class="fp">12 items</span>, see <span class="fp">10-20</span>.</span></td>
+  <td class="when"><span class="fp">17:57</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Jane Doe" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23586ccc'/%3E%3C/svg%3E"></span><span class="sender" email="jane.doe@acme.test" name="Jane Doe">Jane Doe</span></td>
+  <td class="subj"><b>Invoice for December</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">PK36 SCBL 0000 0011 2345 6702</span>. Updated <span class="fp">10-20</span>, see <span class="fp">10:30:00</span>.</span></td>
+  <td class="when"><span class="fp">08:10</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Ali Raza" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%235893c1'/%3E%3C/svg%3E"></span><span class="sender" email="ali.raza@brightpath.test" name="Ali Raza">Ali Raza</span></td>
+  <td class="subj"><b>Re: onboarding call</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">12345678901</span>. Updated <span class="fp">3 Steps Ahead</span>, see <span class="fp">2026</span>.</span></td>
+  <td class="when"><span class="fp">09:23</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Maria Garcia" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2358bab6'/%3E%3C/svg%3E"></span><span class="sender" email="maria.garcia@contoso.test" name="Maria Garcia">Maria Garcia</span></td>
+  <td class="subj"><b>Invoice for December</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">550e8400-e29b-41d4-a716-446655440000</span>. Updated <span class="fp">2026-12-09</span>, see <span class="fp">09.12.2026</span>.</span></td>
+  <td class="when"><span class="fp">10:36</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Omar Farooq" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2358e1ab'/%3E%3C/svg%3E"></span><span class="sender" email="omar@farooq-legal.test" name="Omar Farooq">Omar Farooq</span></td>
+  <td class="subj"><b>Your order has shipped</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">sk_live_51HxYzAbCdEf12345678</span>. Updated <span class="fp">09/12/2026</span>, see <span class="fp">v2.3</span>.</span></td>
+  <td class="when"><span class="fp">11:49</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Sophie Turner" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%235908a0'/%3E%3C/svg%3E"></span><span class="sender" email="sophie.t@northwind.co.test" name="Sophie Turner">Sophie Turner</span></td>
+  <td class="subj"><b>Your order has shipped</b> <span class="snip">- Reach me at <span class="ph">(415) 555-0132</span>; ref <span class="sec">221B Baker Street</span>. Updated <span class="fp">9 Dec 2026</span>, see <span class="fp">09/12/2026</span>.</span></td>
+  <td class="when"><span class="fp">12:02</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Hamza Sheikh" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23592f95'/%3E%3C/svg%3E"></span><span class="sender" email="hamza.sheikh@gmail.test" name="Hamza Sheikh">Hamza Sheikh</span></td>
+  <td class="subj"><b>Pipeline update</b> <span class="snip">- Reach me at <span class="ph">+1 415 555 0132</span>; ref <span class="sec">House 12, Street 5, Sector F-7/2</span>. Updated <span class="fp">09.12.2026</span>, see <span class="fp">PKR 12,000</span>.</span></td>
+  <td class="when"><span class="fp">13:15</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Priya Nair" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2359568a'/%3E%3C/svg%3E"></span><span class="sender" email="priya@lumen.test" name="Priya Nair">Priya Nair</span></td>
+  <td class="subj"><b>Weekly sync notes</b> <span class="snip">- Reach me at <span class="ph">+44 20 7946 0958</span>; ref <span class="sec">4111 1111 1111 1111</span>. Updated <span class="fp">14:35</span>, see <span class="fp">3 Steps Ahead</span>.</span></td>
+  <td class="when"><span class="fp">14:28</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Daniel Kim" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%23597d7f'/%3E%3C/svg%3E"></span><span class="sender" email="dkim@fabrikam.test" name="Daniel Kim">Daniel Kim</span></td>
+  <td class="subj"><b>Invoice for December</b> <span class="snip">- Reach me at <span class="ph">415.555.0132</span>; ref <span class="sec">PK36 SCBL 0000 0011 2345 6702</span>. Updated <span class="fp">10:30:00</span>, see <span class="fp">2:05 PM</span>.</span></td>
+  <td class="when"><span class="fp">15:41</span></td>
+</tr>
+<tr class="row unread">
+  <td class="who"><span class="avatar"><img alt="Ayesha Khan" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2359a474'/%3E%3C/svg%3E"></span><span class="sender" email="ayesha.khan@clinicplus.test" name="Ayesha Khan">Ayesha Khan</span></td>
+  <td class="subj"><b>Agent run summary</b> <span class="snip">- Reach me at <span class="ph">+92 300 1234567</span>; ref <span class="sec">12345678901</span>. Updated <span class="fp">2:05 PM</span>, see <span class="fp">12 items</span>.</span></td>
+  <td class="when"><span class="fp">16:54</span></td>
+</tr>
+<tr class="row">
+  <td class="who"><span class="avatar"><img alt="Lucas Silva" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Ccircle cx='14' cy='14' r='14' fill='%2359cb69'/%3E%3C/svg%3E"></span><span class="sender" email="lucas@silvaimoveis.com.test" name="Lucas Silva">Lucas Silva</span></td>
+  <td class="subj"><b>Invoice for December</b> <span class="snip">- Reach me at <span class="ph">0300-1234567</span>; ref <span class="sec">550e8400-e29b-41d4-a716-446655440000</span>. Updated <span class="fp">$1,234.56</span>, see <span class="fp">14:35</span>.</span></td>
+  <td class="when"><span class="fp">17:07</span></td>
+</tr>
+</tbody></table>
+<aside id="contact">
+  <h3>Contact</h3>
+  <dl>
+    <dt>From</dt><dd id="c-from">Jane Doe &lt;jane.doe@acme.test&gt;</dd>
+    <dt>Phone</dt><dd>+44 20 7946 0958</dd>
+    <dt>Card</dt><dd>5500 0000 0000 0004</dd>
+    <dt>IBAN</dt><dd>GB82 WEST 1234 5698 7654 32</dd>
+    <dt>Address</dt><dd>1600 Pennsylvania Avenue NW</dd>
+    <dt>Record</dt><dd>507f1f77bcf86cd799439011</dd>
+    <dt>Note</dt><dd id="c-note">Spoke with Zainab Malik about the renewal.</dd>
+    <dt>Build</dt><dd class="fp-a">Chrome 159.0.8154.6, 12.5% faster, pages 10-20</dd>
+  </dl>
+  <label>Full name<input id="f-name" autocomplete="name" value="Jane Doe"></label>
+  <label>Work email<input id="f-email" type="email" value="jane.doe@acme.test"></label>
+  <label>Search<input id="f-search" value="quarterly report 2026"></label>
+  <label>Password<input id="f-pass" type="password" value="hunter2hunter2"></label>
+</aside>
+</main>
+<footer>Offview fixture v1.109.2.0 - 9 Dec 2026 - 200 rows</footer>
+<script>
+  // Standalone only (replay iframes run no scripts): ?mutate rewrites 50 snippets every 100 ms.
+  if (location.search.includes('mutate')) {
+    const snips = [...document.querySelectorAll('.snip .ph')];
+    let k = 0;
+    setInterval(() => {
+      for (let j = 0; j < 50; j++) {
+        const el = snips[(k + j) % snips.length];
+        el.firstChild.data = (k + j) % 2 ? '+92 321 765432' + (j % 10) : 'call at 14:' + String(j).padStart(2, '0');
+      }
+      k += 50;
+    }, 100);
+  }
+</script>
+</body>
+</html>

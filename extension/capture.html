@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en" class="studio">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Offview: screen and app capture</title>
+<link rel="icon" href="icons/icon-32.png">
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/base.css">
+<link rel="stylesheet" href="capture.css">
+</head>
+<body>
+<header class="cp-head">
+  <span class="brand" id="brand"></span>
+  <div class="cp-state" id="state" role="status" aria-live="polite"></div>
+</header>
+<main class="cp-main">
+  <div id="msg" class="cp-msg hidden" role="alert"></div>
+  <section class="cp-block" aria-labelledby="src-h">
+    <h2 class="cp-h" id="src-h">Screens and apps in this recording</h2>
+    <ul class="cp-list" id="list"></ul>
+    <p class="cp-empty" id="empty">None yet. Add your whole screen or one app window: a terminal, PowerShell, Notion, Office, a file window.</p>
+  </section>
+  <section class="cp-actions">
+    <div class="cp-choices">
+      <button id="add-window" class="btn btn-lg btn-primary" type="button" disabled>Share app window</button>
+      <button id="add-screen" class="btn btn-lg" type="button" disabled>Share entire screen</button>
+    </div>
+    <button id="cancel-pick" class="btn btn-lg" type="button" hidden>Cancel share request</button>
+    <p class="cp-note" id="cost"></p>
+  </section>
+  <section class="cp-facts" aria-label="What to know">
+    <p><b>The browser asks first.</b> Each screen or window needs your pick in Chrome's sharing dialog. Nothing is recorded until you press Share.</p>
+    <p><b>Keep this window open.</b> Closing it stops every screen source. You can minimise it.</p>
+    <p><b>A minimised app shows its last picture.</b> Windows that are minimised are not captured; covered windows usually are.</p>
+    <p><b>Video, not page text.</b> Automatic blur cannot read screen video. Draw blur boxes on a screen lane in Studio before you share an export.</p>
+  </section>
+</main>
+<script type="module" src="capture.js"></script>
+</body>
+</html>

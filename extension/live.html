@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en" class="studio">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Live recording · Offview Studio</title>
+  <link rel="icon" href="icons/icon-32.png">
+  <link rel="stylesheet" href="ui/tokens.css">
+  <link rel="stylesheet" href="ui/base.css">
+  <link rel="stylesheet" href="ui/trace.css">
+  <link rel="stylesheet" href="live.css">
+</head>
+<body>
+  <header class="bar">
+    <span class="brand" id="brand">Offview Studio</span>
+    <h1 id="task">Live recording</h1>
+    <div class="grow"></div>
+    <span id="status" role="status">Connecting</span>
+    <time id="elapsed" class="mono" role="timer">0:00</time>
+    <button class="btn btn-primary" id="stop" disabled>Stop</button>
+  </header>
+  <div id="notice" role="status" hidden></div>
+  <main>
+    <section class="stage" aria-labelledby="chat-heading">
+      <div class="chat-head">
+        <h2 id="chat-heading">Conversation</h2>
+        <span id="count"></span>
+        <div class="grow"></div>
+        <button class="btn btn-sm" id="follow" hidden>Back to live</button>
+      </div>
+      <div id="feed" tabindex="0" role="region" aria-label="Recorded messages">
+        <button type="button" id="more" class="btn btn-sm" hidden>Earlier messages</button>
+        <ol id="chat"></ol>
+        <div id="waiting"></div>
+      </div>
+      <section id="pages" aria-labelledby="pages-heading" hidden>
+        <h2 id="pages-heading">Recorded tabs</h2>
+        <ul id="tabs"></ul>
+      </section>
+    </section>
+    <aside id="trace" aria-label="Trace"></aside>
+  </main>
+  <section class="tl" aria-label="Live timeline">
+    <div id="lanes"></div>
+    <canvas id="timeline" aria-label="Select a moment in the recording" role="slider" tabindex="0" aria-valuemin="0"></canvas>
+  </section>
+  <script src="shared/privacy.js"></script>
+  <script type="module" src="live.js"></script>
+</body>
+</html>

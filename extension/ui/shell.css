@@ -1,0 +1,30 @@
+/* Studio shell header (ui/shell.js): same brand, navigation and action placement on every Studio page. */
+.shell { position: sticky; top: 0; z-index: 20; height: var(--shell-h, 52px); padding: 0 20px; gap: 12px; background: var(--bg); }
+.shell:is(.lb-bar, .st-bar) { padding-inline: clamp(16px, 5vw, 96px); gap: clamp(12px, 2.5vw, 32px); letter-spacing: -.012em; }
+.shell-lead { display: flex; align-items: center; gap: 4px; flex: none; min-height: 32px; }
+.shell-brand { min-height: 32px; padding: 0 6px; margin-left: -6px; border-radius: var(--r-6); font-size: 17px; font-weight: 680; letter-spacing: -.04em; }
+.shell-brand .brand-mark { width: 24px; height: 24px; }
+.shell-tag { margin-left: -2px; color: var(--ink-3); font-weight: 430; letter-spacing: -.03em; }
+.shell-nav { display: flex; align-items: center; gap: 6px; padding-left: 12px; }
+.shell-link { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: var(--r-6); color: var(--ink-2); text-decoration: none; font-weight: 500; white-space: nowrap; transition: background var(--d-fast) var(--ease), color var(--d-fast) var(--ease); }
+.shell-link .ic { color: var(--ink-3); }
+.shell-link:hover { background: var(--panel-2); color: var(--ink); }
+.shell-link[aria-current="page"] { background: var(--ink); color: var(--on-dark); }
+.shell-link[aria-current="page"] .ic { color: inherit; }
+.shell-ctx { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 10px; }
+.shell-crumb { flex: none; color: var(--line-2); font-size: var(--t-16); }
+.shell-actions { flex: none; display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.shell-actions .shell-sep { width: 1px; height: 20px; margin: 0 6px; background: var(--line); }
+@media (max-width: 900px) { .shell-link span, .shell-tag { display: none; } .shell-link { width: 32px; justify-content: center; padding: 0; } }
+/* The header always fits (shell.js fitShell): labels turn into icons step by step; screen readers keep them */
+.shell { min-width: 0; max-width: 100%; }
+.shell .lbl { white-space: nowrap; }
+.shell[data-fit="1"] .shell-link span, .shell[data-fit="1"] .shell-tag,
+.shell[data-fit="2"] .shell-link span, .shell[data-fit="2"] .shell-tag, .shell[data-fit="2"] .shell-actions .lbl,
+.shell[data-fit="3"] .shell-link span, .shell[data-fit="3"] .shell-tag, .shell[data-fit="3"] .shell-actions .lbl,
+.shell[data-fit="3"] .shell-brand > span:not(.shell-tag) {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+.shell:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .shell-link { width: 32px; justify-content: center; padding: 0; }
+.shell:is([data-fit="2"], [data-fit="3"]) .shell-actions .btn:has(.lbl), .shell:is([data-fit="2"], [data-fit="3"]) .shell-actions .seg > button:has(.lbl) { min-width: 32px; padding-left: 8px; padding-right: 8px; gap: 0; }
+.shell[data-fit="3"] .vb-meta { display: none; }

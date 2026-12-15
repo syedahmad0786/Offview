@@ -1,0 +1,135 @@
+/* Offview design tokens. Single source of truth for colour, type, spacing, radius and motion. */
+@font-face {
+  font-family: "Inter";
+  src: url("fonts/InterVariable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("fonts/JetBrainsMono-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("fonts/JetBrainsMono-Medium.woff2") format("woff2");
+  font-weight: 500 700;
+  font-display: swap;
+}
+
+:root {
+  /* surfaces */
+  --bg: #FAF7F2;
+  --panel: #F4EFE7;
+  --panel-2: #EFE9DF;
+  --raised: #FFFFFF;
+  --line: #E8E1D6;
+  --line-2: #DDD4C6;
+  --stage: #EEE8DE;
+
+  /* ink */
+  --ink: #1F1D1A;
+  --ink-2: #5F5950;
+  --ink-3: #6E675C;   /* tertiary text, >= 4.6:1 on --bg, --panel and --stage */
+  --ink-4: #8F887D;   /* icons, disabled, dividers only (3.3:1) */
+  --on-dark: #FAF7F2;
+
+  /* accent */
+  --accent: #E8590C;
+  --accent-strong: #C2410C;   /* filled buttons + accent text (white 5.2:1) */
+  --accent-press: #B93D0B;
+  --accent-hover-soft: #D9480F;
+  --accent-tint: #FDEBDD;
+  --accent-tint-2: #FBDDC6;
+  --ring: rgba(232, 89, 12, .35);
+  --rec: #D92D20;
+  --rec-tint: #FDE7E4;
+
+  /* muted status tones */
+  --ok: #4D7C5B;
+  --ok-tint: #E6EFE7;
+  --warn: #9A6A12;
+  --warn-tint: #F7EED8;
+  --frozen: #4F6D86;
+  --frozen-tint: #E5ECF1;
+
+  /* type */
+  --font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --t-12: 12px; --t-13: 13px; --t-14: 14px; --t-16: 16px; --t-20: 20px; --t-28: 28px;
+
+  /* geometry */
+  --r-6: 6px; --r-8: 8px; --r-12: 12px;
+  --ctl: 32px;
+  --ctl-sm: 28px;
+  --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 20px; --s-6: 24px; --s-8: 32px; --s-10: 40px;
+
+  /* elevation */
+  --shadow-1: 0 1px 2px rgba(31, 29, 26, .06);
+  --shadow-frame: 0 1px 2px rgba(31, 29, 26, .06), 0 12px 32px rgba(31, 29, 26, .10);
+  --shadow-pop: 0 1px 2px rgba(31, 29, 26, .08), 0 8px 24px rgba(31, 29, 26, .12);
+
+  /* motion */
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --ease-io: cubic-bezier(.65, 0, .35, 1);
+  --d-fast: 160ms;
+  --d: 200ms;
+  --d-cut: 220ms;
+}
+
+:root.studio, .xp-title-card, .cap-bar, .xp-cover, .xw-msg, .ovl, .chat-rail:not(.aside-page) {
+  --code: var(--mono);
+  --bg: #FAF9F5;
+  --raised: #FFFEFA;
+  --panel: #F1F0EB;
+  --panel-2: #EAE9E3;
+  --line: #E5E4DD;
+  --line-2: #D9D7D0;
+  --ink: #242421;
+  --ink-2: #53524E;
+  --ink-3: #68665F;
+  --ink-4: #85827A;
+  --accent: #F56A27;
+  --accent-strong: #BA410D;
+  --accent-press: #A73504;
+  --accent-tint: #FFEADB;
+  --action: #FF7A36;
+  --action-hover: #FF894B;
+  --on-action: #24180E;
+  --matte: #232321;
+  --deck: #2C2C29;
+  --deck-on: #777770;
+  --deck-active: #492C1C;
+  --shadow-matte: 0 1px 2px #0005, 0 10px 24px #0004;
+  --shadow-poster: 0 2px 4px #26242017, 0 8px 18px #23231E0E;
+  --shadow-sheet: 0 1px 2px #31312B16, 0 6px 20px #2828210A;
+  --shell-h: 60px;
+}
+
+@media (min-width: 1280px) {
+  :root.studio:has(.st-bar, .lb-bar) { --shell-h: 70px; }
+}
+
+.studio :is(.tl, .conv-min .conv, .ag-out, .pp-head, .cp-head, #stage .st-stripbar, #stage .st-strip-label,
+  #stage .st-idle, #stage .st-pager, #stage .tile-cap, #stage .st-frame-note,
+  #stage:not(.st-framed) .st-head) {
+  --ink: #FBFAF5;
+  --ink-2: #DEDED5;
+  --ink-3: #C4C3BB;
+  --ink-4: #A5A49C;
+  --on-dark: var(--matte);
+  --bg: #383935;
+  --raised: #444541;
+  --panel: var(--deck);
+  --panel-2: #51514D;
+  --line: #444541;
+  --line-2: #595A54;
+  --accent-strong: var(--action);
+  --accent-tint: var(--deck-active);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --d-fast: 0ms; --d: 0ms; --d-cut: 0ms; }
+}

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en" class="studio">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compare runs · Offview Studio</title>
+<link rel="icon" href="icons/icon-32.png">
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/base.css">
+<link rel="stylesheet" href="ui/shell.css">
+<link rel="stylesheet" href="compare.css">
+</head>
+<body>
+<header class="appbar shell lb-bar" data-shell="recordings">
+  <div class="shell-lead"></div>
+  <div class="shell-ctx"></div>
+  <div class="shell-actions"><a class="btn btn-ghost" href="compare.html" id="restart">Start over</a></div>
+</header>
+<main>
+  <div class="cmp-title">
+    <h1>Compare runs</h1>
+    <a class="btn" id="swap" hidden>Swap runs</a>
+  </div>
+  <div id="runs" aria-live="polite"></div>
+  <section id="picker" hidden>
+    <div class="cmp-subhead">
+      <h2 id="choose"></h2>
+      <label class="search"><span id="glass"></span><input type="search" id="find" class="input" placeholder="Find by name or date" aria-label="Find by name or date" autocomplete="off" spellcheck="false"></label>
+    </div>
+    <div id="choices"></div>
+    <p id="progress" role="status"></p>
+    <button class="btn" id="more" hidden>More recordings</button>
+  </section>
+  <div id="comparison"></div>
+</main>
+<script type="module" src="compare.js"></script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+{
+  "name": "offview",
+  "repository": "github:syedahmad0786/Offview",
+  "homepage": "https://github.com/syedahmad0786/Offview#readme",
+  "bugs": "https://github.com/syedahmad0786/Offview/issues",
+  "version": "1.0.0",
+  "private": true,
+  "files": ["agent", "extension", "docs/AGENT-CONTROL.md", "docs/COMPATIBILITY.md", "THIRD_PARTY_NOTICES.md"],
+  "description": "Flight recorder for browser agents (Chrome MV3 extension). The extension in extension/ needs no build.",
+  "type": "module",
+  "bin": { "offview": "agent/offview.mjs" },
+  "license": "MIT",
+  "scripts": {
+    "test": "node --import ./tests/no-network.mjs --test \"tests/**/*.test.js\"",
+    "test:e2e": "node tests/e2e/run.mjs",
+    "perf": "node perf/run.mjs",
+    "test:perf": "node tests/e2e/perf-heavy.mjs",
+    "test:agent": "node tests/e2e/agent.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.2"
+  }
+}

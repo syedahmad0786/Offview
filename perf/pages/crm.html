@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Contacts - perf CRM</title>
+<!--BASE-->
+<style>
+body{margin:0;font:14px/1.4 Inter,system-ui,Arial,sans-serif;color:#1f2937;background:#f9fafb}
+.app{display:flex;height:100vh}
+nav{width:220px;background:#111827;color:#d1d5db;padding:12px}
+nav a{display:block;padding:8px 12px;color:#d1d5db;text-decoration:none;border-radius:6px}nav a.on{background:#374151;color:#fff}
+main{flex:1;overflow:auto;padding:20px 28px}
+.bar{display:flex;justify-content:space-between;align-items:center}
+#saved{color:#6b7280;font-size:12px}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e5e7eb}
+td,th{padding:8px 10px;border-bottom:1px solid #f3f4f6;text-align:left;white-space:nowrap}
+tr.c{cursor:pointer}tr.c:hover{background:#eff6ff}
+form{background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:20px;display:grid;grid-template-columns:1fr 1fr;gap:14px 20px;max-width:900px}
+label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#6b7280}
+input,select,textarea{font:inherit;padding:8px 10px;border:1px solid #d1d5db;border-radius:6px;color:#111827}
+.full{grid-column:1/-1}.checks{display:flex;gap:16px;flex-wrap:wrap}.checks label{flex-direction:row;align-items:center;color:#374151}
+button{font:inherit;padding:8px 16px;border-radius:6px;border:0;background:#2563eb;color:#fff;cursor:pointer}
+.kan{display:flex;gap:12px}.col{flex:1;background:#f3f4f6;border-radius:8px;padding:8px}.opp{background:#fff;border-radius:6px;padding:8px;margin:6px 0;border:1px solid #e5e7eb}
+</style></head>
+<body>
+<div class="app">
+<nav id="nav"><b style="display:block;padding:8px 12px;color:#fff">perf CRM</b></nav>
+<main><div class="bar"><h2 id="h">Contacts</h2><span id="saved">All changes saved</span></div><div id="view"></div></main>
+</div>
+<script src="/_/fake.js"></script><script src="/_/common.js"></script>
+<script>
+(function () {
+  const { fake: f, el, base } = PerfKit;
+  const contacts = [];
+  for (let i = 0; i < 60; i++) { const p = f.person(); contacts.push({ id: 1000 + i, ...p, stage: f.pick(['Lead', 'Qualified', 'Proposal', 'Won', 'Lost']), source: f.pick(['Website', 'Referral', 'Facebook Ads', 'Cold call']), city: f.pick(['Karachi', 'Lahore', 'London', 'Austin', 'Berlin', 'Toronto']), tags: ['vip', 'newsletter'].filter(() => f.r() < 0.4) }); }
+  const ROUTES = [['contacts', 'Contacts'], ['opportunities', 'Opportunities'], ['conversations', 'Conversations'], ['calendar', 'Calendar'], ['settings', 'Settings']];
+  const nav = document.getElementById('nav');
+  for (const [r, t] of ROUTES) nav.appendChild(el('a', { href: base + r + location.search, 'data-agent': 'nav', 'data-route': r, text: t }));
+  nav.addEventListener('click', (e) => { const a = e.target.closest('a'); if (!a) return; e.preventDefault(); go(a.getAttribute('href')); });
+  const view = document.getElementById('view'), h = document.getElementById('h');
+  function go(url) { history.pushState(null, '', url); render(); }
+  addEventListener('popstate', render);
+  function field(label, name, value, type) { return el('label', {}, [label, el('input', { name, type: type || 'text', value: value || '', 'data-agent': 'field', autocomplete: 'off' })]); }
+  function select(label, name, opts, v) { const s = el('select', { name, 'data-agent': 'select' }); for (const o of opts) { const op = el('option', { text: o }); if (o === v) op.selected = true; s.appendChild(op); } return el('label', {}, [label, s]); }
+  function render() {
+    const rel = location.pathname.slice(base.length);
+    const [route, id] = rel.split('/');
+    nav.querySelectorAll('a').forEach((a) => a.classList.toggle('on', a.dataset.route === (route || 'contacts')));
+    view.textContent = '';
+    if (route === 'contacts' && id) {
+      const c = contacts.find((x) => String(x.id) === id) || contacts[0];
+      h.textContent = c.name; document.title = c.name + ' - perf CRM';
+      const form = el('form', { autocomplete: 'off' }, [
+        field('First name', 'first', c.first), field('Last name', 'last', c.last),
+        field('Email', 'email', c.email, 'email'), field('Phone', 'phone', c.phone, 'tel'),
+        field('Company', 'company', c.company), field('City', 'city', c.city),
+        select('Pipeline stage', 'stage', ['Lead', 'Qualified', 'Proposal', 'Won', 'Lost'], c.stage),
+        select('Lead source', 'source', ['Website', 'Referral', 'Facebook Ads', 'Cold call'], c.source),
+        select('Owner', 'owner', ['Hina Qureshi', 'Daniel Evans', 'Priya Patel'], 'Hina Qureshi'),
+        field('Date of birth', 'dob', '', 'date'),
+        el('label', { class: 'full' }, ['Password for client portal', el('input', { name: 'portal_password', type: 'password', 'data-agent': 'password', autocomplete: 'new-password' })]),
+        el('div', { class: 'checks full' }, ['vip', 'newsletter', 'do-not-disturb', 'sms-opt-in'].map((t) => el('label', {}, [el('input', { type: 'checkbox', name: t, 'data-agent': 'check' }), t]))),
+        el('label', { class: 'full' }, ['Notes', el('textarea', { name: 'notes', rows: '4', 'data-agent': 'notes' })]),
+        el('div', { class: 'full' }, [el('button', { type: 'submit', 'data-agent': 'save', text: 'Save contact' }), ' ', el('a', { href: base + 'contacts' + location.search, 'data-agent': 'back', text: 'Back to contacts' })]),
+      ]);
+      form.onsubmit = (e) => { e.preventDefault(); document.getElementById('saved').dataset.at = Date.now(); };
+      form.querySelector('[data-agent="back"]').onclick = (e) => { e.preventDefault(); go(e.target.getAttribute('href')); };
+      view.appendChild(form);
+    } else if (route === 'opportunities') {
+      h.textContent = 'Opportunities'; document.title = 'Opportunities - perf CRM';
+      const k = el('div', { class: 'kan' });
+      for (const st of ['Lead', 'Qualified', 'Proposal', 'Won']) { const col = el('div', { class: 'col' }, [el('b', { text: st })]); for (const c of contacts.filter((x) => x.stage === st)) col.appendChild(el('div', { class: 'opp', 'data-agent': 'opp' }, [el('div', { text: c.name }), el('small', { text: c.company + ' · $' + f.int(500, 25000) })])); k.appendChild(col); }
+      view.appendChild(k);
+    } else if (route && route !== 'contacts') {
+      h.textContent = route[0].toUpperCase() + route.slice(1); document.title = h.textContent + ' - perf CRM';
+      view.appendChild(el('p', { text: 'Nothing here yet.' }));
+    } else {
+      h.textContent = 'Contacts'; document.title = 'Contacts - perf CRM';
+      const t = el('table', {}, [el('tr', {}, ['Name', 'Email', 'Phone', 'Company', 'Stage', 'Source'].map((x) => el('th', { text: x })))]);
+      for (const c of contacts) { const tr = el('tr', { class: 'c', 'data-agent': 'contact', 'data-id': c.id }, [c.name, c.email, c.phone, c.company, c.stage, c.source].map((x) => el('td', { text: x }))); t.appendChild(tr); }
+      t.addEventListener('click', (e) => { const tr = e.target.closest('tr.c'); if (tr) go(base + 'contacts/' + tr.dataset.id + location.search); });
+      view.appendChild(t);
+    }
+  }
+  render();
+  const saved = document.getElementById('saved');
+  setInterval(() => { const at = Number(saved.dataset.at || 0); saved.textContent = at ? 'Saved ' + Math.round((Date.now() - at) / 1000) + 's ago' : 'All changes saved · ' + new Date().toLocaleTimeString(); }, 1000);
+})();
+</script>
+</body></html>

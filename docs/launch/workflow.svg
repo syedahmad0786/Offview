@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 332" width="1200" height="332" role="img" aria-labelledby="title desc">
+  <title id="title">From a recording request to a replay you can share</title>
+  <desc id="desc">Ask to record a task. Offview puts the claimed trail, shuttle, and forecast tabs on one timeline. Review the steps in Studio before you export an HTML replay, a video, or a guide.</desc>
+  <rect width="1200" height="332" fill="#FAF7F2"/>
+  <g stroke="#E8590C" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M255 166H285Q306 166 306 145V90Q306 68 328 68H339M306 166H339M285 166Q306 166 306 187V242Q306 264 328 264H339"/>
+    <path d="M554 68H578Q599 68 599 89V145Q599 166 620 166H658M554 166H599M554 264H578Q599 264 599 243V187Q599 166 620 166"/>
+    <path d="M642 152 658 166 642 180"/>
+    <path d="M875 166H904Q925 166 925 145V90Q925 68 947 68H977M925 166H977M904 166Q925 166 925 187V242Q925 264 947 264H977"/>
+    <path d="M966 57 977 68 966 79M966 155 977 166 966 177M966 253 977 264 966 275"/>
+  </g>
+  <g font-family="Inter, Arial, sans-serif" fill="#1F1D1A" font-size="30" font-weight="600" letter-spacing="-1">
+    <path d="M54 118H234Q255 118 255 139V193Q255 214 234 214H100L64 239V214H54Q33 214 33 193V139Q33 118 54 118Z"/>
+    <text x="144" y="176" text-anchor="middle" fill="#FAF7F2">Record this</text>
+    <g transform="translate(354 46)" stroke="#1F1D1A" fill="none" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M0 38 18 6 37 38ZM25 17 32 8 48 38H35M11 19 17 22 23 16"/>
+      <rect x="6" y="102" width="34" height="32" rx="7"/>
+      <path d="M6 110H40M6 124H40M12 135V139M34 135V139M13 129H15M31 129H33"/>
+      <circle cx="17" cy="212" r="10" fill="#FF9D59"/>
+      <path d="M17 194V191M2 198 0 196M32 198 34 196M0 211H-3M13 234A8 8 0 0 1 15 218 12 12 0 0 1 38 218 8 8 0 0 1 38 234Z" fill="#FAF7F2"/>
+    </g>
+    <text x="420" y="78">Trails</text>
+    <text x="420" y="176">Shuttle</text>
+    <text x="420" y="274">Forecast</text>
+    <rect x="681" y="75" width="194" height="182" rx="25"/>
+    <g fill="none" stroke-width="8" stroke-linecap="round">
+      <path d="M720 118H745M767 118H831M720 154H782M804 154H831" stroke="#FAF7F2"/>
+      <path d="M720 136H765M787 136H831" stroke="#FF9D59"/>
+      <path d="M792 102V171" stroke="#FF782A" stroke-width="5"/>
+    </g>
+    <text x="778" y="208" text-anchor="middle" fill="#FAF7F2">Studio</text>
+    <text x="778" y="236" text-anchor="middle" font-size="22" font-weight="500" fill="#FAF7F2">Review steps</text>
+    <text x="1006" y="78">HTML</text>
+    <text x="1006" y="176">Video</text>
+    <text x="1006" y="274">Guide</text>
+  </g>
+</svg>

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>New client · Northwind CRM</title>
+<style>
+body{margin:0;font:14px/1.45 system-ui,sans-serif;color:#1f2328;background:#f6f8fa}
+header{display:flex;align-items:center;gap:12px;padding:12px 24px;background:#24292f;color:#fff}
+header b{font-size:15px} header nav a{color:#d0d7de;margin-right:14px;text-decoration:none}
+main{max-width:720px;margin:28px auto;background:#fff;border:1px solid #d0d7de;border-radius:8px;padding:24px 28px}
+h1{font-size:20px;margin:0 0 18px} label{display:block;margin:14px 0 4px;font-weight:600;font-size:13px}
+input,select,textarea{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #d0d7de;border-radius:6px;font:inherit}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:16px} .chk{display:flex;gap:8px;align-items:center;margin-top:16px;font-weight:400}
+.chk input{width:auto} button{margin-top:20px;padding:9px 18px;background:#1f883d;color:#fff;border:0;border-radius:6px;font:inherit;font-weight:600}
+#ok{display:none;margin-top:16px;padding:12px;background:#dafbe1;border-radius:6px}
+</style></head><body>
+<header><b>Northwind CRM</b><nav><a href="#">Clients</a><a href="#">Deals</a><a href="#">Reports</a></nav></header>
+<main><h1>Add a client</h1>
+<form id="f" autocomplete="off">
+<div class="row"><div><label for="name">Contact name</label><input id="name" name="name" autocomplete="name"></div>
+<div><label for="company">Company</label><input id="company" name="company"></div></div>
+<div class="row"><div><label for="email">Email</label><input id="email" type="email" name="email"></div>
+<div><label for="phone">Phone</label><input id="phone" type="tel" name="phone"></div></div>
+<label for="plan">Plan</label><select id="plan"><option>Starter</option><option>Growth</option><option>Enterprise</option></select>
+<label for="notes">Notes</label><textarea id="notes" rows="3"></textarea>
+<label class="chk"><input type="checkbox" id="nda"> NDA signed</label>
+<button type="submit">Save client</button>
+<div id="ok">Saved. Owner: Sara Ahmed &lt;sara.ahmed@northwind.test&gt;, +92 300 1234567</div>
+</form></main>
+<script>document.getElementById('f').addEventListener('submit',e=>{e.preventDefault();document.getElementById('ok').style.display='block'});</script>
+</body></html>

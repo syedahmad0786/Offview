@@ -1,0 +1,17 @@
+/* Blurred UI text from blurHtml() (step log, bubbles, captions). Add .abx-reveal on an ancestor to show it. */
+.abx-redact {
+  color: transparent;
+  text-shadow: 0 0 6px rgba(31, 29, 26, 0.7);
+  background: rgba(31, 29, 26, 0.06);
+  border-radius: 3px;
+  user-select: none;
+}
+.abx-reveal .abx-redact {
+  color: inherit;
+  text-shadow: none;
+  background: none;
+  user-select: auto;
+}
+@media (forced-colors: active) {
+  .abx-redact { color: CanvasText; background: CanvasText; forced-color-adjust: none; }
+}

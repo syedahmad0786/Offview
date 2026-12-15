@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en" class="studio">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Offview control panel</title>
+<link rel="icon" href="icons/icon-32.png">
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/base.css">
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+<header class="pp-head">
+  <span class="brand" id="brand"></span>
+  <button type="button" class="btn btn-sm hidden" id="watch" title="Open Studio in a background tab">Watch live</button>
+  <div class="pp-state" id="state" role="status" aria-live="polite"><span class="pp-idle">Loading</span></div>
+</header>
+<main class="pp-main" id="main">
+  <div id="err" class="pp-err hidden" role="alert"></div>
+  <section class="pp-block pp-choices hidden" id="task-choices" aria-labelledby="choices-h">
+    <h2 class="pp-h" id="choices-h">Choose an Aside task</h2>
+    <p id="choice-note">Match the number shown in Aside. Only tasks waiting in this window appear here. Offview records claimed pages and authorized logs, not your screen.</p>
+    <ul class="pp-agent-list" id="choice-list"></ul>
+    <button type="button" class="btn btn-ghost" id="panel-controls">Open full control panel</button>
+  </section>
+  <div id="safe" class="pp-safe"></div>
+  <div id="undo" class="pp-undo hidden" role="status" aria-live="polite"></div>
+  <div id="health" class="pp-health" role="status" aria-live="polite" aria-label="Recording health"></div>
+
+  <section class="pp-block pp-agents hidden" id="agents-block" aria-labelledby="agents-h">
+    <h2 class="pp-h" id="agents-h">Agent recordings</h2>
+    <ul class="pp-agent-list" id="agents"></ul>
+  </section>
+
+  <section class="pp-block pp-scope hidden" id="scope-block" aria-labelledby="scope-h">
+    <div class="pp-hrow"><h2 class="pp-h" id="scope-h">What to record</h2><button type="button" class="pp-scrchip" id="screen-opt" role="switch" aria-checked="false"></button></div>
+    <div class="pp-scopes" id="scopes" role="radiogroup" aria-labelledby="scope-h"></div>
+    <div class="pp-picker hidden" id="picker" role="group" aria-label="Tabs to record"></div>
+  </section>
+
+  <section class="pp-block pp-live hidden" id="live" aria-label="Recording">
+    <div id="readout" class="pp-readout" aria-label="Live stats"></div>
+    <div id="thistab" class="pp-thistab"></div>
+  </section>
+
+  <section class="pp-block pp-video" aria-label="Screen sharing">
+    <div><span id="window-recorder-state" role="status">Screen not armed</span><button type="button" class="btn btn-sm" id="window-recorder" aria-describedby="window-recorder-note" disabled>Share for personal recordings</button></div>
+    <p id="window-recorder-note">Your recordings use this share until you stop sharing. Agent tasks don’t. Everything visible, including what you type, is recorded and exported without automatic blur.</p>
+  </section>
+
+  <section class="pp-block pp-actions" aria-label="Actions">
+    <div class="pp-cta">
+      <button id="toggle" class="btn btn-lg btn-primary pp-go" type="button" disabled>Record</button>
+      <button id="studio" class="btn btn-lg pp-go" type="button" aria-labelledby="studio-label" aria-describedby="studio-desc">
+        <span class="pp-studio-copy"><span id="studio-label">Open Studio</span><small id="studio-desc">Recordings &amp; settings</small></span>
+      </button>
+    </div>
+    <button id="anyway" class="btn pp-anyway hidden" type="button"></button>
+    <p class="pp-hint" id="hint"><span id="hint-text"></span><span class="pp-key" data-shortcut></span></p>
+  </section>
+
+  <section class="pp-block pp-recent hidden" id="recent-block" aria-labelledby="recent-h">
+    <h2 class="pp-h" id="recent-h">Recent recordings</h2>
+    <ul class="pp-recent-list" id="recent"></ul>
+    <div id="recent-live" class="sr-only" role="status" aria-live="polite"></div>
+  </section>
+
+  <section class="pp-block pp-site" id="site" aria-label="This site"></section>
+  <section id="suggest" class="pp-block hidden" aria-label="Suggestion"></section>
+</main>
+<footer class="pp-foot">
+  <div class="seg seg-sm" id="quality" role="group" aria-label="Capture quality">
+    <button type="button" data-q="lite" aria-pressed="false">Lite</button>
+    <button type="button" data-q="balanced" aria-pressed="false">Balanced</button>
+    <button type="button" data-q="full" aria-pressed="false">Full</button>
+  </div>
+  <label class="pp-inline pp-strict" data-tip="Removes emails and numbers before saving" data-tip-pos="top"><span>Strict privacy</span><span class="switch"><input type="checkbox" role="switch" data-key="strictPrivacy"><span class="track"></span></span></label>
+  <button class="btn btn-ghost btn-icon btn-sm" type="button" id="go-settings" aria-label="Settings" data-tip="Settings" data-tip-pos="top"></button>
+</footer>
+<script type="module" src="popup.js"></script>
+</body>
+</html>

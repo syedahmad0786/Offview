@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en" class="studio">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings · Offview Studio</title>
+<link rel="icon" href="icons/icon-32.png">
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/base.css">
+<link rel="stylesheet" href="ui/shell.css">
+<link rel="stylesheet" href="settings.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to settings</a>
+<header class="appbar shell st-bar" data-shell="settings">
+  <div class="shell-lead"></div>
+  <div class="shell-ctx"></div>
+  <div class="shell-actions">
+    <button class="btn btn-ghost btn-icon" type="button" id="help" aria-label="Keyboard shortcuts" data-tip="Keyboard shortcuts  ?"></button>
+  </div>
+</header>
+<div class="st-wrap">
+  <nav class="st-nav" aria-label="Settings sections">
+    <h1 class="st-title">Settings</h1>
+    <a href="#recording" data-sec="recording">Recording</a>
+    <a href="#privacy" data-sec="privacy">Privacy</a>
+    <a href="#exclusions" data-sec="exclusions">Site exclusions</a>
+    <a href="#storage" data-sec="storage">Storage</a>
+    <a href="#keyboard" data-sec="keyboard">Keyboard</a>
+    <a href="#agent" data-sec="agent">Agent control</a>
+    <a href="#usage" data-sec="usage">Usage data</a>
+    <a href="#about" data-sec="about">About</a>
+  </nav>
+  <main id="main" class="st-main" tabindex="-1">
+    <div class="st-find" role="search">
+      <label class="sr-only" for="st-filter">Filter settings</label>
+      <span class="search"><input class="input" type="search" id="st-filter" placeholder="Filter settings" autocomplete="off" spellcheck="false" aria-keyshortcuts="/" aria-controls="main"><kbd class="kbd" aria-hidden="true">/</kbd></span>
+    </div>
+    <div class="st-nomatch" id="st-nomatch" role="status"></div>
+    <section id="recording" class="st-sec" aria-labelledby="h-recording"></section>
+    <section id="privacy" class="st-sec" aria-labelledby="h-privacy"></section>
+    <section id="exclusions" class="st-sec" aria-labelledby="h-exclusions"></section>
+    <section id="storage" class="st-sec" aria-labelledby="h-storage"></section>
+    <section id="keyboard" class="st-sec" aria-labelledby="h-keyboard"></section>
+    <section id="agent" class="st-sec" aria-labelledby="h-agent"></section>
+    <section id="usage" class="st-sec" aria-labelledby="h-usage"></section>
+    <section id="about" class="st-sec" aria-labelledby="h-about"></section>
+  </main>
+</div>
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+<script type="module" src="settings.js"></script>
+<script type="module" src="settings-telemetry.js"></script>
+<script type="module" src="settings-filter.js"></script>
+</body>
+</html>

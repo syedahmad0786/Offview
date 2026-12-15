@@ -1,0 +1,34 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Screen clock fixture</title>
+<style>
+  html, body { margin: 0; background: #fff; font: 600 28px/1.2 system-ui, sans-serif; }
+  #bits { position: absolute; left: 20px; top: 20px; display: grid; grid-template-columns: repeat(20, 40px); }
+  #bits i { width: 40px; height: 40px; display: block; }
+  #clock { position: absolute; left: 20px; top: 90px; }
+  button { position: absolute; left: 20px; top: 150px; font-size: 20px; }
+</style>
+<!-- The page shows Date.now() / 100 (mod 2^18) as 18 black/white squares, framed by a white bit at each end. A
+     screen lane that captured this page can be read back at any time T and compared with T: the sync check. -->
+<div id="bits"></div>
+<div id="clock"></div>
+<button id="b" type="button">Mark</button>
+<script>
+  const bits = document.getElementById('bits'), clock = document.getElementById('clock');
+  for (let i = 0; i < 20; i++) bits.appendChild(document.createElement('i'));
+  const cells = [...bits.children];
+  function tick() {
+    const v = Math.floor(Date.now() / 100) % (1 << 18);
+    cells[0].style.background = '#f00';
+    cells[19].style.background = '#00f';
+    for (let i = 0; i < 18; i++) cells[i + 1].style.background = (v >> (17 - i)) & 1 ? '#000' : '#fff';
+    clock.textContent = String(v);
+  }
+  setInterval(tick, 50); tick();
+  // where the bits are on the screen, in device pixels (for the test)
+  window.bitsOnScreen = () => {
+    const r = bits.getBoundingClientRect(), d = devicePixelRatio;
+    const top = window.screenY + (window.outerHeight - window.innerHeight), left = window.screenX + (window.outerWidth - window.innerWidth) / 2;
+    return { x: Math.round((left + r.left) * d), y: Math.round((top + r.top) * d), cell: 40 * d };
+  };
+</script>

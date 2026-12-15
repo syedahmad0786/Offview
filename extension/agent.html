@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en" class="studio">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Offview agent commands</title>
+<link rel="icon" href="icons/icon-32.png">
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/base.css">
+<link rel="stylesheet" href="agent.css">
+</head>
+<body>
+<header class="appbar ag-bar">
+  <a class="brand" href="library.html" id="brand" aria-label="Offview library"></a>
+  <span class="ag-crumb" aria-hidden="true">/</span>
+  <span class="ag-title">Agent commands</span>
+</header>
+<main class="ag-main" id="main">
+  <h1>Agent commands</h1>
+  <p class="ag-intro">Check recording status or run a command in this browser. Commands require Agent control to be on in Settings.</p>
+  <div class="ag-state" id="gate" role="status">Checking Agent control…</div>
+  <div class="ag-status-action"><button id="check-status" class="btn" type="button">Check recording status</button></div>
+  <section class="ag-out" aria-labelledby="h-result">
+    <h2 id="h-result">Result</h2>
+    <p id="result-status" class="ag-result-status" role="status"></p>
+    <pre id="result" class="ag-result mono" data-state="idle" tabindex="0" aria-label="Command output">No command yet.</pre>
+    <p id="download" class="ag-dl hidden"></p>
+  </section>
+  <section class="ag-card" aria-labelledby="h-run">
+    <h2 id="h-run">Run a command</h2>
+    <form id="run" class="ag-form" novalidate>
+      <label for="cmd">Command</label>
+      <select id="cmd" class="input" aria-describedby="command-help"></select>
+      <p id="command-help" class="ag-help"></p>
+      <label for="args">Arguments (JSON)</label>
+      <textarea id="args" class="input mono" rows="4" spellcheck="false">{}</textarea>
+      <details id="scope-help" class="ag-help" hidden>
+        <summary>Recording scope options</summary>
+        <p><strong>For a task that shares the browser, pass your own <code>sessionKey</code> and open each page with <code>open</code></strong> (<code>agent.html?cmd=open&amp;key=KEY&amp;start=true&amp;url=…</code>). A start with no scope records nothing by itself: the recording holds only the pages you open through <code>open</code>, tabs opened from those, and open tabs you claim by their id. A tab that was open before the start is never taken unless you name its id. With no tab after 2 minutes, the recording ends itself.</p>
+        <dl class="ag-examples">
+          <dt>Only what you claim</dt><dd><code>{"sessionKey":"my-task"}</code></dd>
+          <dt>Open tabs, by id</dt><dd><code>{"scope":"tabs","tabIds":[42,43]}</code> (get IDs with <code>tabs.list</code>)</dd>
+          <dt>Tabs opened later in a tab group</dt><dd><code>{"scope":"group","groupId":7}</code> (get group IDs with <code>tabs.list</code>)</dd>
+          <dt>Tabs opened later in the focused window</dt><dd><code>{"scope":"window"}</code></dd>
+          <dt>Tabs opened later at an address</dt><dd><code>{"sessionKey":"my-task","scope":"urls","urls":["mail.google.com"]}</code></dd>
+          <dt>Every tab opened later</dt><dd><code>{"scope":"all"}</code></dd>
+        </dl>
+        <p>Group, window, address and "all" are rules for tabs opened after the start. They never take a tab that is already open; claim those by id. A tab a rule has taken stays in the recording if it navigates away, subject to your exclusions.</p>
+      </details>
+      <div><button id="run-command" class="btn btn-primary" type="submit">Run command</button></div>
+    </form>
+  </section>
+  <details class="ag-reference">
+    <summary>Command reference and scripting</summary>
+    <p class="ag-help">Give each task a unique <code>sessionKey</code> and reuse it on every recording command for that task. Open <code>agent.html?cmd=status&amp;sessionKey=task-42</code>, pass <code>sessionKey</code> in JSON arguments, or call <code>window.offview.call(cmd, args)</code> from this page. URL commands run once. Protected video uses the authenticated native bridge or a person’s Studio export.</p>
+    <div id="ref" class="ag-reference-table"></div>
+  </details>
+</main>
+<script type="module" src="agent-page.js"></script>
+</body>
+</html>

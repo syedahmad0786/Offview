@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Ads Manager - perf ads</title>
+<!--BASE-->
+<style>
+body{margin:0;font:13px/1.4 system-ui,Arial,sans-serif;color:#1c2b33;background:#f0f2f5}
+header{height:48px;background:#fff;display:flex;align-items:center;gap:12px;padding:0 20px;border-bottom:1px solid #dadde1}
+.wrap{padding:16px 20px}
+.kpis{display:flex;gap:12px}.kpi{flex:1;background:#fff;border-radius:8px;padding:12px;border:1px solid #dadde1}.kpi b{display:block;font-size:22px;font-variant-numeric:tabular-nums}
+.range button{border:1px solid #ccd0d5;background:#fff;padding:6px 12px;border-radius:6px;cursor:pointer}.range button.on{background:#e7f3ff;border-color:#1877f2;color:#1877f2}
+canvas{background:#fff;border:1px solid #dadde1;border-radius:8px;margin:12px 0;display:block;width:100%;height:320px}
+table{width:100%;border-collapse:collapse;background:#fff}td,th{padding:7px 10px;border-bottom:1px solid #eee;text-align:left}
+.tabs button{border:0;background:none;padding:8px 12px;cursor:pointer}.tabs button.on{border-bottom:2px solid #1877f2}
+</style></head>
+<body>
+<header><b>perf ads</b><span id="acct"></span><span style="flex:1"></span><span class="range" id="range"></span></header>
+<div class="wrap">
+<div class="kpis" id="kpis"></div>
+<canvas id="chart" width="1400" height="320" data-agent="chart"></canvas>
+<div class="tabs" id="tabs"></div>
+<table id="tbl"></table>
+</div>
+<script src="/_/fake.js"></script><script src="/_/common.js"></script>
+<script>
+(function () {
+  const { fake: f, el, push } = PerfKit;
+  const owner = f.person();
+  document.getElementById('acct').textContent = 'Ad account of ' + owner.name + ' (' + owner.email + ')';
+  const range = document.getElementById('range');
+  for (const r of ['Today', 'Last 7 days', 'Last 30 days', 'This month']) { const b = el('button', { 'data-agent': 'range', text: r }); b.onclick = () => { range.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); }; range.appendChild(b); }
+  const names = ['Spend', 'Impressions', 'Clicks', 'CTR', 'CPC', 'Leads'];
+  const kpis = document.getElementById('kpis');
+  const vals = names.map(() => f.int(1000, 90000));
+  const kb = names.map((n) => { const b = el('b'); kpis.appendChild(el('div', { class: 'kpi' }, [n, b])); return b; });
+  const tabs = document.getElementById('tabs');
+  for (const t of ['Campaigns', 'Ad sets', 'Ads']) { const b = el('button', { 'data-agent': 'tab', text: t }); b.onclick = () => { tabs.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); fill(t); }; tabs.appendChild(b); }
+  const tbl = document.getElementById('tbl');
+  function fill(kind) {
+    tbl.textContent = '';
+    tbl.appendChild(el('tr', {}, ['Name', 'Owner', 'Contact', 'Status', 'Budget', 'Results'].map((x) => el('th', { text: x }))));
+    for (let i = 0; i < 25; i++) { const p = f.person(); tbl.appendChild(el('tr', {}, [kind + ' ' + f.sentence(2, 4), p.name, p.phone, f.pick(['Active', 'Paused', 'Learning']), '$' + f.int(10, 900) + '/day', String(f.int(0, 400))].map((x) => el('td', { text: x })))); }
+  }
+  fill('Campaigns');
+  const c = document.getElementById('chart'), g = c.getContext('2d');
+  const series = [[], [], []];
+  for (const s of series) for (let i = 0; i < 120; i++) s.push(50 + 40 * Math.sin(i / 9 + series.indexOf(s)) + f.int(0, 30));
+  let hover = -1;
+  c.addEventListener('mousemove', (e) => { const r = c.getBoundingClientRect(); hover = Math.round(((e.clientX - r.left) / r.width) * 119); });
+  function draw() {
+    for (const s of series) { s.shift(); s.push(Math.max(5, s[s.length - 1] + f.int(-12, 12))); }
+    g.clearRect(0, 0, c.width, c.height);
+    g.strokeStyle = '#eee'; for (let y = 0; y < 320; y += 40) { g.beginPath(); g.moveTo(0, y); g.lineTo(1400, y); g.stroke(); }
+    ['#1877f2', '#42b72a', '#f7b928'].forEach((col, k) => { g.strokeStyle = col; g.lineWidth = 2; g.beginPath(); series[k].forEach((v, i) => { const x = i * (1400 / 119), y = 300 - v * 1.6; i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke(); });
+    if (hover >= 0) { g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(hover * (1400 / 119) - 1, 0, 2, 320); }
+  }
+  setInterval(draw, 100); // redraws 10x/s like a live ads chart
+  draw();
+  push(1000, () => { vals.forEach((v, i) => { vals[i] = v + f.int(0, 40); kb[i].textContent = i === 3 ? (vals[i] % 500 / 100).toFixed(2) + '%' : vals[i].toLocaleString(); }); });
+})();
+</script>
+</body></html>

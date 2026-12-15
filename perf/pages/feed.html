@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Feed - perf social</title>
+<!--BASE-->
+<style>
+body{margin:0;font:14px/1.45 system-ui,Arial,sans-serif;background:#f3f2ef;color:#191919}
+header{position:sticky;top:0;z-index:2;height:52px;background:#fff;display:flex;align-items:center;gap:16px;padding:0 24px;border-bottom:1px solid #ddd}
+header input{width:280px;height:34px;border-radius:4px;border:0;background:#eef3f8;padding:0 12px}
+.cols{display:flex;gap:24px;justify-content:center;padding:24px}
+.side{width:220px}.card{background:#fff;border-radius:8px;border:1px solid #e0dfdc;margin-bottom:12px;padding:12px}
+#feed{width:560px}
+.post .head{display:flex;gap:10px;align-items:center}.avatar{width:48px;height:48px;border-radius:50%;background:#ccc;flex:none}
+.post img{width:100%;border-radius:4px;margin-top:8px;aspect-ratio:16/9;display:block}
+.post .bar{display:flex;justify-content:space-around;border-top:1px solid #eee;margin-top:8px;padding-top:6px}
+.post .bar button{border:0;background:none;padding:8px 12px;border-radius:4px;color:#555;cursor:pointer}
+.post .bar button.on{color:#0a66c2;font-weight:bold}
+.comment{display:flex;gap:6px;margin-top:6px}.comment input{flex:1;border:1px solid #ccc;border-radius:16px;padding:6px 12px}
+#newpill{position:fixed;top:64px;left:50%;transform:translateX(-50%);background:#0a66c2;color:#fff;border-radius:16px;padding:6px 14px;display:none;z-index:3}
+#sentinel{height:40px;text-align:center;color:#666}
+</style></head>
+<body>
+<header><b>perf social</b><input data-agent="search" placeholder="Search" aria-label="Search"><span id="who"></span></header>
+<div id="newpill" data-agent="newpill"></div>
+<div class="cols"><div class="side" id="left"></div><div id="feed"></div><div class="side" id="right"></div></div>
+<script src="/_/fake.js"></script><script src="/_/common.js"></script>
+<script>
+(function () {
+  const { fake: f, el, ago, ICON, push } = PerfKit;
+  const me = f.person();
+  document.getElementById('who').textContent = me.name + ' · ' + me.email;
+  const left = document.getElementById('left'), right = document.getElementById('right');
+  left.appendChild(el('div', { class: 'card' }, [el('b', { text: me.name }), el('div', { text: me.company }), el('div', { text: me.phone })]));
+  const rc = el('div', { class: 'card' }, [el('b', { text: 'People you may know' })]);
+  for (let i = 0; i < 12; i++) { const p = f.person(); rc.appendChild(el('div', {}, [el('div', { text: p.name }), el('small', { text: p.company + ' · ' + p.email })])); }
+  right.appendChild(rc);
+  const feed = document.getElementById('feed');
+  let n = 0;
+  const t0 = Date.now();
+  function post() {
+    const p = f.person();
+    const i = ++n;
+    const likes = f.int(0, 900);
+    return el('div', { class: 'card post', 'data-agent': 'post' }, [
+      el('div', { class: 'head' }, [el('div', { class: 'avatar', style: 'background:hsl(' + f.int(0, 359) + ',50%,60%)' }), el('div', {}, [el('b', { text: p.name }), el('div', { text: p.company + ' · ' + p.email }), el('small', { class: 'when', 'data-at': t0 - i * 3600000, text: ago(i * 3600000) })])]),
+      el('p', { text: f.sentence(15, 45) }),
+      f.r() < 0.7 ? el('img', { src: '/_/img/' + (i % 60) + '.svg', alt: 'post image', loading: 'lazy' }) : null,
+      el('div', { class: 'stats', text: likes + ' reactions · ' + f.int(0, 80) + ' comments' }),
+      el('div', { class: 'bar' }, [el('button', { 'data-agent': 'like', html: ICON.heart + ' Like' }), el('button', { 'data-agent': 'commentbtn', text: 'Comment' }), el('button', { text: 'Repost' }), el('button', { text: 'Send' })]),
+      el('div', { class: 'comment' }, [el('input', { 'data-agent': 'comment', placeholder: 'Add a comment...', 'aria-label': 'Add a comment' })]),
+    ]);
+  }
+  function more(k) { for (let i = 0; i < k; i++) feed.insertBefore(post(), sentinel); }
+  const sentinel = el('div', { id: 'sentinel', text: 'Loading more...' });
+  feed.appendChild(sentinel);
+  more(70);
+  new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) more(10); }, { rootMargin: '600px' }).observe(sentinel);
+  feed.addEventListener('click', (e) => { const b = e.target.closest('[data-agent="like"]'); if (b) b.classList.toggle('on'); });
+  const pill = document.getElementById('newpill');
+  let fresh = 0, tick = 0;
+  push(1000, () => {
+    tick++;
+    if (tick % 4 === 0) { fresh++; pill.style.display = 'block'; pill.textContent = fresh + ' new posts'; }
+    const w = feed.querySelectorAll('.when'); for (let i = 0; i < 6 && i < w.length; i++) w[i].textContent = ago(Date.now() - Number(w[i].dataset.at));
+  });
+  pill.onclick = () => { fresh = 0; pill.style.display = 'none'; window.scrollTo(0, 0); };
+})();
+</script>
+</body></html>

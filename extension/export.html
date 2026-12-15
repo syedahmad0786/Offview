@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Offview export</title>
+  <meta name="color-scheme" content="light">
+  <link rel="icon" href="icons/icon-32.png">
+  <link rel="stylesheet" href="ui/tokens.css">
+  <link rel="stylesheet" href="ui/base.css">
+  <link rel="stylesheet" href="lib/afr-replay.css">
+  <link rel="stylesheet" href="stage/stage.css">
+  <link rel="stylesheet" href="stage/chat-rail.css">
+  <link rel="stylesheet" href="stage/blur.css">
+  <link rel="stylesheet" href="viewer.css">
+</head>
+<body class="xw">
+  <div id="xwMsg" class="xw-msg">
+    <div>
+      <img class="brand-mark" src="icons/offview.svg" alt="">
+      <p id="xwStatus" role="status" aria-live="polite"></p>
+      <button id="xwRetry" class="btn btn-primary" hidden>Retry</button>
+    </div>
+  </div>
+  <script src="lib/afr-replay.js"></script>
+  <script src="shared/privacy.js"></script>
+  <script src="shared/detect.js"></script>
+  <script type="module" src="export.js"></script>
+</body>
+</html>

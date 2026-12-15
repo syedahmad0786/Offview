@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Screen lane · Blur box editor</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="../../extension/ui/tokens.css">
+  <link rel="stylesheet" href="../../extension/ui/base.css">
+  <link rel="stylesheet" href="../../extension/screen/blur-editor.css">
+  <style>
+    main { padding: 24px; width: max-content; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin-bottom: 12px; }
+    header p { margin-top: 4px; }
+    #host { position: relative; display: grid; place-items: center; container-type: size; width: 960px; height: 540px; background: #141210; }
+    #video { width: min(100cqw, calc(100cqh * 16 / 9)); aspect-ratio: 16 / 9; overflow: hidden; color: var(--on-dark); background: #24211e; }
+    #video h2 { padding: 14px 20px; border-bottom: 1px solid #45403a; font: 500 13px var(--mono); }
+    #video pre { margin: 56px 10%; font: 14px/1.75 var(--mono); color: #d6cec3; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <h1>Screen lane · Blur box editor</h1>
+        <p class="muted">Drag to cover an area. Select a box to move it or change when it applies.</p>
+      </div>
+      <button id="toggle" type="button" class="btn btn-primary" aria-label="Draw blur boxes" aria-pressed="false">Draw blur boxes</button>
+    </header>
+    <div id="host">
+      <div id="video">
+        <h2>Terminal — Demo workspace</h2>
+        <pre>$ workspace status
+
+  Environment   demo
+  Operator      Example User
+  Session       sample-session
+
+  Ready.</pre>
+      </div>
+    </div>
+  </main>
+  <script type="module">
+    import { createBlurEditor } from '../../extension/screen/blur-editor.js';
+
+    const host = document.querySelector('#host');
+    const toggle = document.querySelector('#toggle');
+    let boxes = [{ id: 'other-lane', laneId: -2, x: .05, y: .1, w: .2, h: .2, from: 100, to: 800 }];
+    let time = 1000, timeline = null, size = { w: 3840, h: 2160 };
+    window.__boxes = JSON.stringify(boxes);
+    window.__changes = [];
+    window.__videoDowns = 0;
+    window.__exits = 0;
+    document.querySelector('#video').addEventListener('pointerdown', () => window.__videoDowns++);
+    host.addEventListener('blur-editor-exit', () => {
+      window.__exits++;
+      toggle.setAttribute('aria-pressed', 'false');
+      toggle.focus();
+    });
+    const editor = window.__ed = createBlurEditor(host, {
+      laneId: -1,
+      video: () => size,
+      boxes: () => boxes,
+      onChange: (next) => {
+        boxes = next;
+        window.__boxes = JSON.stringify(next);
+        window.__changes.push(window.__boxes);
+      },
+      now: () => time,
+      selection: () => timeline,
+      laneSpan: () => ({ start: 0, end: 10000 }),
+    });
+    toggle.addEventListener('click', () => {
+      editor.setActive(!editor.active);
+      toggle.setAttribute('aria-pressed', String(editor.active));
+    });
+    window.__setNow = (value) => { time = value; editor.render(); };
+    window.__setSel = (value) => { timeline = value; editor.render(); };
+    window.__resize = (w, h) => Object.assign(host.style, { width: `${w}px`, height: `${h}px` });
+    window.__setVideo = (w, h) => { size = { w, h }; editor.render(); };
+  </script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+node_modules
+*.webm
+.DS_Store
+
+perf/.heavy/
+perf/.scratch/

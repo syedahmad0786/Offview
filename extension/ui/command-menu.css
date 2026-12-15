@@ -1,0 +1,28 @@
+/* Command menu (ui/command-menu.js) and the toast with an action (ui/undo.js). Tokens only. */
+dialog.cmdk { width: 560px; margin-top: 14vh; padding: 0; overflow: hidden; }
+dialog.cmdk[open] { display: flex; flex-direction: column; max-height: min(520px, 72vh); animation-duration: var(--d-fast); }
+.cmdk-search { display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid var(--line); color: var(--ink-3); }
+.cmdk-input { flex: 1; min-width: 0; height: 56px; border: 0; outline: none; background: transparent; font: inherit; font-size: var(--t-16); letter-spacing: -.015em; color: var(--ink); }
+.cmdk-input::placeholder { color: var(--ink-3); }
+.cmdk-list { overflow-y: auto; padding: 8px; min-height: 0; }
+.cmdk-gh { padding: 12px 10px 6px; font-size: var(--t-12); font-weight: 600; color: var(--ink-3); }
+.cmdk-opt { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 6px 10px; border-radius: var(--r-8); color: var(--ink); font-size: var(--t-14); cursor: pointer; }
+.cmdk-opt .ic { flex: none; width: 16px; color: var(--ink-3); }
+.cmdk-opt[aria-selected="true"] { background: var(--deck); color: var(--on-dark); }
+.cmdk-opt[aria-selected="true"] .ic { color: var(--action); }
+.cmdk-opt[aria-selected="true"] .cmdk-label small { color: var(--panel-2); }
+.cmdk-label { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cmdk-label small { color: var(--ink-3); font-size: var(--t-12); overflow: hidden; text-overflow: ellipsis; }
+.cmdk-keys, .toast-keys { display: inline-flex; gap: 3px; flex: none; }
+.cmdk-keys kbd, .cmdk-foot kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 5px; border: 1px solid var(--line-2); border-bottom-width: 2px; border-radius: 4px; background: var(--raised); font: 11px var(--mono); color: var(--ink-2); }
+.cmdk-empty { margin: 0; padding: 0 16px; color: var(--ink-2); font-size: var(--t-13); }
+.cmdk-empty:not(:empty) { padding: 18px 16px 22px; }
+.cmdk-foot { display: flex; gap: 16px; padding: 8px 16px; border-top: 1px solid var(--line); background: var(--panel); color: var(--ink-3); font-size: var(--t-12); }
+.cmdk-foot span { display: inline-flex; align-items: center; gap: 4px; }
+
+.toast--action { padding: 6px 6px 6px 14px; }
+.toast-act { display: inline-flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px 0 10px; border: 0; border-radius: var(--r-6); background: rgba(250, 247, 242, .12); color: var(--on-dark); font: inherit; font-weight: 600; cursor: pointer; }
+.toast-act:hover { background: rgba(250, 247, 242, .2); }
+.toast-act:focus-visible { outline: 2px solid var(--accent-tint-2); outline-offset: 1px; }
+.toast-keys kbd { font: 11px var(--mono); color: var(--accent-tint-2); }
+.toast--out { opacity: 0; transform: translateY(4px); transition: opacity var(--d-fast) var(--ease), transform var(--d-fast) var(--ease); }

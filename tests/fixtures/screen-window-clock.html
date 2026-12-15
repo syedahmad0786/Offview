@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Offview Synthetic Replay Clock</title>
+<style>
+  body { margin: 20px; background: #faf9f5; color: #171715; font: 18px system-ui, sans-serif; }
+  h1 { margin: 0 0 12px; font-size: 26px; }
+  #mask { display: grid; place-items: center; background: #ffce00; width: 320px; height: 84px; font-weight: 700; }
+  #moving { position: absolute; top: 188px; left: 20px; width: 80px; height: 80px; background: #0035ec; }
+</style>
+<h1>Offview Synthetic Replay Clock</h1>
+<div id="mask">MASK TARGET: VIOLET-731</div>
+<p id="clock"></p>
+<div id="moving"></div>
+<script>
+  const clock = document.getElementById('clock');
+  const moving = document.getElementById('moving');
+  function tick() {
+    const now = Date.now();
+    clock.textContent = new Date(now).toISOString();
+    moving.style.left = (20 + Math.floor(now / 250) % 6 * 68) + 'px';
+  }
+  tick();
+  setInterval(tick, 100);
+</script>

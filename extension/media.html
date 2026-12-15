@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en" class="studio">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light">
+  <title>Offview media</title>
+  <link rel="stylesheet" href="ui/tokens.css">
+  <link rel="stylesheet" href="lib/afr-replay.css">
+  <style>
+    body { display: grid; place-items: center; min-height: 100vh; box-sizing: border-box; margin: 0; padding: 24px; font-family: "Inter", system-ui, sans-serif; background: var(--matte); color: var(--ink); }
+    .mn { display: flex; align-items: center; gap: 12px; max-width: 420px; padding: 16px 20px; border-radius: var(--r-12); background: var(--raised); box-shadow: var(--shadow-matte); }
+    .mn img { width: 24px; height: 24px; flex: none; }
+    .mn p { margin: 0; color: var(--ink-2); font-size: var(--t-13); line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <div class="mn"><img src="icons/offview.svg" alt=""><p>Offview is drawing protected pictures or a video for an agent. This page closes by itself.</p></div>
+  <script src="lib/afr-replay.js"></script>
+  <script type="module" src="media/host.js"></script>
+</body>
+</html>

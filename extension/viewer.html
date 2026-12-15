@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en" class="studio">
+<head>
+  <meta charset="utf-8">
+  <title>Offview replay</title>
+  <meta name="color-scheme" content="light">
+  <link rel="icon" href="icons/icon-32.png">
+  <link rel="stylesheet" href="ui/tokens.css">
+  <link rel="stylesheet" href="ui/base.css">
+  <link rel="stylesheet" href="lib/afr-replay.css">
+  <link rel="stylesheet" href="stage/stage.css">
+  <link rel="stylesheet" href="stage/chat-rail.css">
+  <link rel="stylesheet" href="stage/blur.css">
+  <link rel="stylesheet" href="screen/blur-editor.css">
+  <link rel="stylesheet" href="ui/shell.css">
+  <link rel="stylesheet" href="ui/command-menu.css">
+  <link rel="stylesheet" href="viewer.css">
+  <link rel="stylesheet" href="ui/trace.css">
+  <link rel="stylesheet" href="viewer-chat.css">
+  <link rel="stylesheet" href="viewer-edits.css">
+</head>
+<body>
+  <header class="appbar shell vb" role="banner" data-shell="viewer">
+    <div class="shell-lead"></div>
+    <div class="shell-ctx vb-title">
+      <span class="shell-crumb" aria-hidden="true">/</span>
+      <input id="name" class="vb-name" aria-label="Recording name" spellcheck="false" maxlength="120">
+      <span id="meta" class="vb-meta num"></span>
+      <span id="marks" class="vb-marks"></span>
+      <button id="accounting" class="btn btn-sm hidden" aria-haspopup="dialog" aria-controls="accPop"></button>
+    </div>
+    <div class="shell-actions">
+      <div class="seg" role="group" aria-label="View mode">
+        <button id="mDirector" aria-pressed="true" data-tip="Director: cuts to the active tab (D)"></button>
+        <button id="mGrid" aria-pressed="false" data-tip="Grid: every tab at once (G)"></button>
+      </div>
+      <div class="seg vb-aspect" role="group" aria-label="Video shape" id="aspect">
+        <button data-f="16x9" aria-pressed="true" data-tip="Landscape video, 1920 × 1080">16:9</button>
+        <button data-f="9x16" aria-pressed="false" data-tip="Vertical video, 1080 × 1920">9:16</button>
+      </div>
+      <span class="shell-sep" aria-hidden="true"></span>
+      <button id="blur" class="btn btn-ghost vb-blur" aria-pressed="true" data-tip="Blur on replay; the recording is unchanged (B)"></button>
+      <button id="blurMenu" class="btn btn-ghost btn-icon vb-blurmenu" aria-label="Blur options" aria-haspopup="dialog" aria-expanded="false" popovertarget="blurPop" data-tip="Blur options"></button>
+      <div id="blurPop" class="vb-options blur-pop" popover role="dialog" aria-label="Blur options"></div>
+      <button id="cmdkOpen" class="btn vb-cmdk" aria-haspopup="dialog" aria-label="Commands"></button>
+      <button id="export" class="btn btn-primary" aria-controls="insExport"></button>
+    </div>
+  </header>
+  <main class="vm">
+    <aside id="conv" class="conv" aria-label="Conversation" hidden>
+      <div class="cv-head">
+        <h2><span id="convTitle">Conversation</span> <span id="convN" class="cv-n num"></span></h2>
+        <span id="convSrc" class="cv-src" hidden></span>
+        <span class="grow"></span>
+        <button id="codeMask" type="button" class="cv-toggle cv-mask" aria-pressed="false" hidden></button>
+        <button id="convMask" type="button" class="cv-toggle cv-mask" aria-pressed="false" hidden></button>
+        <span class="cv-mini" aria-hidden="true"></span>
+        <button id="convAside" type="button" class="cv-toggle" hidden aria-label="Import the task chat from Aside…" data-tip="Import the task chat from Aside…"></button>
+        <button id="convToggle" type="button" class="cv-toggle" aria-controls="convList" aria-expanded="true"></button>
+      </div>
+      <ol id="convList" class="cv-list" aria-label="What you asked and what the agent answered"></ol>
+    </aside>
+    <section id="stage" aria-label="Replay"></section>
+    <div id="noteCard" class="note-card" role="status" aria-live="polite" hidden><span>Note</span><b></b><p></p></div>
+    <div id="loading" class="vloading show" role="status" aria-live="polite"><span>Opening recording…</span><div class="progress" aria-hidden="true"><i style="width:5%"></i></div></div>
+    <aside class="steps" id="inspector" aria-label="Inspector" data-tab="steps">
+      <div class="ins-tabs" role="tablist" aria-label="Inspector">
+        <button type="button" role="tab" id="insTabSteps" data-ins="steps" aria-selected="true" aria-controls="insSteps">Steps</button>
+        <button type="button" role="tab" id="insTabStyle" data-ins="style" aria-selected="false" aria-controls="insStyle" tabindex="-1">Style</button>
+        <button type="button" role="tab" id="insTabExport" data-ins="export" aria-selected="false" aria-controls="insExport" tabindex="-1">Export</button>
+      </div>
+      <div class="ins-pane" id="insSteps" data-pane="steps" role="tabpanel" aria-labelledby="insTabSteps">
+      <div id="safe" class="vb-safe"></div>
+      <div id="laneHealth" class="lane-health" hidden>
+        <p id="laneHealthText" role="status"></p>
+        <div class="lane-health-actions">
+          <button id="removeLane" type="button" class="btn btn-sm">Remove lane</button>
+          <button id="restoreLanes" type="button" class="btn btn-sm" hidden>Restore lanes</button>
+        </div>
+      </div>
+      <div class="steps-head">
+        <h2>Steps <span id="stepCount" class="subtle num"></span></h2>
+        <div class="grow"></div>
+        <a id="compareRun" hidden>Compare with…</a>
+        <button id="copySop" class="btn btn-sm" data-tip="Copy as a Markdown SOP (C)"></button>
+      </div>
+      <div class="steps-tools">
+        <label class="search grow"><span class="sr-only">Search steps</span><span id="searchIcon"></span><input id="stepSearch" class="input" type="search" placeholder="Search steps" autocomplete="off"><button type="button" id="stepClear" class="btn btn-ghost btn-icon st-clear" aria-label="Clear search" hidden></button></label>
+        <div class="seg seg-sm" role="group" aria-label="Group steps">
+          <button id="gTime" aria-pressed="true">Time</button>
+          <button id="gTab" aria-pressed="false">Tab</button>
+        </div>
+      </div>
+      <details class="marker-jump" id="markerJump" hidden>
+        <summary></summary>
+        <ul aria-label="Jump to an agent marker"></ul>
+      </details>
+      <ol id="log" class="log" tabindex="0" aria-label="Step log"></ol>
+      </div>
+      <div class="ins-pane" id="insTrace" data-pane="trace" role="tabpanel" aria-labelledby="insTabTrace" hidden></div>
+      <div class="ins-pane ins-style" id="insStyle" data-pane="style" role="tabpanel" aria-labelledby="insTabStyle" hidden>
+        <p class="ins-lead">How the video looks. The preview shows each change.</p>
+        <label class="opt"><span class="txt"><b>Captions bar</b><span>Each step as a caption along the bottom</span></span><span class="switch"><input type="checkbox" data-opt="captions" checked><span class="track"></span></span></label>
+        <label class="opt"><span class="txt"><b>Camera zoom</b><span>Smooth zoom and pan toward each action</span></span><span class="switch"><input type="checkbox" data-opt="camera" checked><span class="track"></span></span></label>
+        <label class="opt"><span class="txt"><b>Cursor trail</b><span>A short fading trail behind the cursor</span></span><span class="switch"><input type="checkbox" data-opt="trail" checked><span class="track"></span></span></label>
+        <label class="opt"><span class="txt"><b>Short title card per scene</b><span>Show the site name for 0.8 seconds</span></span><span class="switch"><input type="checkbox" data-opt="titleCard"><span class="track"></span></span></label>
+      </div>
+      <div class="ins-pane ins-export" id="insExport" data-pane="export" role="tabpanel" aria-labelledby="insTabExport" hidden></div>
+    </aside>
+  </main>
+  <section class="tl collapsed" id="tl" aria-label="Timeline">
+    <div class="tl-grip" id="tlGrip" role="separator" tabindex="0" aria-orientation="horizontal" aria-controls="tlBody" aria-label="Timeline height: drag, or use the arrow keys; Enter shows or hides the tab lanes" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
+    <div class="tl-bar">
+      <button id="prevStep" class="btn btn-ghost btn-icon" aria-label="Previous step (,)" data-tip="Previous step (,)" data-tip-pos="top"></button>
+      <button id="play" class="btn btn-primary btn-icon tl-play" aria-label="Play (Space)"></button>
+      <button id="nextStep" class="btn btn-ghost btn-icon" aria-label="Next step (.)" data-tip="Next step (.)" data-tip-pos="top"></button>
+      <span id="time" class="tl-time mono num" aria-live="off">0:00.0 / 0:00.0</span>
+      <div class="seg seg-sm" role="group" aria-label="Speed" id="speed">
+        <button data-s="1" aria-pressed="true">1x</button><button data-s="2" aria-pressed="false">2x</button><button data-s="4" aria-pressed="false">4x</button><button data-s="8" aria-pressed="false">8x</button>
+      </div>
+      <label class="tl-sw"><span class="switch"><input type="checkbox" id="skip" checked><span class="track"></span></span>Skip idle</label>
+      <label class="tl-sw"><span class="switch"><input type="checkbox" id="camera" checked><span class="track"></span></span>Camera</label>
+      <label class="tl-sw"><span class="switch"><input type="checkbox" id="trail" checked><span class="track"></span></span>Trail</label>
+      <div class="grow"></div>
+      <span id="tlHint" class="tl-hint">Ctrl + wheel to zoom</span>
+      <button id="zoomOut" class="btn btn-ghost btn-icon btn-sm" aria-label="Zoom timeline out (-)" data-tip="Zoom out (-)" data-tip-pos="top"></button>
+      <button id="zoomFit" class="btn btn-ghost btn-sm" data-tip="Fit (F)" data-tip-pos="top">Fit</button>
+      <button id="zoomIn" class="btn btn-ghost btn-icon btn-sm" aria-label="Zoom timeline in (+)" data-tip="Zoom in (+)" data-tip-pos="top"></button>
+      <button id="tlToggle" class="btn btn-ghost btn-sm tl-toggle" aria-expanded="false" aria-controls="tlBody" data-tip="Tab lanes (T)" data-tip-pos="top"></button>
+    </div>
+    <div id="selInfo" class="tl-sel-info num"></div>
+    <div class="tl-body" id="tlBody">
+      <div class="tl-labels" id="tlLabels"></div>
+      <div class="tl-view" id="tlView" tabindex="0" role="slider" aria-label="Timeline position" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
+        <div class="tl-ruler" id="tlRuler"></div>
+        <div class="tl-lanes" id="tlLanes"></div>
+        <div class="tl-selection" id="tlSel" hidden><span class="h l" data-h="in"></span><span class="h r" data-h="out"></span></div>
+        <div class="tl-hover" id="tlHover" hidden></div>
+        <div class="tl-playhead" id="tlPlayhead"><span></span></div>
+      </div>
+    </div>
+    <div class="tl-preview" id="tlPreview" hidden><div class="pv-screen"></div><div class="pv-meta"><span class="pv-t mono num"></span><span class="pv-s"></span></div></div>
+    <div id="trimRecovery" class="tl-trim-recovery hidden">
+      <span id="trimRecoveryStatus" role="status"></span>
+      <button type="button" id="trimRetry" class="btn btn-sm" aria-haspopup="dialog" aria-describedby="trimRecoveryStatus">Retry trim</button>
+    </div>
+  </section>
+  <dialog id="trimDialog" class="dlg vd-trim" aria-labelledby="trimTitle" aria-describedby="trimDescription">
+    <div class="dlg-head"><h2 id="trimTitle">Trim to selection?</h2></div>
+    <div class="dlg-body">
+      <p id="trimDescription"></p>
+      <p id="trimStatus" role="status"></p>
+    </div>
+    <div class="dlg-foot">
+      <button type="button" id="trimCancel" class="btn" autofocus>Cancel</button>
+      <button type="button" id="trimConfirm" class="btn btn-ink">Trim to selection</button>
+    </div>
+  </dialog>
+  <dialog class="dlg sources" id="accPop" aria-labelledby="sourcesHeading">
+    <header class="dlg-head"><h2 id="sourcesHeading">Recording sources</h2><form method="dialog"><button class="btn btn-sm" autofocus>Close</button></form></header>
+    <div class="dlg-body" id="sourcesBody"></div>
+  </dialog>
+  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+  <script src="lib/afr-replay.js"></script>
+  <script src="shared/privacy.js"></script>
+  <script src="shared/detect.js"></script>
+  <script type="module" src="viewer.js"></script>
+</body>
+</html>

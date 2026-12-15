@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Inbox (128) - perf mail</title>
+<!--BASE-->
+<style>
+/*BIGCSS*/
+</style>
+<style>
+body{margin:0;font:14px/1.4 Arial,sans-serif;color:#202124;background:#f6f8fc}
+.top{height:56px;display:flex;align-items:center;gap:16px;padding:0 16px;border-bottom:1px solid #e0e0e0;background:#fff}
+.top input{flex:0 1 640px;height:40px;border-radius:20px;border:0;background:#eaf1fb;padding:0 16px;font-size:15px}
+.wrap{display:flex;height:calc(100vh - 57px)}
+nav{width:220px;padding:8px;overflow:auto}
+nav a{display:flex;justify-content:space-between;padding:6px 12px;border-radius:16px;color:#202124;text-decoration:none}
+nav a.on{background:#d3e3fd;font-weight:bold}
+.compose{display:block;margin:8px 0 16px;padding:16px 24px;border-radius:16px;background:#c2e7ff;border:0;font-size:14px;cursor:pointer}
+main{flex:1;overflow:auto;background:#fff;border-radius:16px;margin:0 8px 8px 0}
+.row{display:flex;align-items:center;gap:8px;padding:0 12px;height:40px;border-bottom:1px solid #f1f3f4;cursor:pointer}
+.row.unread{font-weight:bold;background:#fff}.row:not(.unread){background:#f2f6fc}
+.row .from{width:180px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .subj{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .snip{color:#5f6368;font-weight:normal}
+.row .chip{font-size:11px;padding:1px 6px;border-radius:4px;background:#ddd;font-weight:normal}
+.row .acts{display:none}.row:hover .acts{display:inline-flex}.act{border:0;background:none;padding:2px}
+.row .time{width:80px;text-align:right;font-size:12px}
+aside{width:240px;overflow:auto;padding:8px;border-left:1px solid #e0e0e0}
+.contact{display:flex;align-items:center;gap:8px;padding:4px}
+.dot{width:10px;height:10px;border-radius:50%;background:#bbb}.dot.on{background:#1e8e3e}.dot.away{background:#f9ab00}
+.msg{padding:24px}.msg h2{font-weight:normal}
+.cbox{position:fixed;right:24px;bottom:0;width:480px;background:#fff;box-shadow:0 8px 24px rgba(0,0,0,.3);border-radius:8px 8px 0 0;display:none}
+.cbox.open{display:block}.cbox input,.cbox textarea{display:block;width:calc(100% - 24px);margin:6px 12px;border:0;border-bottom:1px solid #eee;padding:6px 0;font:inherit}
+.cbox textarea{height:160px}
+#counter{font-variant-numeric:tabular-nums}
+</style></head>
+<body>
+<div class="top"><b>Perf Mail</b><input data-agent="search" placeholder="Search mail" aria-label="Search mail"><span id="counter">Synced</span><span id="me">Signed in as hina.qureshi@northwind.test</span></div>
+<div class="wrap">
+<nav id="nav"><button class="compose" data-agent="compose">Compose</button></nav>
+<main id="main"></main>
+<aside id="chat"><h4>Chat</h4></aside>
+</div>
+<div class="cbox" id="cbox"><div style="padding:8px 12px;background:#f2f6fc">New message</div>
+<input data-agent="to" placeholder="To" aria-label="To"><input data-agent="subject" placeholder="Subject" aria-label="Subject">
+<textarea data-agent="body" aria-label="Message body"></textarea>
+<button data-agent="send" style="margin:8px 12px;padding:8px 20px;border-radius:18px;border:0;background:#0b57d0;color:#fff">Send</button></div>
+<script src="/_/fake.js"></script><script src="/_/common.js"></script>
+<script>
+(function () {
+  const { fake: f, el, ago, ICON, push } = PerfKit;
+  const t0 = Date.now();
+  const LABELS = ['Inbox', 'Starred', 'Snoozed', 'Sent', 'Drafts', 'Purchases', 'Social', 'Updates', 'Forums', 'Promotions',
+    'Clients', 'Finance', 'Hiring', 'Invoices', 'Travel', 'Receipts', 'Newsletters', 'Projects/Alpha', 'Projects/Beta', 'Team'];
+  const nav = document.getElementById('nav');
+  LABELS.forEach((l, i) => nav.appendChild(el('a', { href: '#' + l.toLowerCase(), 'data-agent': 'label', 'data-label': l.toLowerCase() }, [el('span', { text: l }), el('span', { class: 'n', text: String(f.int(0, 300)) })])));
+  let id = 0;
+  function mail(ageMs) {
+    const p = f.person();
+    return { id: ++id, from: p, subject: f.sentence(3, 8), snippet: f.sentence(8, 18) + ' Call me at ' + p.phone + '.', unread: f.r() < 0.4, star: f.r() < 0.1, clip: f.r() < 0.2, label: f.r() < 0.3 ? f.pick(LABELS) : '', at: t0 - ageMs };
+  }
+  const folders = { inbox: [], sent: [] };
+  for (let i = 0; i < 150; i++) folders.inbox.push(mail(i * 7 * 60000 + f.int(0, 60000)));
+  for (let i = 0; i < 50; i++) folders.sent.push(mail(i * 31 * 60000));
+  function row(m) {
+    return el('div', { class: 'row' + (m.unread ? ' unread' : ''), 'data-id': m.id, 'data-agent': 'row' }, [
+      el('input', { type: 'checkbox', 'aria-label': 'Select' }),
+      el('span', { class: 'star', html: ICON.star }),
+      el('span', { class: 'from', text: m.from.name }),
+      el('span', { class: 'subj' }, [el('span', { text: m.subject }), el('span', { class: 'snip', text: ' - ' + m.snippet })]),
+      m.label ? el('span', { class: 'chip', text: m.label }) : null,
+      m.clip ? el('span', { html: ICON.clip }) : null,
+      el('span', { class: 'acts' }, ['Archive', 'Delete', 'Mark as read', 'Snooze'].map((t) => el('button', { title: t, 'aria-label': t, class: 'act', html: ICON.clip }))),
+      el('span', { class: 'time', 'data-at': m.at, text: ago(Date.now() - m.at) }),
+    ]);
+  }
+  const main = document.getElementById('main');
+  let folder = 'inbox';
+  function render() {
+    const h = location.hash.slice(1) || 'inbox';
+    const [fld, mid] = h.split('/');
+    folder = folders[fld] ? fld : 'inbox';
+    nav.querySelectorAll('a').forEach((a) => a.classList.toggle('on', a.dataset.label === fld));
+    main.textContent = '';
+    if (mid) {
+      const m = folders[folder].find((x) => String(x.id) === mid) || folders[folder][0];
+      m.unread = false;
+      main.appendChild(el('div', { class: 'msg' }, [
+        el('a', { href: '#' + folder, 'data-agent': 'back', text: '< Back' }),
+        el('h2', { text: m.subject }),
+        el('p', {}, [el('b', { text: m.from.name }), ' <' + m.from.email + '>']),
+        el('p', { text: m.snippet }), el('p', { text: f.sentence(30, 60) }), el('p', { text: 'Best, ' + m.from.first + ' | ' + m.from.company + ' | ' + m.from.phone }),
+        el('textarea', { 'data-agent': 'reply', 'aria-label': 'Reply', style: 'width:90%;height:100px' }),
+      ]));
+    } else {
+      for (const m of folders[folder]) main.appendChild(row(m));
+    }
+  }
+  addEventListener('hashchange', render);
+  render();
+  const chat = document.getElementById('chat');
+  const dots = [];
+  for (let i = 0; i < 40; i++) {
+    const p = f.person();
+    const d = el('span', { class: 'dot ' + f.pick(['on', 'away', '']) });
+    dots.push(d);
+    chat.appendChild(el('div', { class: 'contact' }, [d, el('span', { text: p.name }), el('small', { text: p.email })]));
+  }
+  document.querySelector('[data-agent="compose"]').onclick = () => document.getElementById('cbox').classList.add('open');
+  document.querySelector('[data-agent="send"]').onclick = () => document.getElementById('cbox').classList.remove('open');
+  main.addEventListener('click', (e) => { const r = e.target.closest('.row'); if (r && !e.target.matches('input')) location.hash = folder + '/' + r.dataset.id; });
+  const counter = document.getElementById('counter');
+  let tick = 0;
+  // ~10 live mutation batches per second with no input, like a busy webmail tab.
+  push(100, () => {
+    tick++;
+    const k = tick % 10;
+    if (k === 0) counter.textContent = 'Synced ' + new Date().toLocaleTimeString();
+    else if (k === 3 || k === 7) { const d = f.pick(dots); d.className = 'dot ' + f.pick(['on', 'away', '']); }
+    else if (k === 5) { const times = main.querySelectorAll('.time'); for (let i = 0; i < 12 && i < times.length; i++) times[i].textContent = ago(Date.now() - Number(times[i].dataset.at)); }
+    else if (k === 9 && tick % 50 === 49 && folder === 'inbox' && !location.hash.includes('/')) {
+      const m = mail(0); folders.inbox.unshift(m); folders.inbox.pop();
+      main.insertBefore(row(m), main.firstChild); main.lastChild && main.removeChild(main.lastChild);
+      document.title = 'Inbox (' + (128 + Math.floor(tick / 50)) + ') - perf mail';
+    } else if (k === 1 || k === 8) { const a = nav.querySelectorAll('.n')[f.int(0, LABELS.length - 1)]; a.textContent = String(f.int(0, 300)); }
+    else { const rows = main.querySelectorAll('.row'); if (rows.length) { const r = rows[f.int(0, Math.min(20, rows.length - 1))]; r.classList.toggle('unread'); } }
+  });
+})();
+</script>
+</body></html>
