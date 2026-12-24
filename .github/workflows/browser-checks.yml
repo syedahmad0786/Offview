@@ -1,0 +1,39 @@
+name: Browser checks
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  chromium:
+    name: Panel, Settings and Studio
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install test Chromium and video tools
+        run: |
+          npx --no-install playwright install chromium --no-shell
+          if ! command -v ffmpeg || ! command -v ffprobe; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+      - name: Run browser suites with loopback only
+        run: |
+          sudo unshare --net bash -seu -- "$(id -un)" "$(command -v node)" <<'SH'
+          ip link set lo up
+          ip -brief address
+          for suite in pages-flows settings-layout studio-commands studio-inspector; do
+            echo "::group::$suite"
+            time runuser -u "$1" -- "$2" --import ./tests/no-network.mjs "tests/e2e/$suite.mjs"
+            echo '::endgroup::'
+          done
+          SH

@@ -4,11 +4,13 @@
 import { EV, SRC, upperBound, veilAt, urlAt, sizeAt, typingSpans, stepText, isMinorStep, roiFor, grownRoiAfter } from '../core/session.js';
 import { createDirector, decideTab, stripOrder, cameraPlan, evalCamera, viewTransform } from '../core/director.js';
 import { buildTrack, sampleTrack, Spring, rippleAt, bubbleAt } from '../core/cursor.js';
+
+const TRAIL_POINTS = 7, TRAIL_STEP_MS = 22;
 import { esc, hostOf, siteName, shortUrl, monoColor, monoInitials } from '../core/format.js';
 import { pageWindows } from '../handoff/pages.js';
 import { screenSourceType } from '../core/screen-lane.js';
 import { excludeVideoLanes, screenDirector } from '../core/export-scenes.js';
-import { automaticScreen, hasScreenFrame } from '../core/screen-model.js';
+import { automaticScreen, frozenAt, hasScreenFrame } from '../core/screen-model.js';
 import { gapLabel } from '../core/lane-health.js';
 import { COVERED_LABEL } from '../core/window-coverage.js';
 import { FRAME_FORMATS, exportFrameLayout, fitFrame } from '../core/export-frame.js';
@@ -16,12 +18,24 @@ import { icon } from '../ui/icons.js';
 import { Overlay } from './overlay.js';
 import { applyReplayPolicy, isReplayOffline, offlineEvents, OFFLINE_IMAGE_RULE } from './replay-policy.js';
 import { pointerReplayEvents } from './replay-pointer.js';
+import { holdScheme } from './replay-scheme.js';
 import { showRecordedCanvases } from './replay-canvas.js';
+import { holdScroll } from './replay-scroll.js';
+import { lightState, steadyPause } from './replay-state.js';
+import { nameUnbuilt, UNBUILT_RULES } from './replay-unbuilt.js';
+import { keepBodyFont, OWN_FONT_RULE } from './replay-font.js';
+import { BACK_RULES, showBacks } from './replay-backs.js';
+import { dropTabPicture, renderTabPicture } from './tab-picture.js';
+import { partAt, withoutPages } from '../core/tab-video.js';
+import { holdMedia } from './replay-media.js';
 import { measurePortrait, portraitBounds, portraitTransform } from './portrait.js';
 import { ChatRail, AsidePage } from './chat-rail.js';
 import { asideTranscript, asideTurns, hasTaskChat, taskActions } from '../core/conversation.js';
+import { CHAT_TAB, chatLane, drawnChat } from '../core/chat-lane.js';
+import { TerminalTiles } from './terminal-tiles.js';
 import { hidePaths } from '../core/aside-display.js';
 import { screenFocusAt } from '../core/screen-steps.js';
+import { TaskView } from './task-view.js';
 
 // live: replayers that play; poster: paused replayers shown as still pictures; past both caps a tile is a light card
 // (favicon, title, last step and its time), so a 5 MB page never sits in the DOM just to be a thumbnail.
@@ -42,15 +56,31 @@ export const STRIP = { min: 64, def: 92, max: 200, cap: 22, bar: 18 };
 export const POOL = { live: 4, poster: 3, keep: 10, posterRefreshMs: 5000, cardAfterMs: 60000, createPerFrame: 1, backMs: 1500, driftMs: 300, rewindMs: 5000,
   busyFrameMs: 50, catchUpEvents: 150, prewarmMs: 4000, idleCardMs: 4000, createGapMs: 600, directorLive: 2 };
 const BUBBLE_KINDS = new Set(['click', 'select', 'key']);
-const autoCutModel = (model, exclude) => exclude ? excludeVideoLanes(model, new Set(model.tabs.filter(exclude).map(t => t.tabId))) : model;
+// Director follows the work: it never cuts to the chat page by itself.
+const autoCutModel = (model, exclude) => {
+  const chat = chatLane(model)?.tabId;
+  const out = model.tabs.filter(t => exclude?.(t) || t.tabId === chat);
+  return out.length && out.length < model.tabs.length || exclude ? excludeVideoLanes(model, new Set(out.map(t => t.tabId))) : model;
+};
+const DRAWN_CHAT = { drawn: true };
 const hiddenDocument = (tile) => !tile.visible && tile.tab.kind !== 'screen';
 
-function pageAt(tile, T) {
+const cuts = new WeakMap(); // tab -> its own video without the pages the person excluded (videoOf)
+const NOT_THERE = new Set(['gap', 'interrupted']); // veils over a moment nothing was recorded of
+export function pageAt(tile, T) {
   const pages = tile.pages;
   if (!pages?.length) return null;
   const page = pages[upperBound(pages, T) - 1];
   if (!page) return T >= tile.tab.start && pages[0].meta === tile.tab.start ? pages[0] : null;
   return T < page.until ? page : null;
+}
+
+// The address of the page a tab went to and that has no picture yet at T, or ''. Its first picture can come seconds
+// after the tab left the page before. An excluded page never has a window here, so it is never named.
+function loadingUrl(tile, T) {
+  if (pageAt(tile, T)) return urlAt(tile.tab, T);
+  const next = tile.pages?.[upperBound(tile.pages, T)];
+  return next?.since <= T ? urlAt(tile.tab, next.ts) : '';
 }
 
 function savedChangesDuringGap(tile, T) {
@@ -88,7 +118,6 @@ export function faviconHtml(tab, cls = 'fav') {
   return `<span class="${cls === 'fav' ? 'fav-mono' : cls}" style="background:${monoColor(tab.host || tab.name)}" aria-hidden="true">${esc(ch)}</span>`;
 }
 
-// Typed values are never shown, even when an older recording stored them.
 export const MASK_RULES = [
   'input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=reset]):not([type=range]):not([type=color]):not([type=file]):not([type=image]), textarea { -webkit-text-security: disc !important; }',
   '[contenteditable]:not([contenteditable="false"]), [contenteditable]:not([contenteditable="false"]) * { -webkit-text-security: disc !important; }',
@@ -96,16 +125,47 @@ export const MASK_RULES = [
 
 export function defaultCreateReplayer(tab, root, opts) {
   const events = pointerReplayEvents(opts.offline ? offlineEvents(tab.events) : tab.events);
-  const insertStyleRules = [...MASK_RULES];
+  const insertStyleRules = [OWN_FONT_RULE, ...(opts.originalFields ? [] : MASK_RULES)];
   if (opts.offline) insertStyleRules.push(OFFLINE_IMAGE_RULE);
+  insertStyleRules.push(...UNBUILT_RULES);
+  if (opts.drawn) insertStyleRules.push(...BACK_RULES);
   if (opts.studio) insertStyleRules.push(':root, :root * { scroll-behavior: auto !important; }');
   // eslint-disable-next-line no-undef
   const replayer = new rrweb.Replayer(events, {
     root, speed: opts.speed || 1, skipInactive: false, showWarning: false, showDebug: false, triggerFocus: false,
+    // older recordings can hold parts a page kept out: an empty box of that size, drawn as a grey
+    // area. It never covers a background the page gives such an element.
+    blockClass: 'none:not(*), :where(.rr-block:empty[style^="width:"])',
     pauseAnimation: true, mouseTail: false, insertStyleRules, replayCanvas: !!opts.replayCanvas, liveMode: false,
   });
+  if (replayer.on) {
+    replayer.putScroll = holdScroll(replayer);
+    holdMedia(replayer);
+    lightState(replayer, events);
+    holdScheme(replayer, events);
+    steadyPause(replayer);
+  }
   if (opts.replayCanvas && replayer.on) showRecordedCanvases(replayer);
+  if (replayer.on) { nameUnbuilt(replayer); keepBodyFont(replayer); }
+  if (opts.drawn) showBacks(replayer);
+  // A page that has its own video too is laid out beside its scrollbar, as it was: text wraps at the same words in both.
+  if (tab.video) replayer.iframe?.setAttribute('scrolling', 'auto');
   return replayer;
+}
+
+// Where a recorded point is on the page as it stands now: inside a frame it counts from the frame's own corner. Null when
+// it has no place, or its frame is not on the page.
+function placeOnPage(tile, p) {
+  if (p.x == null) return null;
+  let { x, y } = p;
+  for (const id of p.frames || []) {
+    const el = tile.r?.getMirror?.()?.getNode(id), r = el?.getBoundingClientRect?.();
+    if (!r?.width || !el.offsetWidth) return null;
+    const css = el.ownerDocument.defaultView.getComputedStyle(el), k = r.width / el.offsetWidth;
+    x = r.left + (el.clientLeft + parseFloat(css.paddingLeft) + x) * k;
+    y = r.top + (el.clientTop + parseFloat(css.paddingTop) + y) * k;
+  }
+  return { x, y };
 }
 
 export class Stage {
@@ -125,6 +185,7 @@ export class Stage {
     this.dir = createDirector();
     this.cutModel = autoCutModel(model, this.o.excludeAutoCut);
     this.pinned = null;
+    this.beside = false;
     this.mainId = null;
     this.playing = false;
     this.T = model.playStart || model.start;
@@ -151,12 +212,14 @@ export class Stage {
     if (this.o.layout === 'export' && this.o.captions) this.mountCaptions();
     // the conversation panel of an export (stage/chat-rail.js): o.chat, else the person's Settings (on by default)
     this.mountTask();
+    this.terminals = new TerminalTiles(this);
     if (this.o.layout === 'export' && this.wantsRail()) this.chatRail = new ChatRail(this.layer, model, this.o);
     if (this.o.layout === 'editor' && this.o.frame) this.setFrame(this.o.frame);
     for (const t of model.tabs) this.tiles.set(t.tabId, this.mountTile(t));
     this.bubbles = new Map();
     for (const t of model.tabs) this.bubbles.set(t.tabId, this.bubblesFor(t));
     this.typing = new Map(model.tabs.map((t) => [t.tabId, typingSpans(t, model.steps)]));
+    this.head.addEventListener('click', (e) => { if (e.target.closest('.st-chat')) this.o.onChat?.(); if (e.target.closest('.st-term')) this.terminals.toggle(); });
     this.onWheel = (e) => this.wheel(e);
     host.addEventListener('wheel', this.onWheel, { passive: false });
     this.ro = new ResizeObserver(() => { this.layoutDirty = true; });
@@ -190,25 +253,33 @@ export class Stage {
     return tile;
   }
 
-  sourceType(tab) { return tab.kind === 'screen' && this.o.layout !== 'export' ? screenSourceType(tab.screen?.surface) : ''; }
+  sourceType(tab) {
+    if (this.o.layout === 'export') return '';
+    if (this.talk?.picture === 'page' && tab.tabId === this.talk.tabId) return this.talk.confirmed ? 'Chat page' : 'Chat page, not confirmed';
+    return tab.kind === 'screen' ? screenSourceType(tab.screen?.surface) : '';
+  }
 
   pagesFor(tab) {
     if (tab.kind === 'screen' || !tab.events.length) return null;
-    const excluded = globalThis.ABX?.privacy?.excludedBy;
-    return pageWindows(tab, this.model.steps, this.model.end, url =>
-      excluded?.(url, this.o.settings) || excluded?.(url, this.model.session?.settings), this.o.layout === 'export' && this.o.plain);
+    return pageWindows(tab, this.model.steps, this.model.end, url => this.excluded(url), this.o.layout === 'export' && this.o.plain);
+  }
+
+  // The page a tab has at T, once its replayer shows that one.
+  pageReady(tile, T) {
+    const { tab } = tile, page = pageAt(tile, T), clock = tile.r && currentTime(tile.r);
+    const painted = clock == null ? T : tab.start + clock;
+    return page && (clock == null || (painted > page.ts && Math.min(tab.end, painted) < page.until)) ? page : null;
   }
 
   renderSite(tile, T) {
     const { tab } = tile;
-    const page = pageAt(tile, T);
-    const clock = tile.r && currentTime(tile.r);
-    const painted = clock == null ? T : tab.start + clock;
-    const ready = page && (clock == null || (painted > page.ts && Math.min(tab.end, painted) < page.until));
+    const page = pageAt(tile, T), ready = this.pageReady(tile, T);
     const url = ready ? urlAt(tab, T) : '';
-    if (tile.site?.url === url) return;
+    const loading = ready ? '' : loadingUrl(tile, T);
+    const name = ready || loading ? siteName(url || loading) : 'Page not shown';
+    if (tile.site?.url === url && tile.site.name === name) return;
     const host = hostOf(url);
-    tile.site = { url, host, since: page?.since, name: ready ? siteName(url) : 'Page not shown', favicon: host && host === hostOf(tab.url) ? tab.favicon : '' };
+    tile.site = { url, host, since: page?.since, name, loading: !!loading, favicon: host && host === hostOf(tab.url) ? tab.favicon : '' };
     for (const f of tile.el.querySelectorAll('.tile-cap .fav, .tile-cap .fav-mono, .tc-head .fav, .tc-head .fav-mono')) f.outerHTML = faviconHtml(tile.site);
     this.renderTileText(tile);
   }
@@ -238,7 +309,7 @@ export class Stage {
         let cd = 400;
         for (const c of tab.changes || []) { const d = Math.abs(c.ts - s.ts); if (d <= cd) { cd = d; id = c.id; } }
       }
-      out.push({ ts: s.ts, x: best ? best.x : null, y: best ? best.y : null, id, text: stepText(s), key: s.ts + ':' + s.kind });
+      out.push({ ts: s.ts, x: best ? best.x : null, y: best ? best.y : null, ...(best?.frames && { frames: best.frames }), id, text: stepText(s), key: s.ts + ':' + s.kind });
     }
     return out;
   }
@@ -247,7 +318,7 @@ export class Stage {
     if (tile.r) return tile.r;
     if (tile.tab.kind !== 'screen' && !tile.tab.events.length) return null;
     let r;
-    try { r = this.o.createReplayer(tile.tab, tile.cam, { speed: this.o.speed, replayCanvas: this.o.replayCanvas, offline: this.offline, studio: !this.o.step }); } catch (e) { console.warn('replayer failed', tile.tab.name, e); return null; }
+    try { r = this.o.createReplayer(tile.tab, tile.cam, { speed: this.o.speed, replayCanvas: this.o.replayCanvas, originalFields: this.o.originalFields, offline: this.offline, studio: !this.o.step, drawn: !!this.o.drawn }); } catch (e) { console.warn('replayer failed', tile.tab.name, e); return null; }
     tile.r = r;
     tile.state = 'new';
     this.stats.created++;
@@ -268,6 +339,7 @@ export class Stage {
 
   dropReplayer(tile) {
     if (!tile.r) return;
+    dropTabPicture(tile);
     this.o.onReplayerGone && this.o.onReplayerGone(tile.tab, tile.r);
     try { tile.r.pause(); } catch (e) { /* */ }
     try { if (tile.r.destroy) tile.r.destroy(); } catch (e) { /* */ }
@@ -350,6 +422,7 @@ export class Stage {
         return;
       }
       this.heavyDone = true;
+      if (c) tile.el.classList.remove('is-card');
     }
     if (play) r.play(off); else r.pause(off);
   }
@@ -357,12 +430,15 @@ export class Stage {
   // Second half of a split page build: the events from the snapshot up to the target time.
   stepCatchUp(tile, T) {
     const c = tile.catchUp, r = tile.r;
+    if (this.view && !this.o.step && this.view.catchUpPart(tile, T)) return;
+    // A card's page has no layout, and a page without layout takes no scroll position: shown again first, in this turn.
+    tile.el.classList.remove('is-card');
     const live = c.play && this.playing && tile.tier === 'live';
     const target = live ? Math.min(this.offset(tile, T), tile.tab.end - tile.tab.start) : c.to;
     try { r.pause(Math.max(c.at, target)); } catch (e) { /* */ }
     tile.catchUp = null;
-    tile.el.classList.remove('is-card');
     tile.state = 'paused';
+    tile.el.classList.remove('is-late');
     this.syncTile(tile, T, true);
   }
 
@@ -386,6 +462,28 @@ export class Stage {
   get mode() { return this.o.mode; }
   set mode(v) { this.o.mode = v; }
   setPinned(id) { this.pinned = id; this.layoutDirty = true; }
+  // The chat in a column beside the work, in Director.
+  setBeside(on) { this.beside = !!on; this.headKey = null; this.layoutDirty = true; }
+  // The tabs of the work: all of them except the chat's own page.
+  // A video shows no raw window pictures in the Task view.
+  workTabs(model = this.model) { return model.tabs.filter(t => t.tabId !== (this.talk?.picture === 'page' ? this.talk.tabId : null) && !(this.o.layout === 'export' && t.kind === 'screen')); }
+  // A clean export shows the Task view for its last lanes, and one page at a time, with nothing added, for the others.
+  showTaskLane(lane) {
+    if (lane === (this.taskLane || null)) return;
+    this.taskLane = lane;
+    Object.assign(this.o, { plain: !lane, clean: !lane, chat: !!lane, taskPart: lane?.part === 'agent' ? { agent: lane.agent } : null });
+    this.host.classList.toggle('st-plain', this.o.plain);
+    for (const t of this.tiles.values()) { t.pages = this.pagesFor(t.tab); t.site = null; }
+    this.view?.remove();
+    this.view = null;
+    this.setMode(lane ? 'task' : 'director');
+    this.setPinned(null);
+    this.mountTask();
+  }
+  get besideShown() {
+    return this.beside && !!this.talk && this.mode === 'director' && this.o.layout === 'editor' && !this.o.frame &&
+      this.model.tabs.some(t => t.tabId !== this.talk.tabId);
+  }
   setSpeed(s) {
     this.o.speed = s;
     this.plans.clear();
@@ -394,8 +492,10 @@ export class Stage {
   }
   setOptions(o) { Object.assign(this.o, o); this.plans.clear(); this.layoutDirty = true; }
   // An export shows the conversation panel when the recording has one, unless o.chat or the person's Settings say no.
+  // (an Aside task's export shows its conversation beside the pages too: its transcript cards are only glances)
   wantsRail() {
-    return !this.o.plain && !this.task && !!((this.o.chat ?? this.o.settings?.chatInVideo !== false) && this.model.chat?.length);
+    if (this.mode === 'task' || (this.o.layout === 'export' && this.mode === 'grid' && this.talk)) return false;
+    return !this.o.plain && (!this.weave || this.o.layout === 'export') && !!((this.o.chat ?? this.o.settings?.chatInVideo !== false) && this.model.chat?.length);
   }
   mountTask() {
     this.monitor = this.o.layout === 'editor' ? screenDirector(this.cutModel) : null;
@@ -403,11 +503,17 @@ export class Stage {
     this.task?.el.remove();
     this.layer.classList.remove('show-task');
     this.task = null;
-    if (this.o.plain || !hasTaskChat(this.model.chat) || (this.o.layout === 'export' && !(this.o.chat ?? this.o.settings?.chatInVideo !== false))) return;
-    const visible = asideTranscript(this.model.chat);
-    if (!visible.length && this.o.layout === 'export') return;
-    this.turns = this.o.layout === 'export' ? asideTurns(visible) : this.model.chat;
-    this.task = new AsidePage(this.layer, { ...this.model, chat: this.o.layout === 'export' ? visible : this.model.chat }, this.o);
+    const exporting = this.o.layout === 'export', wanted = !exporting || (this.o.chat ?? this.o.settings?.chatInVideo !== false);
+    this.talk = this.o.clean || wanted ? chatLane(this.model) || drawnChat(this.model) : null;
+    // weave: a task's messages take the stage between the actions they led to; other chats show only where asked for
+    this.weave = !this.o.plain && this.talk?.picture === 'rendering' && hasTaskChat(this.model.chat);
+    if (this.talk?.picture !== 'rendering' || (this.o.plain && !this.o.clean)) return;
+    if (exporting && !this.weave && !this.o.clean && this.mode === 'director') return;
+    const chat = this.o.clean ? this.model.said || this.model.chat : this.model.chat;
+    const visible = asideTranscript(chat);
+    this.turns = exporting ? asideTurns(visible) : chat;
+    this.task = new AsidePage(this.layer, { ...this.model, chat: exporting ? visible : chat }, this.o);
+    this.task.el.addEventListener('click', (e) => { if (this.mode === 'grid' && !e.target.closest('summary, button')) this.o.onActivate?.(CHAT_TAB); });
     this.task.selectedChange = selectedChange;
     this.pageActions = this.o.taskActions || taskActions(this.model);
     const first = this.turns[0];
@@ -423,13 +529,15 @@ export class Stage {
     const last = chat[upperBound(chat, ts) - 1];
     const page = this.pageActions[upperBound(this.pageActions, T) - 1];
     const main = this.tiles.get(this.mainId)?.tab;
-    const covered = this.monitor?.at(T) != null || this.o.monitorTabs?.some(t => hasScreenFrame(t, T));
-    const auto = !this.o.story && !covered && (main?.kind !== 'screen' || automaticScreen(main)) && (this.o.layout === 'export' || this.pinned == null);
+    const covered = this.monitor?.at(T) != null || this.o.monitorTabs?.some(t => hasScreenFrame(t, T) || frozenAt(t, T));
+    if (this.mode === 'task') return void (this.task.el.hidden = true); // the Task view draws the conversation itself
+    const placed = grid || this.besideShown;
+    const auto = this.weave && !placed && !this.o.story && !covered && (main?.kind !== 'screen' || automaticScreen(main)) && (this.o.layout === 'export' || this.pinned == null);
     const selected = this.task.model.chat[this.task.selectedChange]?.ts === T;
-    const show = !grid && (selected || this.taskTime != null || (auto && last && (!page || last.ts >= page.ts)));
+    const show = !placed && (selected || this.taskTime != null || (auto && last && (!page || last.ts >= page.ts)));
     this.layer.classList.toggle('show-task', show);
-    this.task.el.hidden = !show && !grid;
-    if (show || grid) this.task.render(selected ? T : ts, this.taskFrame);
+    this.task.el.hidden = !show && !(placed && this.chatPlaced);
+    if (show || placed) this.task.render(selected || !this.weave ? T : ts, this.taskFrame);
   }
 
   mountCaptions() {
@@ -629,7 +737,7 @@ export class Stage {
     Object.assign(bar.style, { left: pad + 'px', width: Math.max(0, W - pad * 2) + 'px', top: Math.round(y) + 'px' });
     bar.classList.toggle('closed', !this.strip.open);
     const btn = bar.querySelector('.st-strip-toggle'), grip = bar.querySelector('.st-grip');
-    const n = this.model.tabs.length - 1;
+    const n = this.model.tabs.length - 1 - (this.besideShown && !this.task ? 1 : 0);
     const label = this.strip.open ? 'Hide tabs' : `Show tabs · ${n}`;
     if (btn.dataset.label !== label) { btn.dataset.label = label; btn.innerHTML = icon(this.strip.open ? 'chevron-down' : 'chevron-up', 16) + label; }
     btn.setAttribute('aria-expanded', String(this.strip.open));
@@ -643,6 +751,8 @@ export class Stage {
     this.nowWall = now;
     this.T = T;
     const m = this.model;
+    // before the tabs are looked at: a file of this lane alone is made with none
+    if (this.terminals.alone(this.pinned)) return this.terminals.frameAlone(this.pinned, T);
     if (!m.tabs.length) {
       if (this.task) {
         this.task.place(0, 0, this.host.clientWidth, this.host.clientHeight);
@@ -651,13 +761,19 @@ export class Stage {
       }
       return;
     }
+    if (this.task && this.pinned === CHAT_TAB) return this.frameChat(T);
+    this.terminals.leave();
+    // after the chat: the pages are measured in this frame, so they must not still be hidden behind it
+    if (this.task && this.mainId == null) this.layer.classList.remove('show-task');
     let main = null;
-    if (this.mode === 'director') {
+    if (this.mode === 'director' || this.mode === 'task') {
       const cutModel = this.monitor?.fallback.tabs.length ? this.monitor.fallback : this.cutModel?.tabs.length ? this.cutModel : m;
-      const task = this.task && this.o.layout === 'editor';
+      const task = this.weave && this.o.layout === 'editor';
       const screen = task && cutModel.screenSteps?.length ? screenFocusAt(cutModel.screenSteps, T) : null;
       const action = this.monitor?.at(T) ?? (task ? screen?.laneId ?? this.pageActions[upperBound(this.pageActions, T) - 1]?.tabId : null);
-      main = decideTab(this.dir, cutModel, T, { speed: this.o.speed, pinned: this.pinned ?? (this.tiles.has(action) ? action : null) });
+      const free = id => this.tiles.has(id) && !(this.besideShown && id === this.talk.tabId);
+      main = decideTab(this.dir, cutModel, T, { speed: this.o.speed, pinned: free(this.pinned) ? this.pinned : free(action) ? action : null });
+      if (this.mode === 'task') main = (this.view ||= new TaskView(this, this.o.taskPart)).mainTab(main, T);
       if (main !== this.mainId) {
         const prev = this.mainId;
         if (this.o.layout === 'export') this.tiles.get(prev)?.el.classList.remove('is-entering');
@@ -670,6 +786,9 @@ export class Stage {
     }
     const W = this.host.clientWidth, H = this.host.clientHeight;
     if (W !== this.lastW || H !== this.lastH) { this.lastW = W; this.lastH = H; this.layoutDirty = true; }
+    if (this.o.layout === 'export' && this.mode === 'grid' && m.tabs.some(t => t.frozen && this.tiles.get(t.tabId)?.visible === frozenAt(t, T))) this.layoutDirty = true;
+    if (this.view && this.view.shape !== this.view.shapeAt(T)) this.layoutDirty = true;
+    if (this.terminals.moved(T)) this.layoutDirty = true;
     if (this.layoutDirty || (this.mode === 'director' && now - (this.lastOrderAt || 0) > 1000)) {
       this.layout(W, H, now);
       this.lastOrderAt = now;
@@ -686,6 +805,23 @@ export class Stage {
     if (this.cap) this.renderCaptions(T);
     if (this.chatRail) this.chatRail.render(T);
     if (this.task) this.renderTask(T);
+    this.terminals.render(T);
+    if (this.view) this.view.render(T);
+  }
+
+  // The drawn chat alone in the picture (its lane of a clean export).
+  frameChat(T) {
+    if (this.mainId != null || this.layoutDirty) {
+      this.mainId = null;
+      this.chrome.replaceChildren();
+      this.head.style.display = 'none';
+      for (const t of this.tiles.values()) { t.visible = false; t.role = null; t.el.classList.add('is-hidden'); }
+      this.layer.classList.add('show-task');
+      this.task.place(0, 0, this.host.clientWidth, this.host.clientHeight);
+      this.task.el.hidden = false;
+      this.layoutDirty = false;
+    }
+    this.task.render(T, this.taskFrame);
   }
 
   syncReplayers(T, now, dt) {
@@ -699,6 +835,11 @@ export class Stage {
     }
     // Keep replayers in sync. At most one heavy move per frame (a stale tile after a seek, a new replayer, a poster
     // refresh); posters are frozen while frames are slow. Drift is checked every second, without rewinds.
+    if (this.view) {
+      this.view.sync(T, now);
+      for (const t of this.tiles.values()) if (t.catchUp) t.catchUp.fresh = false;
+      return;
+    }
     let heavy = this.heavyDone;
     const busy = this.playing && dt > POOL.busyFrameMs;
     const ordered = this.priority ? this.priority.map((id) => this.tiles.get(id)).filter(Boolean) : [];
@@ -731,17 +872,18 @@ export class Stage {
     const next = this.mode === 'director' && this.playing && this.pinned == null && this.o.layout !== 'export' ? this.upcomingTab() : null;
     if (next != null && this.tiles.has(next)) { want.set(next, 'poster'); poster++; }
     // Posters go first to visible tiles that already hold a replayer (no rebuild when the strip reorders).
-    const maxLive = this.mode === 'director' && this.o.layout !== 'export' ? POOL.directorLive : POOL.live;
+    const view = this.mode === 'task';
+    const maxLive = view ? (this.o.step ? Infinity : 1) : this.mode === 'director' && this.o.layout !== 'export' ? POOL.directorLive : POOL.live;
     const rest = [];
     for (const id of order) {
       const t = this.tiles.get(id);
       if (!t || !t.visible || want.has(id)) continue;
-      if (live < maxLive && (t.role === 'main' || t.hot)) { want.set(id, 'live'); live++; }
+      if (live < maxLive && (t.role === 'main' || t.hot || view)) { want.set(id, 'live'); live++; }
       else rest.push(t);
     }
     for (const pass of [true, false]) {
       for (const t of rest) {
-        if (poster >= POOL.poster) break;
+        if (poster >= (view ? Infinity : POOL.poster)) break;
         if (!want.has(t.tab.tabId) && !!t.r === pass) { want.set(t.tab.tabId, 'poster'); poster++; }
       }
     }
@@ -751,13 +893,13 @@ export class Stage {
       if (tier !== 'card') {
         t.lastNeeded = now;
         if (!t.r) {
-          const mayCreate = (this.created || 0) < POOL.createPerFrame && (t.role === 'main' || !this.playing || now - (this.lastCreateAt || -Infinity) > POOL.createGapMs);
+          const mayCreate = (this.created || 0) < POOL.createPerFrame && (t.role === 'main' || !this.playing || view || now - (this.lastCreateAt || -Infinity) > POOL.createGapMs);
           if (!mayCreate) continue;
           this.ensureReplayer(t); this.created = (this.created || 0) + 1; this.lastCreateAt = now;
         }
         if (t.tab.kind === 'screen') t.el.classList.toggle('is-card', !t.r);
         if (t.tier !== tier) { t.tier = tier; this.syncTile(t, this.T, true); }
-        if (!t.ovl && (tier === 'live' || t.role === 'grid')) t.ovl = new Overlay(t.screen);
+        if (!t.ovl && (tier === 'live' || t.role === 'grid') && !(view && !t.hot)) t.ovl = new Overlay(t.screen);
       } else {
         if (t.tab.kind === 'screen') t.el.classList.add('is-card');
         if (t.tier !== 'card') { t.tier = 'card'; if (t.r) { try { t.r.pause(); } catch (e) { /* */ } t.state = 'paused'; } }
@@ -770,7 +912,7 @@ export class Stage {
     }
     this.created = 0; // one new replayer (one full page build) per frame keeps cuts smooth
     const withR = [...this.tiles.values()].filter((t) => t.r).sort((a, b) => a.lastNeeded - b.lastNeeded);
-    while (withR.length > this.o.keep) { const t = withR.shift(); if (t.tier === 'card') this.dropReplayer(t); else break; }
+    while (withR.length > (view ? this.tiles.size : this.o.keep)) { const t = withR.shift(); if (t.tier === 'card') this.dropReplayer(t); else break; }
   }
 
   // The tab of the next real action within prewarmMs (scaled by speed), if it is not on the main stage.
@@ -793,14 +935,19 @@ export class Stage {
     if (this.cap && this.o.layout === 'editor' && !framed) this.cap.style.display = 'none';
     if (this.chatRail) this.chatRail.el.style.display = (this.o.layout === 'export' || framed) && !automaticScreen(this.tiles.get(this.mainId)?.tab) ? '' : 'none';
     this.host.classList.toggle('st-framed', !!framed);
-    const side = this.task && this.mode === 'grid' ? Math.round(W * .36) : 0;
-    if (this.o.layout === 'export') this.layoutExport(W - side, H, now);
-    else if (this.mode === 'grid') this.layoutGrid(W - side, H);
-    else this.layoutDirector(W, H, now);
-    if (this.task) {
+    const side = this.besideShown ? Math.round(W * .36) : this.terminals.beside ? Math.round(W * .42) : 0;
+    this.chatPlaced = false;
+    this.terminals.clear();
+    if (this.view && this.mode !== 'task') { this.view.remove(); this.view = null; }
+    if (this.view) this.view.layout(W, H);
+    else if (this.o.layout === 'export') this.layoutExport(W, H, now);
+    else if (this.mode === 'grid') this.layoutGrid(W, H);
+    else this.layoutDirector(W - side, H, now);
+    if (side && !this.besideShown) this.terminals.placeBeside(W - side, side, H);
+    else if (side) this.placeBeside(W - side, side, H);
+    if (this.task && !this.chatPlaced) {
       const box = framed && this.frameBox;
-      if (side) this.task.place(W - side, 0, side, H);
-      else if (box) this.task.place(box.x, box.y, box.w, box.h);
+      if (box) this.task.place(box.x, box.y, box.w, box.h);
       else this.task.place(0, 0, W, this.stripRect?.y || H);
     }
     for (const t of this.tiles.values()) {
@@ -825,6 +972,19 @@ export class Stage {
     tile.transformKey = null;
   }
 
+  placeChat(x, y, w, h) {
+    this.chatPlaced = true;
+    this.task.place(Math.round(x), Math.round(y), Math.round(w), Math.round(h), true);
+  }
+  placeBeside(x, w, H) {
+    const pad = H < 760 ? 12 : 20;
+    if (this.task) return this.placeChat(x, pad, w - pad, H - pad * 2);
+    const tile = this.tiles.get(this.talk.tabId), fr = this.frameRectFor(tile, w - pad, H - pad * 2 - 26);
+    this.place(tile, x + (w - pad - fr.w) / 2, (H - fr.h - 26) / 2, fr.w, fr.h + 26, 'grid');
+    tile.hot = true;
+    this.priority = [this.mainId, this.talk.tabId, ...this.priority.filter(id => id !== this.mainId)];
+  }
+
   frameRectFor(tile, availW, availH) {
     const s = sizeAt(tile.tab, this.T);
     const k = Math.min(availW / s.w, availH / s.h);
@@ -832,7 +992,7 @@ export class Stage {
   }
 
   layoutDirector(W, H, now) {
-    const m = this.model;
+    const m = this.besideShown ? { ...this.model, tabs: this.model.tabs.filter(t => t.tabId !== this.talk.tabId) } : this.model;
     const tight = H < 760;
     const pad = tight ? 12 : 20, gap = tight ? 8 : 12;
     const main = this.tiles.get(this.mainId) || this.tiles.get(m.tabs[0].tabId);
@@ -880,7 +1040,7 @@ export class Stage {
         x += 14;
       }
       if (order.idle.length) {
-        items.push({ kind: 'idle', x, count: this.model.tabs.filter((t) => t.idle).length, tabs: order.idle });
+        items.push({ kind: 'idle', x, count: m.tabs.filter((t) => t.idle).length, tabs: order.idle });
         x += tw + 10;
         if (this.idleOpen) for (const t of order.idle) addThumb(t, true);
       }
@@ -951,7 +1111,7 @@ export class Stage {
   addScroll(side, x, y, dir) {
     const f = document.createElement('div');
     f.className = 'st-fade ' + side;
-    Object.assign(f.style, { left: (side === 'l' ? 0 : this.lastW - 36) + 'px', top: (y - 30) + 'px', height: '120px' });
+    Object.assign(f.style, { left: (side === 'l' ? 0 : x + 22 + 6 - 36) + 'px', top: (y - 30) + 'px', height: '120px' });
     this.chrome.appendChild(f);
     const b = document.createElement('button');
     b.className = 'st-scroll';
@@ -973,9 +1133,16 @@ export class Stage {
   }
 
   gridTabs() {
-    const active = this.model.tabs.filter((t) => !t.idle);
-    const idle = this.model.tabs.filter((t) => t.idle);
+    const { first, tabs } = this.chatFirst();
+    const active = [...first, ...tabs.filter((t) => !t.idle), ...this.terminals.lanes];
+    const idle = tabs.filter((t) => t.idle);
     return { list: this.idleOpen ? active.concat(idle) : active, idle };
+  }
+
+  // The chat is Grid's first tile: its page, or the drawn view.
+  chatFirst() {
+    const page = this.talk?.picture === 'page' && this.model.tabs.find(t => t.tabId === this.talk.tabId);
+    return { first: page ? [page] : this.task ? [DRAWN_CHAT] : [], tabs: this.model.tabs.filter(t => t !== page) };
   }
 
   gridShape(W, n) {
@@ -1000,11 +1167,13 @@ export class Stage {
     const cw = (W - pad * 2 - gap * (cols - 1)) / cols, ch = (gh - gap * (rows - 1)) / rows;
     const slice = list.slice(this.gridPage * per, this.gridPage * per + per);
     const recent = this.model.act[upperBound(this.model.act, this.T) - 1];
-    const byRecency = slice.slice().sort((a, b) => lastAct(b, this.T) - lastAct(a, this.T));
+    const byRecency = slice.filter(t => !t.drawn && !t.terminal).sort((a, b) => lastAct(b, this.T) - lastAct(a, this.T));
     const hotIds = new Set(byRecency.slice(0, POOL.live).map((t) => t.tabId));
     slice.forEach((t, i) => {
-      const tile = this.tiles.get(t.tabId);
       const c = i % cols, r = Math.floor(i / cols);
+      if (t.terminal) return this.terminals.place(t, pad + c * (cw + gap), pad + r * (ch + gap), cw, ch);
+      if (t.drawn) return this.placeChat(pad + c * (cw + gap), pad + r * (ch + gap), cw, ch);
+      const tile = this.tiles.get(t.tabId);
       const fr = this.frameRectFor(tile, cw, ch - 26);
       this.place(tile, pad + c * (cw + gap) + (cw - fr.w) / 2, pad + r * (ch + gap) + (ch - 26 - fr.h) / 2, fr.w, fr.h + 26, 'grid');
       tile.hot = hotIds.has(t.tabId);
@@ -1042,17 +1211,20 @@ export class Stage {
     if (room) this.chatRail.place(g0.rail.x, g0.rail.y, g0.rail.w, g0.rail.h, W, vertical);
     if (this.mode === 'grid' && !vertical) {
       this.head.style.display = 'none';
-      const list = m.tabs.slice(0, 9);
+      const { first, tabs } = this.chatFirst();
+      const list = [...first, ...[...tabs.filter(t => !frozenAt(t, this.T)), ...this.terminals.lanes].slice(0, 9)];
       const [cols, rows] = this.gridShape(W - side, list.length || 1);
       const gap = 16 * cu, gh = H - pad * 2 - capH;
       const cw = (W - side - pad * 2 - gap * (cols - 1)) / cols, ch = (gh - gap * (rows - 1)) / rows;
       list.forEach((t, i) => {
-        const tile = this.tiles.get(t.tabId);
         const c = i % cols, r = Math.floor(i / cols);
+        if (t.terminal) return this.terminals.place(t, pad + c * (cw + gap), pad + r * (ch + gap), cw, ch);
+        if (t.drawn) return this.placeChat(pad + c * (cw + gap), pad + r * (ch + gap), cw, ch);
+        const tile = this.tiles.get(t.tabId);
         const fr = this.frameRectFor(tile, cw, ch - 26);
         this.place(tile, pad + c * (cw + gap) + (cw - fr.w) / 2, pad + r * (ch + gap) + (ch - 26 - fr.h) / 2, fr.w, fr.h + 26, 'grid');
       });
-      const byRecency = list.slice().sort((a, b) => lastAct(b, this.T) - lastAct(a, this.T));
+      const byRecency = list.filter(t => !t.drawn && !t.terminal).sort((a, b) => lastAct(b, this.T) - lastAct(a, this.T));
       byRecency.slice(0, POOL.live).forEach((t) => { this.tiles.get(t.tabId).hot = true; });
       this.priority = byRecency.map((t) => t.tabId);
       return;
@@ -1081,6 +1253,7 @@ export class Stage {
       const tab = tile.tab;
       const acts = [];
       for (const c of tab.clicks) {
+        if (c.x == null || c.frames) continue; // the plan is made before the page, and so the frame's place, is there
         const s = sizeAt(tab, c.ts);
         const roi = roiFor(tab, c.ts, c.x, c.y, 1000);
         acts.push({ ts: c.ts, x: c.x, y: c.y, w: s.w, h: s.h, roi });
@@ -1089,7 +1262,7 @@ export class Stage {
       }
       const track = this.trackFor(tile);
       for (const sp of this.typing.get(key) || []) {
-        const pos = sampleTrack(track, sp.t0);
+        const pos = sampleTrack(track, sp.t0, p => p.frames ? null : p);
         if (pos) { const s = sizeAt(tab, sp.t0); acts.push({ ts: sp.t0, x: pos.x, y: pos.y, w: s.w, h: s.h, roi: roiFor(tab, sp.t0, null, null, 10000) }); }
       }
       acts.sort((a, b) => a.ts - b.ts);
@@ -1115,21 +1288,67 @@ export class Stage {
     return tile.portrait.bounds;
   }
 
+  // The tabs' own video. A clean export makes each tab's video a file of its own, so there only its Task films have it here.
+  get pictures() { return this.o.pictures && (!this.o.pictures.task || this.taskLane) ? this.o.pictures : null; }
+
+  // Whether a tab's own video has a picture at T that may be shown.
+  filmed(tab, T) {
+    const part = this.pictures?.shown(tab.tabId) && partAt(this.videoOf(tab), T);
+    return !!part && part.kind !== 'gap';
+  }
+  // A tab's own video without the pages the person excluded, and without the last picture of one after the tab left it.
+  videoOf(tab) {
+    const { video, navs = [] } = tab, patterns = globalThis.ABX?.privacy?.effectivePatterns;
+    if (!video || !patterns) return video;
+    const key = [this.o.settings, this.model.session?.settings].map(s => s ? patterns(s).join('\n') : '').join('\n\n');
+    let cut = cuts.get(tab);
+    if (cut?.key !== key || cut.of !== video) cuts.set(tab, cut = { key, of: video, video: withoutPages(video, navs.map(n => n.ts), T => urlAt(tab, T), url => this.excluded(url)) });
+    return cut.video;
+  }
+  excluded(url) {
+    const by = globalThis.ABX?.privacy?.excludedBy;
+    return !!url && !!(by?.(url, this.o.settings) || by?.(url, this.model.session?.settings));
+  }
+
+  // What a tile shows of its rebuilt page as it was last drawn for T: the page, the one before that still stands, or nothing.
+  rebuilt(tile, T) {
+    const { classList } = tile.veil;
+    if (tile.cam.style.visibility === 'hidden' || classList.contains('show') && !classList.contains('dim') && !classList.contains('partial')) return null;
+    return !tile.pages || pageAt(tile, T) ? 'page' : 'held';
+  }
+
+  // How long from T a tab has nothing to show of its page, looking max ms ahead: 0 when it has, Infinity when it stays so.
+  emptyFor(tile, T, max) {
+    const { tab } = tile;
+    if (tab.kind === 'screen') return 0;
+    for (let t = T; t <= T + max; t += 50) {
+      if (this.filmed(tab, t) || (!tile.pages || pageAt(tile, t)) && !NOT_THERE.has(veilAt(this.model, tab, t)?.kind)) return t - T;
+    }
+    return Infinity;
+  }
+
   renderTile(tile, T, dt, now) {
     const tab = tile.tab;
     if (!tile.visible) return;
-    if (tile.pages) this.renderSite(tile, T);
-    const missing = tile.site?.url === '';
+    // its own video goes on while the rebuilt page is not there yet
+    const film = this.filmed(tab, T);
+    if (tile.pages && !(film && tile.site?.url && !pageAt(tile, T))) this.renderSite(tile, T);
+    const missing = !film && tile.site?.url === '';
+    // until the next page is there, the rebuilt page under the video can still be the one the person excluded
+    const alone = film && !!tile.pages && this.videoOf(tab) !== tab.video && !this.pageReady(tile, T);
+    const hides = missing || alone ? 'hidden' : '';
+    if (tile.cam.style.visibility !== hides) tile.cam.style.visibility = hides;
     const address = tile.site ? shortUrl(tile.site.url) : shortUrl(urlAt(tab, T));
     if (tile.urlEl) {
-      const u = tile.role === 'thumb' && !tile.site ? titleAt(tab, T) || address : address;
+      const u = (tile.role === 'thumb' && !tile.site) || this.view ? titleAt(tab, T) || address : address;
       const k = this.textGen + '|' + u;
       if (k !== tile.urlText) { tile.urlEl.innerHTML = this.o.textHtml(u); tile.urlText = k; }
     }
-    const v = missing ? { kind: 'missing' } : veilAt(this.model, tab, T);
+    let v = missing ? { kind: 'missing', reason: tile.site.loading && tile.site.name } : veilAt(this.model, tab, T);
+    if (film && NOT_THERE.has(v?.kind)) v = null;
     const held = v?.kind === 'covered';
     const partial = held || (this.o.layout === 'editor' && v?.kind === 'gap' && v.reason === 'not_attached' && savedChangesDuringGap(tile, T));
-    const vk = partial && !held ? 'partial' : v ? v.kind + (v.at || '') + (v.reason || '') : '';
+    const vk = partial && !held ? 'partial' : v ? v.kind + (v.at || '') + (v.reason || '') + (missing ? this.textGen : '') : '';
     if (vk !== tile.veilKey) {
       tile.veilKey = vk;
       let html = '', badge = '';
@@ -1142,9 +1361,8 @@ export class Stage {
         else if (partial) html = 'Gap reported · Showing saved page changes only';
         else if (v.kind === 'gap') html = esc(gapLabel(v.reason));
         else if (v.kind === 'interrupted') html = 'Capture interrupted';
-        else if (v.kind === 'missing') html = 'No recorded page at this moment';
+        else if (v.kind === 'missing') html = v.reason ? `<span>Loading ${this.o.textHtml(v.reason)}…</span>` : 'No recorded page at this moment';
       }
-      tile.cam.style.visibility = missing ? 'hidden' : '';
       tile.veil.style.background = missing ? 'var(--raised)' : '';
       tile.veil.innerHTML = html;
       tile.veil.classList.toggle('show', !!v);
@@ -1153,7 +1371,8 @@ export class Stage {
       tile.badge.innerHTML = badge;
       tile.badge.classList.toggle('show', !!badge && tile.role !== 'main');
     }
-    if (tile.ovl && tile.ovl.el.hidden !== missing) tile.ovl.el.hidden = missing;
+    const plainTile = missing || (this.view && !tile.hot);
+    if (tile.ovl && tile.ovl.el.hidden !== plainTile) tile.ovl.el.hidden = plainTile;
     if (missing) return;
     if (tile.tier === 'card' || !tile.r) {
       const si = upperBound(this.model.steps, T) - 1;
@@ -1174,10 +1393,11 @@ export class Stage {
     const cam = this.o.plain ? null : manual || (useCam ? evalCamera(this.planFor(tile), T) : null);
     const cover = !this.o.plain && this.o.format === '9x16' && tile.role === 'main' && !automaticScreen(tab);
     const W = tile.screen.clientWidth || 1;
+    const slot = this.view && this.view.transform(tile, W, tile.screen.clientHeight || 1, size, T);
     // 9:16: the transform is computed for the whole placed box, whatever the card currently shows of it
     const boxH = cover ? (tile.boxH || tile.screen.clientHeight || 1) : (tile.screen.clientHeight || 1);
     // 9:16 with the camera: the plan already holds the portrait framing (fit-relative zoom, cover crop at rest)
-    let vt = cover && !cam ? coverTransform(W, boxH, size.w, size.h, null) : viewTransform(W, boxH, size.w, size.h, cam);
+    let vt = cover && !cam ? coverTransform(W, boxH, size.w, size.h, null) : slot || viewTransform(W, boxH, size.w, size.h, cam);
     if (cover && !cam && !this.o.camera && tab.kind !== 'screen' && size.w * vt.s > W) {
       const bounds = this.portraitFor(tile);
       if (bounds) vt = portraitTransform(W, boxH, size.w, size.h, bounds);
@@ -1194,12 +1414,15 @@ export class Stage {
     const H = boxH - 2 * band;
     const key = `${vt.s.toFixed(4)}:${vt.tx.toFixed(1)}:${vt.ty.toFixed(1)}`;
     if (key !== tile.transformKey) { tile.cam.style.transform = `translate(${vt.tx}px, ${vt.ty}px) scale(${vt.s})`; tile.transformKey = key; }
-    if (!tile.ovl) return;
+    if (this.pictures && (!this.view || tile.hot)) renderTabPicture(tile, T, { ...this.pictures, video: this.videoOf(tab), alone, barred: at => this.excluded(urlAt(tab, at)) });
+    else if (tile.picture) dropTabPicture(tile);
+    if (!tile.ovl || (this.view && !tile.hot)) return;
     const unit = tile.role === 'main' && this.frameBox ? this.frameUnit : (this.o.unit || 1) * (tile.role === 'main' ? 1 : Math.max(0.55, Math.min(0.85, W / 900)));
     const map = (p) => ({ x: vt.tx + p.x * vt.s, y: vt.ty + p.y * vt.s });
+    const place = (p) => placeOnPage(tile, p);
     const T0 = T;
-    const raw = T0 >= tab.start ? sampleTrack(this.trackFor(tile), T0) : null;
-    if (this.o.plain) return tile.ovl.render({ cursor: raw && map(raw), unit: vt.s * 0.65, trail: false, ripples: [], bounds: { w: W, h: H }, now });
+    const raw = T0 >= tab.start ? sampleTrack(this.trackFor(tile), T0, place) : null;
+    if (this.o.plain) return tile.ovl.render({ cursor: !this.o.clean && raw && map(raw), unit: vt.s * 0.65, trail: false, ripples: [], bounds: { w: W, h: H }, now });
     let cursor = null;
     if (raw) {
       const target = map(raw);
@@ -1209,11 +1432,11 @@ export class Stage {
     }
     const speed = this.o.speed;
     const since = tile.site?.since ?? -Infinity;
-    const ripples = rippleAt(tab.clicks, T0, speed).filter(c => c.ts >= since).map((c) => ({ ...map(c), u: c.u }));
+    const ripples = rippleAt(tab.clicks, T0, speed).filter(c => c.ts >= since).map((c) => ({ at: place(c), u: c.u })).filter(c => c.at).map((c) => ({ ...map(c.at), u: c.u }));
     let bubble = null;
     const b = bubbleAt(this.bubbles.get(tab.tabId), T0, speed);
     if (b && b.ts >= since) {
-      const anchor = b.x != null ? map(b) : cursor;
+      const spot = place(b), anchor = spot ? map(spot) : cursor;
       let target = null;
       if (b.id != null) {
         try {
@@ -1241,7 +1464,21 @@ export class Stage {
       break;
     }
     const busy = bubble ? (r) => pageContentUnder(tile, vt, r) : null;
-    tile.ovl.render({ cursor, unit, trail: this.o.trail, ripples, bubble, typing, busy, bounds: { w: W, h: H }, reduced: this.o.reduced, now });
+    // the trail: where the recorded pointer was just before T (recording time, so a frame-stepped export draws the
+    // same trail as playback and a cut or a jump leaves no marks behind), moved with the drawn cursor
+    let trail = null;
+    if (this.o.trail && cursor && !this.o.reduced) {
+      const track = this.trackFor(tile), here = map(raw), step = TRAIL_STEP_MS * Math.max(1, speed);
+      trail = [];
+      for (let i = 1; i <= TRAIL_POINTS; i++) {
+        const t = T0 - i * step;
+        const p = t >= Math.max(tab.start, since) ? sampleTrack(track, t, place) : null;
+        if (!p) break;
+        const q = map(p);
+        trail.push({ x: q.x - here.x + cursor.x, y: q.y - here.y + cursor.y });
+      }
+    }
+    tile.ovl.render({ cursor, unit, trail, ripples, bubble, typing, busy, bounds: { w: W, h: H }, reduced: this.o.reduced, now });
   }
 
   renderHead(tile, T) {
@@ -1251,20 +1488,24 @@ export class Stage {
     const type = this.sourceType(tile.tab);
     const pin = this.pinned != null && this.o.layout !== 'export' ? `<span class="badge pin">${icon('pin', 16)}Pinned</span>` : '';
     // Screen video is stored and shown as recorded: say so where it plays (blur boxes are added by hand).
-    const raw = type ? `<span class="badge badge-screen" title="Screen and app video is not blurred automatically. Press X to draw boxes that cover parts of it in replay and exports; the stored video keeps the original.">not auto-blurred</span>` : '';
+    const raw = tile.tab.kind === 'screen' && type ? `<span class="badge badge-screen" title="Screen and app video is not blurred automatically. Press X to draw boxes that cover parts of it in replay and exports; the stored video keeps the original.">not auto-blurred</span>` : '';
     const tool = this.task?.model.chat[this.taskTool];
-    const key = this.textGen + '|' + tile.tab.tabId + '|' + url + '|' + pin + raw + '|' + this.taskTool;
+    const chat = this.talk && this.o.onChat && this.o.layout === 'editor' && !this.o.frame && this.model.tabs.some(t => t.tabId !== this.talk.tabId)
+      ? `<button type="button" class="btn btn-sm btn-ghost st-chat" aria-pressed="${this.beside}">${icon('message-square', 16)}${this.beside ? 'Hide chat' : 'Chat beside'}</button>` : '';
+    const shell = this.terminals.button();
+    const key = this.textGen + '|' + tile.tab.tabId + '|' + url + '|' + site.name + '|' + pin + raw + chat + shell + '|' + this.taskTool;
     if (key === this.headKey) return;
     this.headKey = key;
     this.head.classList.toggle('has-source-type', !!type);
-    this.head.innerHTML = `${faviconHtml(site)}${type ? `<span class="source-type">${type}</span>` : ''}<span class="nm">${this.o.textHtml(site.name)}</span><span class="url">${this.o.textHtml(tool ? hidePaths(tool.text) : shortUrl(url))}</span>${raw}${pin}`;
+    this.head.innerHTML = `${faviconHtml(site)}${type ? `<span class="source-type">${type}</span>` : ''}<span class="nm">${this.o.textHtml(site.name)}</span><span class="url">${this.o.textHtml(tool ? hidePaths(tool.text) : shortUrl(url))}</span>${raw}${pin}${chat}${shell}`;
   }
 
   renderCaptions(T) {
     const steps = this.model.steps;
     const focus = this.mode === 'director' ? this.mainId : null;
     let i = upperBound(steps, T) - 1;
-    while (i >= 0 && (isMinorStep(steps[i]) || (focus != null && steps[i].tabId !== focus))) i--;
+    // a scroll says nothing new ("Scrolled the page" stood under half of a film): the step before it keeps the bar
+    while (i >= 0 && (isMinorStep(steps[i]) || steps[i].kind === 'scroll' || (focus != null && steps[i].tabId !== focus))) i--;
     let s = i >= 0 ? steps[i] : null;
     const k = Math.max(1, (this.o.speed || 1) / 4);
     const switched = focus != null && this.cutFrom != null && this.cutT != null && this.cutT <= T && (!s || s.ts < this.cutT - 2500 * k);

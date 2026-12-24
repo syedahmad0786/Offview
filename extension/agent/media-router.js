@@ -4,6 +4,7 @@
 import { AgentError } from './protocol.js';
 import { MEDIA_LIMITS, mediaNames, validJobId } from './media-protocol.js';
 import { publicTimeline, sheetTimes } from '../core/media-timeline.js';
+import { neutralFileBase } from '../core/format.js';
 import { mapChange } from '../core/code-changes.js';
 import { EDIT_SCHEMA, EDIT_EXAMPLE, EDIT_LIMITS, normalizeEdit, compileEdit, sidecar, sourceTime, outputTime, summarizeEdit, defaultEdit } from '../core/edit-list.js';
 import { CHAT_HIDDEN, chatHidden, chatOf, hasTaskChat, conversationMatcher, hideConversationIn, hideConversationInRow, hideConversationInDirection } from '../core/conversation.js';
@@ -13,7 +14,7 @@ import { cardAnchors } from '../core/walkthrough-report.js';
 import { hasAutomaticScreen } from './video.js';
 import { plainConflict, videoChoices } from '../core/export-cut.js';
 import { pageOnlyVideo, PAGE_ONLY_NOTE } from '../core/export-privacy.js';
-import { plainClips } from '../core/plain-video.js';
+import { closingSample, plainClips } from '../core/plain-video.js';
 import { tabNotice, withTabNotice } from './recording-alert.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -32,11 +33,11 @@ function plainWalkthrough(tl, raw, fps = 15) {
     clips, shots: [], why: [], dropped: [], warnings: pages.length > 1 ? ['Plain follows one tab at a time. Check the report for concurrent activity.'] : [] };
 }
 
-// h: { deps, resolveId, owns, agentSettings, redactorFor, privateTest }
+// h: { deps, resolveId, owns, agentSettings, redactorFor, coverOf, privateTest }
 // deps.media: the runner (agent/media.js)      deps.mediaConsent() -> { allowFrames, allowEdit }
 // deps.edits: { list(id), get(id, version), save(id, row), remove(id, version), shared(id) }
 // person(api): called once with what Studio's Edits dialog may ask for the person (see PERSON below)
-export function mediaHandlers({ deps, resolveId, owns, agentSettings, redactorFor, privateTest, screenResult, taskTabCounts, person = null }) {
+export function mediaHandlers({ deps, resolveId, owns, agentSettings, redactorFor, coverOf, privateTest, screenResult, taskTabCounts, readable, person = null }) {
   const L = () => deps.media?.limits || MEDIA_LIMITS;
   const runner = () => {
     if (!deps.media) throw new AgentError('unavailable', 'This Offview has no media support.');
@@ -52,7 +53,7 @@ export function mediaHandlers({ deps, resolveId, owns, agentSettings, redactorFo
     if (job.status !== 'done') return job;
     const session = await resolveId(local.id, ctx);
     const markdown = await sopFor(session, { sop: local.sop })();
-    const name = `${job.surface === 'text' ? 'offview' : 'Offview'}-recording-16x9.${job.mime?.startsWith('video/webm') ? 'webm' : 'mp4'}`;
+    const name = `${job.surface === 'text' ? 'offview-recording' : neutralFileBase(session.startedAt)}-16x9.${job.mime?.startsWith('video/webm') ? 'webm' : 'mp4'}`;
     return { ...job, delivery: 'download', video: { name, bytes: job.bytes, frames: job.frames, mime: job.mime, durationMs: job.videoMs },
       ...(markdown && markdown.length <= 200000 && { sop: { markdown } }) };
   }
@@ -70,7 +71,7 @@ export function mediaHandlers({ deps, resolveId, owns, agentSettings, redactorFo
     catch (e) {
       if (!(e instanceof AgentError) || e.code !== 'not_found' || !args.id || args.id === 'latest') throw e;
       const s = await deps.getSession(args.id);
-      if (s && await deps.edits.shared(s.id).catch(() => false)) return s;
+      if (s && await deps.edits.shared(s.id).catch(() => false)) return ctx.pageContent ? readable(s) : s;
       throw e;
     }
   }
@@ -104,12 +105,12 @@ export function mediaHandlers({ deps, resolveId, owns, agentSettings, redactorFo
   const readRows = async (s, rows) => { if (!chatHidden(s)) return rows; const repeats = await hiderFor(s, null); return rows.map((r) => hideConversationInRow(r, repeats)); };
 
   // The timeline as the caller may read it, and the redactor used for it.
-  async function timelineFor(s, ctx, pageOnly = false, plain = false, fps) {
-    const raw = await runner().timeline(s, owner(ctx), ctx.signal, pageOnly, plain, fps);
+  async function timelineFor(s, ctx, pageOnly = false, plain = false, fps, covered = true) {
+    const raw = await runner().timeline(s, ctx === PERSON && pageOnly ? PERSON : owner(ctx), ctx.signal, pageOnly, plain, fps, covered);
     const tabs = await deps.getTabs(s.id);
-    const R = await redactorFor(s, tabs, false, raw.steps.map((x) => x.step), { names: true });
+    const R = await redactorFor(s, tabs, false, raw.steps.map((x) => x.step), { names: true, covered });
     const settings = await deps.getSettings();
-    const tl = publicTimeline(raw, { R, isPrivate: privateTest(settings), text: deps.textOf });
+    const tl = publicTimeline(raw, { R, isPrivate: privateTest(settings, covered), text: deps.textOf });
     tl.gestures = raw.gestures;
     const last = raw.ending && tl.lanes.find(l => l.lane === raw.ending.lane && l.viewable);
     if (last) tl.ending = { ...raw.ending, t: last.toMs };
@@ -144,6 +145,9 @@ export function mediaHandlers({ deps, resolveId, owns, agentSettings, redactorFo
   const outputOf = ({ durationMs, frames, fps, clips, cards }) => ({ durationMs, frames, fps, clips, cards });
   const output = (c, tl, s, version) => outputOf(sidecar(c, tl, { recording: s.id, edit: version }));
   const rowView = (row) => ({ version: row.version, ...(row.label ? { label: row.label } : {}), by: row.by?.director ? 'director' : row.by?.agent || (row.by?.person ? 'person' : null), at: row.at, description: summarizeEdit(row.summary), ...(row.why ? { directed: true } : {}) });
+  // The name a film opens on: the one the recording was given, redacted like every other text an agent's film shows.
+  // A name Offview made itself (a site and a date) is no title.
+  const filmName = (s, R) => (s?.autoName === false && typeof s.name === 'string' ? R.text(s.name) : '');
   const storyOptions = (args) => ({ waits: args.cut === 'full' ? 'keep' : 'auto', camera: args.zoom === false ? 'off' : 'auto' });
   const recordedTask = (tl, preferred) => hasTaskChat(tl.conversation) && (preferred || !tl.lanes.some(l => l.viewable));
   // The reasons of a cut as an agent reads them: one row per clip or card, in output order.
@@ -168,8 +172,8 @@ export function mediaHandlers({ deps, resolveId, owns, agentSettings, redactorFo
         const inCut = (x) => spans.some((c) => c.lane === laneOf.get(x.tabId));
         for (const k of ['tabs', 'chunks']) if (Array.isArray(dump[k])) dump[k] = dump[k].filter(inCut);
       }
-      const R = await redactorFor(s, dump.tabs, false, dump.steps, { names: !!walkthrough });
-      const guide = await deps.buildSop(dump, { blur: true, opts: R.opts || {}, isPrivate: privateTest(await deps.getSettings()), walkthrough });
+      const R = await redactorFor(s, dump.tabs, false, dump.steps, { names: !!walkthrough, covered: args.covered !== false });
+      const guide = await deps.buildSop(dump, { blur: true, covered: args.covered !== false, opts: R.opts || {}, isPrivate: privateTest(await deps.getSettings(), args.covered !== false), walkthrough });
       const text = withTabNotice(guide, cut?.tabCounts);
       return text && pageOnlyVideo(s) ? `${text.trimEnd()}\n\n> ${PAGE_ONLY_NOTE}\n` : text || null;
     } catch { return null; }
@@ -255,6 +259,28 @@ export function mediaHandlers({ deps, resolveId, owns, agentSettings, redactorFo
     return job;
   };
   person?.({
+    async ownerRender(s, batch) {
+      const owner = { agent: null, callerKey: ':local-export' };
+      const { tl } = await timelineFor(s, owner, true);
+      const size = L().renderOutputMs;
+      const parts = Math.max(1, Math.ceil(tl.durationMs / size));
+      for (let i = 0; i < parts; i++) {
+        if (batch.cancelled) throw new AgentError('cancelled', 'Personal export ended.');
+        const range = { from: i * size, to: Math.min(tl.durationMs, (i + 1) * size) };
+        const c = compiled({ edit: { ...defaultEdit(), segments: [range] } }, tl);
+        const job = await runner().render({
+          session: s, compiled: c, owner, since: batch.since, ownerRender: true,
+          sidecar: extra => ({ ...sidecar(c, tl, { recording: s.id }), ...extra }),
+          sop: async () => null,
+        });
+        batch.job = job;
+        if (batch.cancelled) runner().cancel(job);
+        await job.finished;
+        batch.results.push({ ...runner().view(job), ...(parts > 1 && { part: i + 1, parts, range }) });
+        batch.job = null;
+        if (job.status !== 'done') break;
+      }
+    },
     async timelineEdit(s, cut) {
       if (!s?.endedAt || s.discardedAt) return cutError('Choose a saved recording first.');
       if (!only(cut, ['segments', 'hidden', 'zoom'])) return cutError('Unexpected timeline edit fields.');
@@ -305,7 +331,7 @@ export function mediaHandlers({ deps, resolveId, owns, agentSettings, redactorFo
       const from = base != null ? await deps.edits.get(s.id, base) : null;
       if (base != null && !from) throw new AgentError('not_found', 'This edit is no longer saved.');
       const d = direction != null ? redactDirection(direction, R) : null;
-      const story = d ? applyDirection(d, tl, { by: 'person' }) : directStory(tl, {});
+      const story = d ? applyDirection(d, tl, { by: 'person' }) : directStory(tl, { name: filmName(s, R) });
       if (!story.ok) return { ok: false, errors: story.errors.slice(0, 5) };
       const edit = hidden(from?.edit.fps ? { ...story.edit, fps: from.edit.fps } : story.edit, tl);
       const c = fits(edit, tl, storyEnding(story, tl));
@@ -326,32 +352,43 @@ export function mediaHandlers({ deps, resolveId, owns, agentSettings, redactorFo
     // 15 s of read tabs) is put back with its one 3 s shot. A tab with no page to show (blank, failed) stays out.
     // -> { ok, story (core/walkthrough-plan.js storyForPlan), description } or { ok: false, errors, partial? }.
     // A recording too long for one cut (the director's `partial`) has no single walkthrough here: Studio keeps its own.
-    async walkthrough(s, { fps = 15, speed = 1, hidden = [], keep = [], recorded = false } = {}) {
-      const { tl, raw } = await timelineFor(s, PERSON);
-      if (recordedTask(tl, recorded || !!tl.changes)) {
+    // agentFilm: the cut media.direct makes for the agent that made this recording, without blur (agent/jobs.mjs): the
+    // same timeline and the same choices, so that Studio's film has the same clips.
+    async walkthrough(s, { fps = 15, speed = 1, hidden = [], keep = [], recorded = false, agentFilm = false } = {}) {
+      const { tl: all, raw, R } = agentFilm ? await timelineFor(s, { callerKey: ':person' }, pageOnlyVideo(s), false, undefined, false) : await timelineFor(s, PERSON, true);
+      const ticked = raw.lanes.filter((l) => keep.includes(l.tabId) && !hidden.includes(l.tabId)).map((l) => l.lane);
+      const tl = ticked.length ? { ...all, keep: ticked } : all; // when not every tab fits, these come first
+      if (hiders.has(all)) hiders.set(tl, hiders.get(all)); // the same words stay hidden
+      const failed = ({ errors }) => {
+        const pages = tl.lanes.some(l => l.viewable && !hidden.includes(raw.lanes[l.lane - 1]?.tabId));
+        const simple = errors.some(e => /the limit is/.test(e)) ? 'long' : pages ? 'plan' : 'pages';
+        return { ok: false, simple, errors: errors.slice(0, 5) };
+      };
+      if (recordedTask(tl, recorded || agentFilm || !!tl.changes)) {
         const lanes = raw.lanes.map(l => ({ lane: l.lane, tabId: l.tabId, site: tl.lanes[l.lane - 1]?.site }));
         const visible = tl.lanes.filter(l => !hidden.includes(lanes[l.lane - 1]?.tabId));
         const c = fits({ offviewEdit: 1, cards: { task: true }, fps }, { ...tl, lanes: visible });
-        if (!c.ok) return { ok: false, errors: c.errors.slice(0, 5) };
+        if (!c.ok) return failed(c);
         return { ok: true, description: 'As recorded', durationMs: c.durationMs, frames: c.frames,
           story: storyForPlan(c, { lanes, start: raw.start, fps: c.fps }) };
       }
-      let story = directStory(tl, { speed });
+      let story = directStory(tl, { speed, name: filmName(s, R) });
       if (story.ok && !story.partial && (hidden.length || keep.length)) {
-        const inCut = new Set(story.edit.segments.filter((x) => !x.card).map((x) => x.lane));
-        const drop = raw.lanes.filter((l) => hidden.includes(l.tabId) && inCut.has(l.lane)).map((l) => l.lane);
+        // also one that this cut has no room for: the next cut could have it
+        const gone = new Set(story.dropped.map((x) => x.lane));
+        const drop = raw.lanes.filter((l) => hidden.includes(l.tabId) && tl.lanes.some((x) => x.lane === l.lane) && !gone.has(l.lane)).map((l) => l.lane);
         const back = new Set(story.dropped.filter((x) => x.restorable).map((x) => x.lane));
         const restore = raw.lanes.filter((l) => keep.includes(l.tabId) && !hidden.includes(l.tabId) && back.has(l.lane)).map((l) => l.lane);
         if (drop.length || restore.length) story = applyDirection({ offviewDirection: 1, ...(drop.length ? { drop } : {}), ...(restore.length ? { restore } : {}) }, tl, { by: 'person', speed });
       }
-      if (!story.ok) return { ok: false, errors: story.errors.slice(0, 5) };
+      if (!story.ok) return failed(story);
       if (story.partial) return { ok: false, partial: true, errors: ['This recording is longer than one walkthrough cut holds.'] };
       const c = fits(atSpeed({ ...story.edit, fps: fps === 30 ? 30 : 15 }, speed), tl, storyEnding(story, tl));
-      if (!c.ok) return { ok: false, errors: c.errors.slice(0, 5) };
+      if (!c.ok) return failed(c);
       const at = new Map(story.messages.map((m) => [m.id, m.t]));
       const sources = c.items.map((it) => {
         if (it.kind !== 'card') return null;
-        if (it.role === 'title') return story.titleNote != null ? { note: story.titleNote, as: 'title' } : null;
+        if (it.role === 'title') return story.titleNote != null ? { note: story.titleNote, as: 'title' } : story.titleMessage != null ? { message: at.get(story.titleMessage), as: 'subtitle' } : null;
         const shot = story.shots[it.seg];
         // as: which of the card's lines are the note's own words (a result card's title is Offview's word)
         return shot?.message ? { message: at.get(shot.message) } : shot?.note != null ? { note: shot.note, as: story.why[it.seg]?.code === 'closing' ? 'text' : 'both' } : null;
@@ -434,7 +471,7 @@ export function mediaHandlers({ deps, resolveId, owns, agentSettings, redactorFo
       const since = deps.media?.stops?.();
       await allowed('export');
       const s = await stopped(args, ctx);
-      if (!runner().bridgeConnected()) throw new AgentError('unavailable', 'Rendering to a file needs the Offview command-line bridge.', 'Install it once with "node agent/install.mjs" and reload Offview. Without it, use video.export, which asks the browser to download the file.');
+      if (!runner().bridgeConnected()) throw new AgentError('unavailable', 'Rendering to a file needs the Offview command-line bridge.', 'Install it once with "node agent/offview.mjs install" and reload Offview. Without it, use video.export, which asks the browser to download the file.');
       const { tl } = await timelineFor(s, ctx);
       const row = args.edit != null ? await editRow(s, args.edit) : null;
       const c = compiled(row || { edit: defaultEdit() }, tl, args.fps);
@@ -480,7 +517,7 @@ export function mediaHandlers({ deps, resolveId, owns, agentSettings, redactorFo
       if (render) await allowed('export');
       const s = ctx.editJob?.session ?? await stopped(args, ctx);
       const ownVideo = !directed && render && !ctx.editJob && owns(s.startedBy, ctx);
-      if (plain && !owns(s.startedBy, ctx)) throw new AgentError('forbidden', 'Plain needs a recording you made.');
+      if (plain && !owns(s.startedBy, ctx)) throw new AgentError('forbidden', 'Plain needs a recording you made.', 'The person can export this one in Studio. For you, --as guide, --as html and --as tabs work.');
       const { windowCapture } = ownVideo ? await screenResult(s) : {};
       const coverage = windowCapture ? { windowCapture } : {};
       const warnings = windowCapture && windowCapture.coverage !== 'recorded' ? [`${windowCapture.message} ${windowCapture.action}`] : [];
@@ -494,7 +531,8 @@ export function mediaHandlers({ deps, resolveId, owns, agentSettings, redactorFo
         }
         return { ...await localResult(job, local, ctx), ...coverage, saved: false, warnings: [...warnings, ...(pageOnly ? [PAGE_ONLY_NOTE] : []), 'Find the shared recording in the browser’s Downloads. No edit or bridge files were created.'] };
       }
-      const { tl, R, raw, tabs } = await timelineFor(s, ctx, pageOnly, plain, plain ? args.fps : undefined);
+      const covered = await coverOf(s, args);
+      const { tl, R, raw, tabs } = await timelineFor(s, ctx, pageOnly, plain, plain ? args.fps : undefined, covered);
       const tabCounts = ownVideo ? await taskTabCounts(s, tabs) : null;
       const notice = tabNotice(tabCounts);
       if (notice) {
@@ -505,7 +543,7 @@ export function mediaHandlers({ deps, resolveId, owns, agentSettings, redactorFo
       const recorded = !plain && !directed && recordedTask(tl, args.cut == null || args.cut === 'walkthrough' && !!tl.changes);
       const story = plain ? plainWalkthrough(tl, raw, args.fps) : recorded ? { ok: true, edit: { offviewEdit: 1, cards: { task: true }, ...(args.zoom === true ? { camera: 'auto' } : {}) },
         shots: [], why: [], warnings: [], dropped: [] }
-        : directed ? applyDirection(redactDirection(args.direction, R), tl, { ...storyOptions(args), by: 'agent' }) : directStory(tl, storyOptions(args));
+        : directed ? applyDirection(redactDirection(args.direction, R), tl, { ...storyOptions(args), by: 'agent' }) : directStory(tl, { ...storyOptions(args), name: filmName(s, R) });
       if (!story.ok) {
         throw new AgentError('bad_request', (directed ? 'The direction does not fit this recording: ' : 'Offview could not cut this recording: ') + story.errors.slice(0, 5).join('; '),
           directed ? 'Beat ids, lanes and what can be restored are in storyboard; the format is in direction.schema.' : 'timeline shows which lanes can be drawn.');
@@ -526,10 +564,11 @@ export function mediaHandlers({ deps, resolveId, owns, agentSettings, redactorFo
         const scheduled = story.clips[i], page = raw.lanes[clip.lane - 1];
         clip.samples = scheduled?.samples;
         if (scheduled?.lane !== clip.lane || scheduled.from !== clip.from || scheduled.to !== clip.to || clip.frames !== scheduled.frames || clip.outFrame !== scheduled.outFrame ||
-            clip.from < page.firstPageMs || sourceTime(clip, clip.frames - 1, c.fps) >= page.openToMs) {
+            clip.from < page.firstPageMs || sourceTime(clip, clip.frames - 1, c.fps) >= page.openToMs + (page.openToMs === tl.durationMs)) {
           throw new AgentError('unavailable', 'Plain cannot show the work on a single uninterrupted page clock. Review the recording in Studio.');
         }
       });
+      if (plain && !story.clips && c.items.length === 1) closingSample(c.items[0], raw.lanes[c.items[0].lane - 1], tl.durationMs, c.fps);
       const map = sidecar(c, tl, { recording: s.id });
       if (plain) {
         if (raw.plainPlan?.partial) {
@@ -547,7 +586,7 @@ export function mediaHandlers({ deps, resolveId, owns, agentSettings, redactorFo
           notes: tl.notes.map(({ t, lane }) => ({ ...point(t), lane })),
           messages: raw.conversation.map(({ message: m }) => ({ ...point(m.ts - raw.start), role: m.role, kind: m.intent })) });
       }
-      const result = { id: s.id, ...coverage, description: summarizeEdit(c.summary), summary: c.summary, warnings: [...new Set([...warnings, ...story.warnings, ...c.warnings])], why, dropped: story.dropped, ...(story.partial ? { partial: story.partial } : {}), output: outputOf(map) };
+      const result = { id: s.id, blurred: covered, ...coverage, description: summarizeEdit(c.summary), summary: c.summary, warnings: [...new Set([...warnings, ...story.warnings, ...c.warnings])], why, dropped: story.dropped, ...(story.partial ? { partial: story.partial } : {}), output: outputOf(map) };
       if (args.dryRun) return { ...result, saved: false };
       // the same cut asked for again is the version already saved, not one more
       if (plain || pageOnly) {
@@ -565,11 +604,11 @@ export function mediaHandlers({ deps, resolveId, owns, agentSettings, redactorFo
       const report = ownVideo && args.sop !== false;
       // No bridge is not a refusal: the browser downloads the video (media.js render, spec.download).
       const job = await runner().render({
-        session: s, edit: version, compiled: c, owner: owner(ctx), since, download: mediaNames.download(s.id, version), pageOnly, plain,
+        session: s, edit: version, compiled: c, covered, owner: owner(ctx), since, download: mediaNames.download(s.id, version), pageOnly, plain,
         finishWide: !directed && args.zoom == null && c.camera === 'auto',
         walkthrough: { clips: map.clips, warnings: result.warnings, report, partial: result.partial, tabCounts: coverage.tabCounts, anchors: report && cardAnchors(c, story) },
         sidecar: (extra) => ({ ...map, edit: version, director: { why, dropped: story.dropped }, ...extra }),
-        sop: sopFor(s, args, report ? { tabCounts: coverage.tabCounts, walkthrough: {
+        sop: sopFor(s, { ...args, covered }, report ? { tabCounts: coverage.tabCounts, walkthrough: {
           start: raw.start, durationMs: tl.durationMs, laneOf: new Map(raw.lanes.map(l => [l.tabId, l.lane])),
           lanes: tl.lanes, map, repeats: hiders.get(tl), chatInVideo: tl.chatInVideo,
         } } : { raw, tl, clips: c.items.filter((i) => i.kind === 'clip') }),

@@ -19,7 +19,7 @@ const JOB_MS = 60 * 60 * 1000;
 const KEEPALIVE_MS = 20000;
 const SELECT_MS = 10000;
 const MAX_JOBS = 16;
-const RESTORE = 'Open the Aside window; export will continue';
+const RESTORE = 'Show the browser window containing Offview Studio; export will continue';
 
 function sleep(ms, signal) {
   return new Promise((resolve, reject) => {

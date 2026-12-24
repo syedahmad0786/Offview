@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { createRig, waitFor } from './crash-safe-lib.mjs';
+import { holdTabs } from './held-tabs.mjs';
 
 async function setup(rig) {
   await rig.control.evaluate(() => chrome.storage.local.set({ abxSettings: { exclusions: ['localhost/blocked'] } }));
@@ -28,7 +29,7 @@ async function scenario(rig, { ownerFirst, claimOnly, keyless }) {
   await unrelated.goto(rig.base + '/personal');
   await unrelated.evaluate(() => { document.title = 'PERSONAL-DISCOVERY-SENTINEL'; });
   const parentId = await idOf(parent.url()), unrelatedId = await idOf(unrelated.url());
-  const startOwner = () => call(a, 'start', { tabIds: [parentId] });
+  const startOwner = async () => { const s = await call(a, 'start'); await holdTabs(rig.worker, a, parentId); return s; };
   const startOther = () => call(b, 'start', claimOnly ? {} : { scope: 'all' });
   let owner, broad;
   if (ownerFirst) { owner = await startOwner(); broad = await startOther(); }
@@ -59,7 +60,7 @@ async function scenario(rig, { ownerFirst, claimOnly, keyless }) {
   }, [parentId, rig.base + '/ordinary']);
   if (claimOnly) {
     await waitFor(() => api.evaluate(async id => (await chrome.tabs.get(id)).status === 'complete', ordinaryId), 'ordinary tab load');
-    assert.equal((await call(b, 'tabs.add', { tabIds: [ordinaryId] })).tabs[0].outcome, 'added');
+    await holdTabs(rig.worker, b, ordinaryId);
   }
   await waitFor(async () => full(await rig.data(broad.sessionId), ordinaryId), 'ordinary tab snapshot');
   const scope = (await call(a, 'status')).scope;
@@ -101,7 +102,7 @@ test('an out-of-window popup the parent task never admitted can be claimed by id
     const parentId = await idOf(parent.url());
     const owner = await call(a, 'start', { scope: 'window' });
     const other = await call(b, 'start');
-    await call(a, 'tabs.add', { tabIds: [parentId] });
+    await holdTabs(rig.worker, a, parentId);
     await ready(a, parentId);
     const popup = parent.waitForEvent('popup');
     await parent.evaluate(url => { window.open(url, '_blank', 'popup,width=640,height=400'); }, rig.base + '/outside');
@@ -110,7 +111,7 @@ test('an out-of-window popup the parent task never admitted can be claimed by id
     const id = await idOf(child.url());
     assert.notEqual(await api.evaluate(async id => (await chrome.tabs.get(id)).windowId, id), owner.scope.windowId);
     await stop(a);
-    assert.equal((await call(b, 'tabs.add', { tabIds: [id] })).tabs[0].outcome, 'added');
+    await holdTabs(rig.worker, b, id);
     await ready(b, id);
     await stop(b);
     await rig.restart();

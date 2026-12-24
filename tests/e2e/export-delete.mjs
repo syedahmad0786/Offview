@@ -46,6 +46,7 @@ try {
   const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
   const origin = new URL('/', sw.url()).href;
   const control = await ctx.newPage();
+  await ctx.addInitScript(() => { window.__abxExportInStudio = true; });
   await control.goto(origin + 'settings.html');
   const [id, otherId] = await control.evaluate(async (dump) => {
     const { importDump, openDB } = await import('/db.js');
@@ -111,7 +112,7 @@ try {
   assert.equal(viewer.__abxDownload, null);
   const unexpected = [];
   active.on('download', (download) => unexpected.push(download.suggestedFilename()));
-  const deletion = await control.evaluate((sessionId) => chrome.runtime.sendMessage({ cmd: 'delete', sessionId }), id);
+  const deletion = await control.evaluate((sessionId) => chrome.runtime.sendMessage({ cmd: 'session.delete', id: sessionId }), id);
   assert.equal(deletion.error, undefined, JSON.stringify(deletion));
   await viewer.waitForFunction(() => window.__abxLastExport?.status === 'failed', null, { timeout: 30000 });
   assert.equal(viewer.__abxDownload, null);
@@ -163,7 +164,7 @@ try {
   assert(copyingFiles.some((file) => file.endsWith('.video')) && !copyingFiles.some((file) => file.endsWith('.json')),
     'Delete race must occur after MP4 finalization and detachment but before publication');
   assert.equal(pausedViewer.__abxDownload, null);
-  const duringCopy = await control.evaluate((sessionId) => chrome.runtime.sendMessage({ cmd: 'delete', sessionId }), id);
+  const duringCopy = await control.evaluate((sessionId) => chrome.runtime.sendMessage({ cmd: 'session.delete', id: sessionId }), id);
   assert.equal(duringCopy.error, undefined, JSON.stringify(duringCopy));
   assert.equal((await files(id)).entries, null);
   await copying.evaluate(() => window.__continueCopy());

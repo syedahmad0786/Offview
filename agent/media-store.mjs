@@ -12,6 +12,8 @@ import { IS_WIN } from './paths.mjs';
 import { restrictToUser } from './winacl.mjs';
 
 export const MEDIA_NAME = /^(?!.*\.\.)(?:(?:frames|sheets)\/)?[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.(?:mp4|json|md|jpg|png|otio)$/;
+// Personal video exports from the extension's background renderer: a video or a ZIP of scene clips, never trimmed.
+export const EXPORT_NAME = /^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._-]{0,119}\.(?:mp4|webm|zip)$/;
 export const RECORDING_ID = /^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const XFER = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
@@ -20,6 +22,10 @@ const MAX_CHUNK_CHARS = 1500000;
 export function mediaRoot(env = process.env) {
   if (env.OFFVIEW_MEDIA_DIR) return path.resolve(env.OFFVIEW_MEDIA_DIR);
   return path.join(path.resolve(env.OFFVIEW_EXPORT_DIR || path.join(os.homedir(), 'Offview exports')), 'media');
+}
+
+export function exportsRoot(env = process.env) {
+  return path.join(path.resolve(env.OFFVIEW_EXPORT_DIR || path.join(os.homedir(), 'Offview exports')), 'videos');
 }
 
 function inside(dir, file) {
@@ -57,7 +63,7 @@ function decodeBase64(data) {
 
 const isDir = (p) => { const st = fs.lstatSync(p, { throwIfNoEntry: false }); if (st && (st.isSymbolicLink() || !st.isDirectory())) throw refuse('The media folder is not usable'); return !!st; };
 
-export function createMediaStore({ root = mediaRoot(), agentDir, maxFileBytes = 2 * 1024 ** 3, maxTotalBytes = (Number(process.env.OFFVIEW_MEDIA_MAX_MB) || 2048) * 1024 ** 2, maxOpen = 4, idleMs = 60000, log = () => {}, now = Date.now, win = IS_WIN, restrict = restrictToUser } = {}) {
+export function createMediaStore({ root = mediaRoot(), names = MEDIA_NAME, agentDir, maxFileBytes = 2 * 1024 ** 3, maxTotalBytes = (Number(process.env.OFFVIEW_MEDIA_MAX_MB) || 2048) * 1024 ** 2, maxOpen = 4, idleMs = 60000, log = () => {}, now = Date.now, win = IS_WIN, restrict = restrictToUser } = {}) {
   root = path.resolve(root);
   const xfers = new Map();
   let timer = null;
@@ -95,7 +101,7 @@ export function createMediaStore({ root = mediaRoot(), agentDir, maxFileBytes = 
   function open(id, m) {
     if (xfers.has(id)) throw refuse('Transfer is already open');
     if (typeof m.recording !== 'string' || !RECORDING_ID.test(m.recording)) throw refuse('Invalid recording id');
-    if (typeof m.name !== 'string' || !MEDIA_NAME.test(m.name)) throw refuse('Invalid file name');
+    if (typeof m.name !== 'string' || !names.test(m.name)) throw refuse('Invalid file name');
     if (m.size !== undefined && (!Number.isSafeInteger(m.size) || m.size < 0)) throw refuse('Invalid file size');
     if (m.size > maxFileBytes) throw refuse('The file is too large');
     if (xfers.size >= maxOpen) throw refuse('Too many open transfers');
@@ -154,6 +160,7 @@ export function createMediaStore({ root = mediaRoot(), agentDir, maxFileBytes = 
   }
 
   function evict(keep) {
+    if (!Number.isFinite(maxTotalBytes)) return;
     const files = [];
     const walk = (dir) => {
       for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {

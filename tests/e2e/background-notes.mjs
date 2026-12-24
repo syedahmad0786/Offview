@@ -3,6 +3,7 @@
 // reference), Studio in a background tab, and Studio's window minimized. Each hidden export must cut both note cards in
 // where the scene plan puts them, carry the note title and the redacted text in the serialised card markup, and keep
 // the raw email address and phone number out of everything the probe can read, without focus, network or a picker.
+import { workerURL } from './worker-url.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { cp, mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
@@ -132,7 +133,7 @@ async function backgroundNotes() {
       window.requestAnimationFrame = function (fn) { return raf.call(this, (...args) => { p.animationFrames++; return fn(...args); }); };
     });
     ctx = await nativeBrowser(profile, extension, dir);
-    await poll(async () => (await ctx.targets()).some(t => t.url === pageUrl('sw.js')), 'extension service worker');
+    await poll(async () => (await ctx.targets()).some(t => t.url === workerURL), 'extension service worker');
     const settings = await ctx.page(pageUrl('settings.html'));
     await poll(() => settings.evaluate(() => document.readyState === 'complete'), 'settings page');
     const revision = await settings.evaluate(async dump => {
@@ -188,7 +189,7 @@ async function backgroundNotes() {
     assert.equal(plan.cardFrames, plan.cards.reduce((sum, c) => sum + c.frames, 0));
     const planned = new Set(plan.cards.flatMap(c => Array.from({ length: c.frames }, (_, i) => c.from + i)));
 
-    const sw = await ctx.target(pageUrl('sw.js'));
+    const sw = await ctx.target(workerURL);
     const exportVideo = async name => {
       const downloads = ctx.downloads.length, starts = ctx.downloadStarts.length, t0 = Date.now();
       const r = await sw.evaluate(({ tab, id, revision }) => new Promise(resolve => {

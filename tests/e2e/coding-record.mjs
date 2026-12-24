@@ -115,6 +115,7 @@ try {
     await page.waitForFunction(text => window.__abx.model.chat.at(-1)?.text === text, lateText, { timeout: 25000 });
     assert.equal((await rows(start.sessionId)).length, chat.length + 1);
     if (kind === 'codex') {
+      await page.evaluate(() => { window.__abxExportInStudio = true; });
       await page.click('#export');
       await page.waitForFunction(() => document.querySelector('.xd-length')?.textContent.includes('cards'));
       const download = page.waitForEvent('download', { timeout: 90000 });

@@ -1,4 +1,4 @@
-// regression: the shipped replayer cannot make its frame script-capable, whatever a recording or a caller asks for.
+// The shipped replayer cannot make its frame script-capable, whatever a recording or a caller asks for.
 // The contract test in privacy-release-contract checks what Studio passes; this checks the bundle itself, and
 // tests/e2e/import-sandbox.mjs checks the frame Studio really builds.
 import { test } from 'node:test';

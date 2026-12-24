@@ -1,6 +1,7 @@
 import { HOST_NAME } from './agent/protocol.js';
 import { guideCues, timeNarration } from './core/narration.js';
 import { studioSopOptions } from './core/names.js';
+import { typedOverflow } from './core/export-privacy.js';
 import { esc } from './core/format.js';
 import { icon } from './ui/icons.js';
 
@@ -146,7 +147,9 @@ export async function prepareNarration({ state, h, job, scenePlan, run, diag }, 
   const cfg = await audioConfig();
   if (!cfg || job.separate) throw new Error('Narration needs a single MP4 with audio encoding.');
   if (!globalThis.ABX?.privacy?.privateFor || !state.settings) throw new Error('Text protection is unavailable.');
-  const opts = await studioSopOptions(state, { ...h.blurOpts(), names: true }, detect);
+  let opts = await studioSopOptions(state, { ...h.blurOpts(), names: true }, detect);
+  // names and the like are never spoken; without blur the voice does not wait for typed words that cannot all be known
+  if (typedOverflow(model.session) && (job.unblurred || job.handOnly)) opts = { ...opts, typed: null, bare: true };
   const cues = guideCues(model, scenePlan, job.range, detect, opts);
   const fps = job.fps;
   const samples = frame => Math.round(frame * sampleRate / fps);

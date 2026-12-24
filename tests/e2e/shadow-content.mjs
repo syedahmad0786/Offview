@@ -110,7 +110,7 @@ let failed = 0;
 const check = (name, fn) => { try { fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + String(e && e.message).split('\n').slice(0, 12).join('\n     ')); } };
 try {
   const worker = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
-  const origin = worker.url().replace(/\/sw\.js$/, '');
+  const origin = new URL('/', worker.url()).href.slice(0, -1);
   const control = await ctx.newPage();
   await control.goto(origin + '/settings.html');
   await sleep(1200);

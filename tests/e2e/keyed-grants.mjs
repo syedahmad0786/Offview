@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { holdTabs } from './held-tabs.mjs';
 
 const ext = process.env.ABX_EXT || fileURLToPath(new URL('../../extension', import.meta.url));
 const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'abx-grants-'));
@@ -56,8 +57,9 @@ try {
   const ta = await open('/task-a');
   const tb = await open('/task-b');
   const tc = await open('/task-c');
-  const sa = await agent('key-a', 'start', { scope: 'tabs', tabIds: String(ta.id) });
-  const sb = await agent('key-b', 'start', { scope: 'tabs', tabIds: String(tb.id) });
+  const sa = await agent('key-a', 'start'), sb = await agent('key-b', 'start');
+  await holdTabs(worker, 'key-a', ta.id);
+  await holdTabs(worker, 'key-b', tb.id);
   check('two keyed recordings start, each with its own tab', sa.ok && sb.ok && (await owned('key-a')).includes(ta.id) && (await owned('key-b')).includes(tb.id), [sa, sb]);
   const idA = sa.result?.sessionId;
   const handleOf = async (key) => (await agent(key, 'status')).result?.startedBy?.handle;
@@ -123,7 +125,8 @@ try {
   // the recording an agent started without a key takes the tab by the person's leave; a keyed task that joins after it
   // holds the tab by that same leave, not by the keyless one's
   const tu = await open('/task-u');
-  const su = await agent(null, 'start', { scope: 'tabs', tabIds: String(tu.id) });
+  const su = await agent(null, 'start');
+  await holdTabs(worker, null, tu.id);
   const unkeyedHas = async (id) => !!(await agent(null, 'status')).result?.scope?.tabIds?.includes(id);
   check('PERSON the keyless recording takes the shared tab', su.ok && await add(null, ta.id) === 'added' && await unkeyedHas(ta.id), su);
   check('PERSON any other key with share now records the tab', await add('key-c', ta.id) === 'added' && (await owned('key-c')).includes(ta.id));
@@ -135,7 +138,7 @@ try {
   await fake.close();
   const live = await settings.evaluate(() => chrome.runtime.sendMessage({ cmd: 'agents.live' }));
   const rowA = (Array.isArray(live) ? live : live?.recordings || []).find((x) => x.sessionId === idA);
-  check('PANEL the agent page cannot send the person\'s grant', forged?.ok === false && forged.error === 'forbidden' && rowA?.shared === true, [forged, rowA && { shared: rowA.shared }]);
+  check('PANEL the agent page cannot send the person\'s grant', forged?.code === 'forbidden' && forged.error === 'The agent page can only send agent commands.' && rowA?.shared === true, [forged, rowA && { shared: rowA.shared }]);
   await share.click();
   await panel.waitForFunction((sel) => document.querySelector(sel)?.getAttribute('aria-pressed') === 'false', 'button[data-share="' + idA + '"]', { timeout: 5000 }).catch(() => {});
   check('PERSON pressing it again turns it off, and the tab leaves key-c', (await share.getAttribute('aria-pressed')) === 'false' && !(await owned('key-c')).includes(ta.id), await owned('key-c'));

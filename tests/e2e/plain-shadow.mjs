@@ -6,6 +6,7 @@ import http from 'node:http';
 import { setTimeout as wait } from 'node:timers/promises';
 import { mediaBrowser } from './agent-media-lib.mjs';
 import { poll } from './agent-video-browser.mjs';
+import { cliHeld } from './held-tabs.mjs';
 
 if (process.platform === 'win32') process.exit(0);
 const server = http.createServer((req, res) => {
@@ -42,7 +43,7 @@ try {
     await page.cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height, deviceScaleFactor: 1, mobile: false });
     await poll(() => page.evaluate(h => document.hidden && innerHeight === h, height), 'hidden viewport');
     const cli = (...args) => b.cli('--session-key', `releases-${height}`, ...args, { timeout: 120000 });
-    assert.equal((await cli('start', '--tabs', String(tab))).recording, true);
+    assert.equal((await cliHeld(b, `releases-${height}`, cli, tab)).recording, true);
     await wait(800);
     await page.evaluate(() => document.querySelector('button').click());
     await cli('say', 'Compared releases.', '--kind', 'result');

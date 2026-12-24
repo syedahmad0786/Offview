@@ -15,7 +15,7 @@ const names = [
   'crosshair', 'timer', 'app-window', 'arrow-left', 'arrow-right', 'corner-down-left', 'navigation', 'power',
   'moon', 'cpu', 'database', 'filter', 'list-tree', 'rows-3', 'square-mouse-pointer', 'move', 'sparkles',
   'circle-dot', 'mouse-pointer-2', 'radio', 'link', 'file-down', 'archive', 'star', 'locate-fixed', 'house',
-  'message-square', 'user', 'bot', 'panel-left',
+  'message-square', 'user', 'bot', 'panel-left', 'square-terminal',
 ];
 const out = {};
 for (const n of names) {

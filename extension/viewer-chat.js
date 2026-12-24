@@ -1,4 +1,4 @@
-// Studio's conversation pane (regression; Studio direction, plans/editor-ux-from-open-source.md change 10): the left pane
+// Studio's conversation pane (Studio direction, change 10): the left pane
 // lists what the person asked and what the agent answered. Each message has an mm:ss chip that seeks, the message in
 // force at the playhead is highlighted, and the steps done under it are folded ("3 steps", a click opens them; each
 // step seeks). The pane collapses with \ (remembered) so three panes fit at 1280; a recording without messages starts
@@ -9,7 +9,7 @@ import { actorId, actorName } from './core/agent-lanes.js';
 import { upperBound, isMinorStep } from './core/session.js';
 import { icon } from './ui/icons.js';
 import { studioOnly, asideDisclosure, codingRow, taskLabel } from './core/conversation.js';
-import { asideHtml } from './core/aside-display.js';
+import { asideHtml, saidHtml } from './core/aside-display.js';
 
 const KIND = { instruction: 'Asked', plan: 'Plan', action: 'Doing', result: 'Result', question: 'Question', command: 'Command', output: 'Output' };
 const KEY = 'abx.conv.open';
@@ -21,8 +21,9 @@ const SAY = 'offview say --role person --text "What you asked"';
 export function chatSource(chat) {
   if (chat.some(m => m.src === 'aside' || codingRow(m))) return taskLabel(chat);
   if (chat.length && chat.every((m) => m.src === 'import')) return 'Imported';
+  // the name an agent gave itself; "offview" is only the command's own name and says nothing about who wrote
   const names = new Set(chat.map((m) => m.agent).filter(Boolean));
-  return names.size === 1 ? [...names][0].slice(0, 24) : '';
+  return names.size === 1 && !names.has('offview') ? [...names][0].slice(0, 24) : '';
 }
 
 // steps done between a message and the next one (the moves a person reads; tab focus and the like left out)
@@ -117,10 +118,10 @@ export class ChatPanel {
   }
 
   item(i) {
-    const m = this.chat[i], h = this.cb.textHtml;
+    const m = this.cb.words?.(this.chat[i]) || this.chat[i], h = this.cb.textHtml;
     const kind = chatKindLabel(m);
     const file = m.change ? `<button type="button" class="cv-fold cv-file" data-seek="${i}">${icon('file-text', 14)} ${h(m.change.file)}</button>` : '';
-    const text = '<div class="cv-text">' + (m.src === 'aside' || codingRow(m) ? asideHtml(m, h) : h(m.text)) + '</div>';
+    const text = '<div class="cv-text">' + (m.src === 'aside' || codingRow(m) ? asideHtml(m, h) : saidHtml(m, h)) + '</div>';
     const under = this.multi ? [] : stepsUnder(this.m.steps, this.chat, i);
     const open = this.openSteps.has(i);
     const t = (this.multi ? fmtTimecode : fmtTime)(Math.max(0, m.ts - this.m.start));
@@ -142,7 +143,7 @@ export class ChatPanel {
     this.e.pane.querySelector('#convTitle').textContent = client ? src : 'Conversation';
     this.e.source.textContent = src;
     this.e.source.hidden = !src || client;
-    this.e.count.textContent = this.chat.length ? String(this.indices.length) : '';
+    this.e.count.textContent = this.chat.length ? String(this.indices.length) + (this.m.session?.chatTruncated ? ' · cut' : '') : '';
     const dot = this.e.pane.querySelector('.cv-dot');
     dot.textContent = this.chat.length > 99 ? '99+' : String(this.chat.length);
     dot.hidden = !this.chat.length;

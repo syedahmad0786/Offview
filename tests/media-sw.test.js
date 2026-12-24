@@ -1,4 +1,4 @@
-// The worker-side media glue (regression, regression): a media store that cannot remove a deleted recording's rows says so,
+// The worker-side media glue: a media store that cannot remove a deleted recording's rows says so,
 // so the delete stays owed (core/purges.js); and a share grant never applies to an id whose delete is owed, or to
 // a recording that took the id of a deleted one.
 import test from 'node:test';
@@ -50,6 +50,30 @@ test('a share grant counts only for the recording it was given to, and never whi
   assert.equal(await m.deps.edits.shared('s2'), true);
   assert.equal(await m.deps.edits.shared('s3'), false, 'a grant older than the recording under this id');
   assert.equal(await m.deps.edits.shared('gone'), false, 'no recording under this id');
+});
+
+test('Studio walkthrough failures tell the person how to retry without exposing worker messages', async (t) => {
+  const { indexedDB, recordings } = fakeDatabases({}, { s: { id: 's', endedAt: 10 } });
+  const runtime = { ...chrome.runtime };
+  swap(t, { chrome: { runtime }, indexedDB });
+  const { installAgentMedia } = await import('../extension/agent/media-sw.js');
+  const { walkthroughAnswer } = await import('../extension/viewer-export.js');
+  const { lengthLine } = await import('../extension/core/export-length.js');
+  let failure;
+  const worker = installAgentMedia({ db: async () => recordings, person: () => ({ walkthrough: () => { throw failure; } }) });
+  runtime.sendMessage = msg => worker.onPerson(msg, { id: 'ext', url: chrome.runtime.getURL('viewer.html?session=s') });
+  for (const [error, action] of [
+    [{ saving: true }, /when saving finishes/], [{ extra: { noIndex: true } }, /page timing is missing/],
+    [{ code: 'timeout' }, /timed out/], [{ code: 'conflict' }, /Reopen Export/],
+    [{ code: 'forbidden' }, /text protection/], [{ code: 'internal' }, /Reload Studio/],
+  ]) {
+    failure = Object.assign(new Error('do not display'), error);
+    const { story, simple } = await walkthroughAnswer({ sessionId: 's' }, { kind: 'video', skip: true, layout: 'director' });
+    assert.equal(story, null);
+    const { detail } = lengthLine({ sourceMs: 6000, videoMs: 5000 }, 'walkthrough', null, simple);
+    assert.match(detail, action);
+    assert.doesNotMatch(detail, /do not display/);
+  }
 });
 
 test('grantApplies: a grant needs a recording and must be no older than its import', async () => {

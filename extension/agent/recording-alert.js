@@ -1,8 +1,35 @@
 import { fmtTime } from '../core/format.js';
-import { workspaceNotice } from '../core/window-coverage.js';
+import { asideNotice } from './aside-tabs.js';
 
 const delegated = 'Delegated page coverage is unverified. Do not count the helper’s work as recorded.';
 const missing = 'No task page is reporting. Check the task’s own tabs before continuing.';
+
+export function workspaceWithoutVideo(by) {
+  if (!by.workspace) return {};
+  const windowRequest = by.screenSpecified === true ? 'off' : by.screenSpecified === false ? 'omitted' : 'not_requested';
+  return { workspaceCoverage: 'pages', ...(by.via === 'page' && { windowRequest }) };
+}
+
+function workspaceWarning(result) {
+  if (result.windowCapture?.reason === 'identity') return `${result.windowCapture.message} ${result.windowCapture.action}`;
+  return result.windowCapture?.message;
+}
+
+const NO_PAGE = 'No page is in this recording: the task opened no tab of its own. A tab that was open before the start is never recorded.';
+
+const MISSED = {
+  isolated_context: 'in an isolated browser context, which Offview cannot record yet',
+  excluded: 'excluded site',
+  unsupported: 'page an extension cannot record',
+  closed_early: 'closed before recording could start',
+  stopped_early: 'recording stopped first',
+};
+function missedNotice(list, live) {
+  if (!list?.length) return '';
+  const names = list.slice(0, 12).map(({ tabId, site, reason }) => `tab ${tabId}${site ? ` on ${site}` : ''} (${MISSED[reason] || (live ? 'no snapshot yet' : 'no snapshot saved')})`);
+  if (list.length > names.length) names.push(`${list.length - names.length} more`);
+  return ` Not recorded: ${names.join('; ')}.`;
+}
 
 export function tabNotice(counts, live = false) {
   if (!counts?.tabs || counts.closedTabs == null || counts.capturedTabs === counts.tabs) return '';
@@ -11,7 +38,7 @@ export function tabNotice(counts, live = false) {
   const saved = capturedTabs == null ? `Snapshot coverage is unverified for ${tabs} observed ${tabs === 1 ? 'tab' : 'tabs'}.`
     : `${label}: saved snapshots for ${capturedTabs} of ${tabs} observed ${tabs === 1 ? 'tab' : 'tabs'}. ${tabs - capturedTabs} without a snapshot.`;
   const ready = readyTabs == null ? '' : ` Current documents: ${readyTabs} ready, ${unreadyTabs} not ready.`;
-  return `${saved} Closed tabs: ${closedTabs}.${ready}`;
+  return `${saved}${missedNotice(counts.missedTabs, live)} Closed tabs: ${closedTabs}.${ready}`;
 }
 
 export function withTabNotice(guide, counts, live = false) {
@@ -22,6 +49,7 @@ export function withTabNotice(guide, counts, live = false) {
 function pageWarning(h, args) {
   if (h.state === 'stopped') return 'Recording stopped. Preserve what was saved; do not restart it.';
   if (args.check === 'delegated' && !args.tabIds?.length) return delegated;
+  if (h.allTabs && !h.tabs?.length && !h.problems?.length && !h.gaps?.length && !args.tabIds?.length) return;
   if (!h.tabs?.length || h.problems?.some(p => p.code === 'no_task_tabs')) return missing;
   const expected = args.tabIds || [];
   const absent = expected.some(id => !h.tabs.some(t => t.tabId === id));
@@ -59,14 +87,28 @@ export function loadingNotice(omitted) {
   return `Partial video: missing footage while loading (${where.join(', ')}). Do not report complete coverage.`;
 }
 
+const VIDEO_LOST = {
+  hidden: 'The browser draws nothing in a window that was minimized from its start, so there is no real video of the task’s tabs yet. Their pages are still recorded. Tell the person in one sentence that opening the window once starts the video.',
+  slow: 'The browser got slow, so Offview stopped filming the task’s tabs. Their pages are still recorded. Tell the person this in one sentence and go on.',
+  encoder: 'The video of the task’s tabs could not be saved in time, so Offview stopped filming them. Their pages are still recorded. Tell the person this in one sentence and go on.',
+  cancelled: 'The browser’s notice about Offview was closed, so real video of the task’s tabs ended. Their pages are still recorded. Tell the person this in one sentence and go on.',
+  permission: 'This browser does not let Offview film tabs, so there is no real video of them. Their pages are still recorded. Tell the person this in one sentence and go on.',
+};
+
 export function recordingResult(cmd, args, result) {
   if (cmd === 'health' && !result) return { recordingAlert: 'Page coverage is unverified. The health check returned no data.' };
   if (!result) return result;
+  if (cmd === 'stop' && result.waitingForHelpers) {
+    const { helpers, until } = result.waitingForHelpers;
+    const why = helpers ? `${helpers === 1 ? 'a helper is' : helpers + ' helpers are'} still working` : 'Offview could not tell yet whether a helper is still working';
+    return { recordingAlert: `Not saved yet: ${why}, so the recording goes on. It saves itself when no helper works any more, at the latest at ${new Date(until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`, ...result };
+  }
   const notes = [];
-  if (result.workspaceCoverage === 'partial') notes.push(result.windowCapture?.message || workspaceNotice);
+  if (result.workspaceCoverage === 'partial') notes.push(workspaceWarning(result));
   const counts = result.tabCounts ?? result.recordingSummary ?? result.last ?? (cmd === 'recording.get' ? result.recording : null);
   const tabWarning = tabNotice(counts, cmd === 'health' || counts?.recording);
   notes.push(tabWarning);
+  notes.push(asideNotice(counts?.aside ?? result.aside));
   if (counts?.helperCompletion?.partial) notes.push('Partial recording: Stop came before every browser helper confirmed its last action. Later work is not included.');
   if (cmd === 'helper-status' && !result.allFinished) notes.push('Browser helper completion is unverified. Wait for the final handoffs before Result, or report partial coverage if stopping now.');
   if (cmd === 'health') notes.push(pageWarning(result, args));
@@ -80,12 +122,16 @@ export function recordingResult(cmd, args, result) {
   if (result.pageGap) notes.push(result.pageGap.to == null ? missing : 'Page coverage has a gap. Report it even if recording resumed.');
   if (cmd === 'stop') {
     const summary = result.recordingSummary;
+    if (result.stopped) notes.push(`The recording had already ended when you stopped it, so later work is not in it. ${result.stopped.note}`);
+    if (summary?.tabs === 0 && summary.startedBy?.agent === 'aside') notes.push(NO_PAGE);
     if (result.saved === false) notes.push('No stored task data could be confirmed. Recheck this recording in Library before reporting a save.');
     if (summary?.capturedTabs !== null && !summary?.capturedTabs && (summary?.tabs > 0 || args.presentation === 'plain')) notes.push('No captured task pages were confirmed. Do not report the page recording as complete.');
     else if (summary?.capturedTabs && !summary.interactions && args.presentation === 'plain') notes.push('No page interactions were recorded. Verify that the intended work was read-only.');
     notes.push(deliveryWarning(result.walkthrough));
   }
+  if (cmd === 'stop' && ['page', 'log'].includes(result.recordingSummary?.chat?.expected) && (!result.recordingSummary.chat.pending || result.recordingSummary.chat.saved === 'none')) notes.push(result.recordingSummary.chat.missing?.join(' '));
   if (cmd === 'media.direct') notes.push(deliveryWarning(result));
+  if (['start', 'status', 'health', 'stop'].includes(cmd)) notes.push(VIDEO_LOST[result.tabVideoLost]);
   const video = cmd === 'stop' ? result.walkthrough : ['media.direct', 'media.job'].includes(cmd) ? result : null;
   if (video?.status === 'done') notes.push(obscuredNotice(video.obscured));
   if (video?.status === 'done' && ((video.partial && !tabWarning) || video.omitted?.length)) notes.push(loadingNotice(video.omitted) || 'The video has incomplete coverage. Report omitted footage separately.');

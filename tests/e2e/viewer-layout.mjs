@@ -5,13 +5,12 @@
 // reachable inside the window. Then: timeline and filmstrip collapse/resize by keyboard and by drag, remembered
 // across a reload. Screenshots of three sizes with the timeline collapsed and expanded.
 //   node tests/e2e/viewer-layout.mjs [outDir]
-import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { blockedReplayAsset } from './export-lib.mjs';
+import { blockedReplayAsset, savedViewer } from './export-lib.mjs';
 import { manyTabsSession } from './many-tabs.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -20,7 +19,7 @@ const out = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'abx-layout')
 fs.mkdirSync(out, { recursive: true });
 const sessionFile = manyTabsSession(path.join(os.tmpdir(), 'abx-many-tabs.json'), { active: 9, idle: 20 });
 
-// The main replay frame's share of the window height. the test bar (round 3, item 8): at least 60% at his window
+// The main replay frame's share of the window height. The bar: at least 60% at a laptop's window
 // sizes; the same bar holds at every Windows scaling below with the default layout (compact timeline and strip).
 const STAGE_MIN = 0.6;
 // [label, CSS viewport = physical / scale, device scale factor]
@@ -28,17 +27,9 @@ const SIZES = [
   ['3840x2160@150%', 2560, 1440, 1.5], ['3840x2160@200%', 1920, 1080, 2],
   ['2560x1440@100%', 2560, 1440, 1], ['2560x1440@125%', 2048, 1152, 1.25],
   ['1920x1080@100%', 1920, 1080, 1], ['1920x1080@125%', 1536, 864, 1.25],
-  ['Tovan 2040x1220@1.65', 2040, 1220, 1.65], ['Tovan 2244x1342@1.5', 2244, 1342, 1.5],
+  ['laptop 2040x1220@1.65', 2040, 1220, 1.65], ['laptop 2244x1342@1.5', 2244, 1342, 1.5],
 ];
-const SHOTS = new Set(['1920x1080@100%', '2560x1440@125%', '3840x2160@150%', 'Tovan 2040x1220@1.65']);
-
-const server = http.createServer((req, res) => {
-  if (new URL(req.url, 'http://x').pathname !== '/session.json') { res.writeHead(404); return res.end(); }
-  res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
-  fs.createReadStream(sessionFile).pipe(res);
-});
-await new Promise((r) => server.listen(0, '127.0.0.1', r));
-const DEMO = `http://127.0.0.1:${server.address().port}/session.json`;
+const SHOTS = new Set(['1920x1080@100%', '2560x1440@125%', '3840x2160@150%', 'laptop 2040x1220@1.65']);
 
 const results = [];
 const check = (name, ok, detail = '') => { results.push({ name, ok, detail }); console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ' · ' + detail : ''}`); };
@@ -50,8 +41,7 @@ const ctx = await chromium.launchPersistentContext(profile, {
   args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--window-size=2600,1500'],
 });
 const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
-const extId = new URL(sw.url()).host;
-const VIEWER = `chrome-extension://${extId}/viewer.html?demo=${encodeURIComponent(DEMO)}`;
+const VIEWER = await savedViewer(ctx, sw, JSON.parse(fs.readFileSync(sessionFile)));
 await new Promise((r) => setTimeout(r, 800));
 for (const p of ctx.pages()) if (p.url().includes('library.html')) await p.close();
 
@@ -126,7 +116,7 @@ function checkLayout(tag, m, { expanded }) {
   const p = await open(1280, 720, 1);
   for (const mode of ['director', 'grid']) {
   if (mode === 'grid') { await p.click('#mGrid'); await p.waitForTimeout(1500); }
-  // a real recording's long name (the reviewer's fixture): it must truncate, not widen the page
+  // a real recording's long name like this: it must truncate, not widen the page
   await p.evaluate(() => { const n = document.getElementById('name'); n.value = 'Client onboarding for the Northwind renewal with finance, legal and the regional sales team, second pass'; n.dispatchEvent(new Event('input', { bubbles: true })); });
   await p.waitForTimeout(200);
   const r = await p.evaluate(() => {
@@ -255,7 +245,7 @@ for (const [label, w, h, dsf] of SIZES) {
   const after = await p.evaluate(() => ({ ...window.__abx.layout, tlBody: Math.round(document.getElementById('tlBody').getBoundingClientRect().height), thumbs: [...document.querySelectorAll('.tile.is-thumb:not(.is-hidden)')].length }));
   check('layout remembered across a reload (chrome.storage.local abxViewer.layout)', after.tlOpen === before.tlOpen && after.tlH === before.tlH && after.tlBody === before.tlBody && after.stripOpen === false && after.stripH === before.stripH && after.thumbs === 0,
     `stored ${JSON.stringify(stored)}; after reload ${JSON.stringify(after)}`);
-  await shot(p, path.join(out, 'viewer-Tovan-2040x1220-resized-strip-collapsed.png'));
+  await shot(p, path.join(out, 'viewer-laptop-2040x1220-resized-strip-collapsed.png'));
   // the T key toggles the lanes
   await p.focus('#log'); await p.keyboard.press('t');
   const t = await p.evaluate(() => window.__abx.layout.tlOpen);
@@ -266,7 +256,6 @@ for (const [label, w, h, dsf] of SIZES) {
 check('no page errors', errors.length === 0, errors.slice(0, 5).join(' | '));
 fs.writeFileSync(path.join(out, 'layout-results.json'), JSON.stringify({ results, errors }, null, 1));
 await ctx.close();
-server.close();
 const failed = results.filter((r) => !r.ok).length;
 console.log(`\n${results.length - failed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

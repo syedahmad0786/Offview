@@ -248,7 +248,7 @@ function reference() {
 function describeCommand() {
   const cmd = $('cmd').value;
   $('command-help').textContent = cmd === 'start'
-    ? 'Start a recording. Pass your own sessionKey and open pages with open; a start with no scope records only the tabs you then open or claim by id.'
+    ? 'Start a recording. Pass your own sessionKey and open pages with open; a start with no scope records only the tabs you open after it.'
     : BY_NAME.get(cmd)?.summary || '';
   $('scope-help').hidden = cmd !== 'start';
   $('run-command').textContent = cmd === 'start' ? 'Start recording' : 'Run command';

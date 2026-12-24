@@ -12,7 +12,7 @@ import { crc32 } from './zip.js';
 const failure = /^[ \t]*(?:error\b|failed\b|fatal:|exception:|command failed\b|tests? failed\b|exit(?:ed)?(?: with)?(?: code| status)?\s*[:=]?\s*[1-9]\d*\b)|\b(?:[1-9]\d* (?:tests? )?failed|exited with code [1-9]\d*)\b/im;
 const check = /\b(?:pass(?:ed|ing)?|verified|succeeded|success(?:ful(?:ly)?)?|complete[d]?|ok|exit(?:ed)?(?: with)? code 0)\b/i;
 const shell = /^(?:bash|powershell|exec_command|shell_command|shell)$/i;
-const recordingSkills = new Set(['offview-record-this', 'offview-walkthrough', 'recorded-walkthrough']);
+const recordingSkills = new Set(['offview', 'offview-record-this', 'offview-walkthrough', 'recorded-walkthrough']);
 const editVerbs = { add: 'Add', update: 'Update', delete: 'Delete', move: 'Move to' };
 const controlTool = /^(?:mcp__offview__)?offview_(?:start|stop|status|add_tabs|open_tab|takeover|mark|note|say|sop|export|export_video|export_video_status|direct)$/;
 const controlCommand = /^(?:npx[ \t]+(?:(?:--yes|-y)[ \t]+)?)?offview(?:\.cmd|\.exe)?[ \t]+(?:start|stop|sop|export|video|video-status|direct)(?:[ \t]+[^;&|<>`\r\n$]*)?$/i;

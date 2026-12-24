@@ -4,7 +4,7 @@
 //   await offview.call('start', { scope: 'urls', urls: ['mail.google.com'] });
 //   await offview.mark('agent: starting invoice task');
 // Every method resolves with the command's result or rejects with an OffviewError { code, message, hint }.
-// No dependencies: plain Node ESM (node >= 18).
+// No dependencies: plain Node ESM (Node 24 or newer).
 import net from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { agentDir, endpoint, readToken } from './paths.mjs';
@@ -55,19 +55,22 @@ export function telemetryForcedOff(env = process.env) {
 
 export class Offview {
   // client: 'cli' or 'mcp', sent with each request so the extension can say which kind of caller used a feature
-  constructor({ dir = agentDir(), agent = null, sessionKey = undefined, timeoutMs, client = null, env = process.env } = {}) {
+  constructor({ dir = agentDir(), agent = null, sessionKey = undefined, timeoutMs, client = null, env = process.env, transport, coding } = {}) {
     this.dir = dir;
     this.agent = agent;
     this.client = client === 'cli' || client === 'mcp' ? client : null;
     this.codingEnv = { CLAUDE_CODE_SESSION_ID: env.CLAUDE_CODE_SESSION_ID, CLAUDECODE: env.CLAUDECODE, CODEX_THREAD_ID: env.CODEX_THREAD_ID };
+    this.coding = coding;   // the calling agent's own chat log, where the caller already knows it
     this.noTrack = !!telemetryForcedOff(env);
     this.sessionKey = sessionKey;
     this.timeoutMs = timeoutMs;
-    this.endpoint = endpoint(dir);
+    this.transport = transport;
+    if (!transport) this.endpoint = endpoint(dir);
   }
 
   // One connection per call: the browser may restart between calls, and a stale connection is worse than a new one.
-  async call(cmd, args = {}, { signal, timeoutMs = this.timeoutMs ?? requestTimeoutMs(cmd, args) + 10000, meta } = {}) {
+  // stay(socket): keep the connection open after the answer.
+  async call(cmd, args = {}, { signal, timeoutMs = this.timeoutMs ?? requestTimeoutMs(cmd, args) + 10000, meta, stay } = {}) {
     const cancelled = () => new OffviewError('cancelled', 'The request was cancelled.');
     if (signal?.aborted) throw cancelled();
     if (args && typeof args === 'object' && !Array.isArray(args) && !Object.hasOwn(args, 'editHandle') && BY_NAME.get(cmd)?.args.properties.sessionKey) {
@@ -78,16 +81,22 @@ export class Offview {
         args = { ...args, sessionKey: key };
       }
     }
-    let token;
-    try { token = readToken(this.dir); } catch (e) {
-      const message = e.code === 'ENOENT' ? 'The Offview bridge is not installed for this user (no token)' : e.message;
-      throw new OffviewError('unavailable', message, 'Run: node agent/install.mjs   then turn on Settings > Agent control.');
-    }
     const req = { v: 1, id: String(Date.now()), cmd, args };
     if (this.agent) req.agent = String(this.agent).slice(0, 60);
     if (this.client) req.client = this.client;
-    if (cmd === 'start' && this.client) req.coding = codingClient(this.agent, this.codingEnv, meta);
+    if (cmd === 'start' && this.client) req.coding = this.coding || codingClient(this.agent, this.codingEnv, meta);
     if (this.noTrack) req.noTrack = true;
+    const result = (r = {}) => {
+      if (r.ok) return recordingResult(cmd, args, r.result);
+      throw Object.assign(new OffviewError(r.error?.code || 'internal', r.error?.message || 'Command failed', r.error?.hint,
+        cmd === 'video.export' || cmd === 'video.status' ? r.error : null), { sent: r.error?.forwarded !== false });
+    };
+    if (this.transport) return result(await this.transport(req, { timeoutMs, signal }));
+    let token;
+    try { token = readToken(this.dir); } catch (e) {
+      const message = e.code === 'ENOENT' ? 'The Offview bridge is not installed for this user (no token)' : e.message;
+      throw new OffviewError('unavailable', message, 'Run: offview install (node agent/offview.mjs install from the Offview folder), then turn on Settings > Agent control.');
+    }
     return new Promise((resolve, reject) => {
       const sock = net.connect(this.endpoint);
       let state = 'challenge';
@@ -98,7 +107,7 @@ export class Offview {
         done = true;
         clearTimeout(timer);
         signal?.removeEventListener('abort', abort);
-        sock.destroy();
+        if (!err && stay) stay(sock); else sock.destroy();
         // the command was sent: Offview may have acted on it even though no answer came back
         if (err && state === 'req' && err.sent === undefined) err.sent = true;
         if (err) reject(err); else resolve(val);
@@ -127,10 +136,7 @@ export class Offview {
           state = 'req';
           sock.write(JSON.stringify({ type: 'req', id: 1, req }) + '\n');
         } else if (m.type === 'res') {
-          const r = m.res || {};
-          if (r.ok) end(null, recordingResult(cmd, args, r.result));
-          else end(Object.assign(new OffviewError(r.error?.code || 'internal', r.error?.message || 'Command failed', r.error?.hint,
-            cmd === 'video.export' || cmd === 'video.status' ? r.error : null), { sent: r.error?.forwarded !== false }));
+          try { end(null, result(m.res || {})); } catch (e) { end(e); }
         }
       }, () => state === 'req' ? 3 * MAX_REPLY_CHARS + MAX_LINE : MAX_LINE);
       sock.on('data', (chunk) => {

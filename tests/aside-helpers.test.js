@@ -41,9 +41,9 @@ function fixture(t, events, links) {
     for (const [id, parent, trigger] of links) add.run(id, parent, typeof trigger === 'string' ? trigger : JSON.stringify(trigger));
     meta.close();
   }
-  const opens = [], reads = [], logs = [];
+  const opens = [], files = [], reads = [], logs = [];
   class Spy extends DatabaseSync {
-    constructor(file, options) { super(file, options); opens.push([path.basename(file), options.readOnly]); }
+    constructor(file, options) { super(file, options); opens.push([path.basename(file), options.readOnly]); files.push(this); }
     prepare(sql) {
       const stmt = super.prepare(sql);
       if (!/^SELECT body FROM/.test(sql)) return stmt;
@@ -51,7 +51,12 @@ function fixture(t, events, links) {
     }
   }
   const rec = createAsideRecorder({ dbPath, sqlite: { DatabaseSync: Spy }, log: s => logs.push(s) });
-  return { run: options => rec.run({ ...opts, ...options }), opens, reads, logs, state };
+  const run = async options => {
+    const reply = await rec.run({ ...opts, ...options });
+    assert.ok(files.every(f => !f.isOpen), 'every file a read opened is closed again');
+    return reply;
+  };
+  return { run, opens, reads, logs, state };
 }
 
 test('state uses bare child IDs while a linked turn writes exact nested event streams', async t => {
@@ -231,15 +236,25 @@ test('the event scan limit does not restart at each helper', async t => {
 
 test('helper actors count against serialized bytes, and oversized rows and shared scan limits still apply', async t => {
   const chunk = 'x'.repeat(MAX_BODY - 256);
+  const scanned = { ...answer(chunk.slice(0, 4096)), padding: chunk.slice(4096) };
   const f = fixture(t, {
-    [root]: [[from, answer([spawn('a')])], ...Array.from({ length: 16 }, (_, i) => [1010 + i, answer(chunk)])],
-    [left]: [[from, answer('OMIT')], ...Array.from({ length: 20 }, (_, i) => [1040 + i, answer(chunk)]), [to, answer('y'.repeat(MAX_BODY))]],
+    [root]: [[from, answer([spawn('a')])], ...Array.from({ length: 16 }, (_, i) => [1010 + i, scanned])],
+    [left]: [[from, answer('OMIT')], ...Array.from({ length: 20 }, (_, i) => [1040 + i, scanned]), [to, answer('y'.repeat(MAX_BODY))]],
   }, [link(left, root, 'a')]);
   const reply = await f.run();
   assert.equal(reply.truncated, true);
   assert.ok(reply.messages.some(m => m.actor));
   assert.doesNotMatch(JSON.stringify(reply), /OMIT|yyy/);
   assert.ok((f.reads.length - 1) * chunk.length <= MAX_SCAN);
+
+  const full = await fixture(t, {
+    [root]: [[from, answer([spawn('a')])], ...Array.from({ length: 16 }, (_, i) => [1010 + i, answer(chunk)])],
+    [left]: [[1040, answer('OMIT')]],
+  }, [link(left, root, 'a')]).run();
+  assert.equal(full.truncated, true);
+  assert.ok(full.messages.some(m => m.text.length === 100000 && m.text.endsWith('… [cut]')));
+  assert.ok(Buffer.byteLength(JSON.stringify(full.messages)) <= MAX_BYTES);
+  assert.doesNotMatch(JSON.stringify(full), /OMIT/);
 
   const large = await fixture(t, {
     [root]: [[from, answer([spawn('a')])], [to, answer('Result')]],

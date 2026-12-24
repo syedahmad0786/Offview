@@ -1,5 +1,5 @@
 // Unit tests for extension/shared/detect.js (ABX.detect): true positives for every kind, the
-// false-positive list from REVIEW 8.2, ReDoS safety on 1 MB pathological strings, and throughput.
+// false-positive list, ReDoS safety on 1 MB pathological strings, and throughput.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../extension/shared/detect.js';
@@ -27,15 +27,15 @@ test('API shape matches ARCHITECTURE.md', () => {
 });
 
 test('email: true positives', () => {
-  for (const e of ['jane.doe@acme.test', 'a.b-c+tag@mail.example.co.test', 'tovan_mirello99@gmail.test', 'X@Y.test', 'sales@gohighlevel.test']) {
+  for (const e of ['jane.doe@acme.com', 'a.b-c+tag@mail.example.co.uk', 'tovan_mirello99@gmail.test', 'X@Y.IO', 'sales@gohighlevel.com']) {
     expectHit(`contact ${e}, thanks`, 'email', e);
   }
-  expectHit('<jane@x.test>', 'email', 'jane@x.test');
-  expectHit('mailto:jane@x.test.', 'email', 'jane@x.test');
+  expectHit('<jane@x.com>', 'email', 'jane@x.com');
+  expectHit('mailto:jane@x.com.', 'email', 'jane@x.com');
 });
 
 test('email: false positives', () => {
-  for (const t of ['logo@2x.png', 'icon@3x.webp', 'hero@1.5x.jpg', '@handle', 'follow @tovan on X', 'user@localhost', 'a@b', 'price @ 5.99', 'bundle@1.2.3']) {
+  for (const t of ['logo@2x.png', 'icon@3x.webp', 'hero@1.5x.jpg', '@handle', 'follow @ahmad on X', 'user@localhost', 'a@b', 'price @ 5.99', 'bundle@1.2.3']) {
     assert.ok(!kinds(t).includes('email'), `${t}: ${JSON.stringify(hits(t))}`);
   }
 });
@@ -97,9 +97,9 @@ test('id: UUIDs, 24+ hex, 16+ mixed tokens', () => {
   expectHit('id 550e8400-e29b-41d4-a716-446655440000 x', 'id', '550e8400-e29b-41d4-a716-446655440000');
   expectHit('object 507f1f77bcf86cd799439011', 'id', '507f1f77bcf86cd799439011');
   expectHit('sha a94a8fe5ccb19ba61c4c0873d391e987982fbbd3', 'id', 'a94a8fe5ccb19ba61c4c0873d391e987982fbbd3');
-  // a Stripe-shaped key is a 'secret' since REVIEW 8.9 (it was an 'id' before); either way it is hidden
+  // a Stripe-shaped key is a 'secret' (it was an 'id' before); either way it is hidden
   expectHit('key sk_live_51HxYzAbCdEf12345678 end', 'secret', 'sk_live_51HxYzAbCdEf12345678');
-  // a token right after the word "token" is a 'secret' since REVIEW 8.9 (it was an 'id' before)
+  // a token right after the word "token" is a 'secret' (it was an 'id' before)
   expectHit('token ghp_A1b2C3d4E5f6G7h8I9j0K1l2', 'secret', 'ghp_A1b2C3d4E5f6G7h8I9j0K1l2');
   expectHit('contact 0x7f3A9c2B8d1E4f60', 'id', '0x7f3A9c2B8d1E4f60');
   for (const t of ['internationalization', 'state-of-the-art-2026-edition', 'Supercalifragilistic', 'abcdefabcdefabcdefabcdef', 'ProductHunt']) {
@@ -138,27 +138,27 @@ test('term: case-insensitive whole words from opts.terms', () => {
 });
 
 test('name: knownNames whole words, and capitalised pairs next to an email', () => {
-  const opts = { names: true, knownNames: new Set(['Jane Doe', 'Tovan']) };
-  expectHit('Hi Tovan, see you', 'name', 'Tovan', opts);
+  const opts = { names: true, knownNames: new Set(['Jane Doe', 'Ahmad']) };
+  expectHit('Hi Ahmad, see you', 'name', 'Ahmad', opts);
   expectHit('Reply from jane doe', 'name', 'jane doe', opts);
-  assert.ok(!kinds('Tovanabad is a city', opts).includes('name'));
-  expectHit('Jane Doe <jane@x.test>', 'name', 'Jane Doe');
-  expectHit('"Ali Raza" <ali@x.test>', 'name', 'Ali Raza');
-  expectHit('jane@x.test (Jane Doe)', 'name', 'Jane Doe');
-  expectHit('From: Maria Del Carmen maria@x.test', 'name', 'Maria Del Carmen');
-  expectHit('Sent by John McAllister - john@x.test', 'name', 'John McAllister');
+  assert.ok(!kinds('Ahmadabad is a city', opts).includes('name'));
+  expectHit('Jane Doe <jane@x.com>', 'name', 'Jane Doe');
+  expectHit('"Ali Raza" <ali@x.pk>', 'name', 'Ali Raza');
+  expectHit('jane@x.com (Jane Doe)', 'name', 'Jane Doe');
+  expectHit('From: Maria Del Carmen maria@x.com', 'name', 'Maria Del Carmen');
+  expectHit('Sent by John McAllister - john@x.com', 'name', 'John McAllister');
   // no email nearby: capitalised words are left alone
   expectClear('Project Phoenix Launch Plan');
-  assert.ok(!kinds('Contact Support <help@x.test>').includes('name'));
+  assert.ok(!kinds('Contact Support <help@x.com>').includes('name'));
   // names: false disables name heuristics and known names
-  assert.ok(!kinds('Jane Doe <jane@x.test>', { names: false }).includes('name'));
-  assert.ok(!kinds('Hi Tovan', { names: false, knownNames: ['Tovan'] }).includes('name'));
+  assert.ok(!kinds('Jane Doe <jane@x.com>', { names: false }).includes('name'));
+  assert.ok(!kinds('Hi Ahmad', { names: false, knownNames: ['Ahmad'] }).includes('name'));
   // known-name list ignores junk that would over-blur
   assert.ok(!kinds('profile picture of me', { knownNames: ['me', 'Profile picture', '12345'] }).includes('name'));
 });
 
 test('namesNearEmails returns spans with names', () => {
-  const t = 'From: Jane Doe <jane@x.test>, cc ali@y.test (Ali Raza Khan)';
+  const t = 'From: Jane Doe <jane@x.com>, cc ali@y.pk (Ali Raza Khan)';
   const n = D.namesNearEmails(t);
   assert.deepEqual(n.map((x) => x.name), ['Jane Doe', 'Ali Raza Khan']);
   for (const x of n) assert.equal(t.slice(x.start, x.end), x.name);
@@ -166,7 +166,7 @@ test('namesNearEmails returns spans with names', () => {
 });
 
 test('results are sorted and non-overlapping', () => {
-  const t = 'Jane Doe <jane.doe@acme.test> +92 300 1234567 4111 1111 1111 1111 PK36SCBL0000001123456702 12345678 ' +
+  const t = 'Jane Doe <jane.doe@acme.com> +92 300 1234567 4111 1111 1111 1111 PK36SCBL0000001123456702 12345678 ' +
     '550e8400-e29b-41d4-a716-446655440000 221B Baker Street Acme $5';
   const ms = D.findSensitive(t, { terms: ['Acme'], amounts: true });
   assert.ok(ms.length >= 9);
@@ -175,7 +175,7 @@ test('results are sorted and non-overlapping', () => {
 });
 
 test('redactText keeps length and masks only matches', () => {
-  const t = 'Mail jan@x.test or call 0300-1234567 on 2026-12-09 at 14:35';
+  const t = 'Mail jane@x.com or call 0300-1234567 on 2026-12-09 at 14:35';
   const r = D.redactText(t, {});
   assert.equal(r.length, t.length);
   assert.equal(r, 'Mail ' + '•'.repeat(10) + ' or call ' + '•'.repeat(12) + ' on 2026-12-09 at 14:35');
@@ -185,7 +185,7 @@ test('redactText keeps length and masks only matches', () => {
 });
 
 test('placeholderText uses the documented placeholders', () => {
-  const t = 'Jane Doe <jane@x.test>, +44 20 7946 0958, 4111 1111 1111 1111, 12345678, 550e8400-e29b-41d4-a716-446655440000, 12 Main St, $40, Acme';
+  const t = 'Jane Doe <jane@x.com>, +44 20 7946 0958, 4111 1111 1111 1111, 12345678, 550e8400-e29b-41d4-a716-446655440000, 12 Main St, $40, Acme';
   assert.equal(D.placeholderText(t, { amounts: true, terms: ['Acme'] }),
     '[name] <[email]>, [phone], [card], [number], [id], [address], [amount], [name]');
   assert.equal(D.placeholderText('IBAN GB82 WEST 1234 5698 7654 32', {}), 'IBAN [number]');
@@ -193,7 +193,7 @@ test('placeholderText uses the documented placeholders', () => {
 
 test('long text: findSensitive scans one 10 kB window, findAll and redactText cover everything', () => {
   const filler = 'lorem ipsum dolor sit amet '.repeat(800); // ~21 kB
-  const t = filler + 'late jan@x.test';
+  const t = filler + 'late jane@x.com';
   assert.deepEqual(D.findSensitive(t, {}), []);
   const off = Math.floor(t.length / D.MAX_SCAN) * D.MAX_SCAN;
   assert.equal(D.findSensitive(t, {}, off).length, 1);
@@ -201,10 +201,10 @@ test('long text: findSensitive scans one 10 kB window, findAll and redactText co
   assert.ok(D.redactText(t, {}).endsWith('late ••••••••••'));
   // a match straddling a window boundary is found once, whole
   const pad = 'x '.repeat((D.MAX_SCAN - 6) / 2);
-  const s = pad + 'jane.doe@acme.test tail';
+  const s = pad + 'jane.doe@acme.com tail';
   const all = D.findAll(s, {});
   assert.equal(all.length, 1);
-  assert.equal(s.slice(all[0].start, all[0].end), 'jane.doe@acme.test');
+  assert.equal(s.slice(all[0].start, all[0].end), 'jane.doe@acme.com');
 });
 
 test('fast path: text without digits, @ or term/name hits returns quickly', () => {
@@ -248,7 +248,7 @@ test('ReDoS: 1 MB pathological strings stay within a time budget', () => {
 
 test('throughput benchmark (MB/s)', () => {
   const lines = [
-    'Jane Doe <jane.doe@acme.test> wrote on 9 Dec 2026, 14:35: please call +92 300 1234567 about invoice 4521.',
+    'Jane Doe <jane.doe@acme.com> wrote on 9 Dec 2026, 14:35: please call +92 300 1234567 about invoice 4521.',
     'Re: Q4 plan v2.3 - 45% done, 12 items left, see https://app.example.com/a/b?x=1 for details.',
     'The quick brown fox jumps over the lazy dog while the agent opens tab 7 of 25.',
     'Ship to 221B Baker Street, card 4111 1111 1111 1111, account 12345678901, total $1,234.56.',
@@ -277,15 +277,15 @@ test('throughput benchmark (MB/s)', () => {
 
 test('blurHtml (stage/blur.js) escapes text and wraps matches', async () => {
   const { blurHtml } = await import('../extension/stage/blur.js');
-  // since REVIEW 8.9 the matched text itself never reaches the DOM: a same-length run of bullets stands in for it
-  assert.equal(blurHtml('<b>Mail</b> jan@x.test & call 0300-1234567 at 14:35', {}),
+  // the matched text itself never reaches the DOM: a same-length run of bullets stands in for it
+  assert.equal(blurHtml('<b>Mail</b> jane@x.com & call 0300-1234567 at 14:35', {}),
     '&lt;b&gt;Mail&lt;/b&gt; <span class="abx-redact" data-kind="email" role="img" aria-label="hidden email">••••••••••</span> &amp; call <span class="abx-redact" data-kind="phone" role="img" aria-label="hidden phone">••••••••••••</span> at 14:35');
   assert.equal(blurHtml('"quoted" \'text\'', {}), '&quot;quoted&quot; &#39;text&#39;');
   assert.equal(blurHtml(null, {}), '');
   assert.equal(blurHtml('Typed into Acme CRM', { terms: ['Acme'] }), 'Typed into <span class="abx-redact" data-kind="term" role="img" aria-label="hidden term">••••</span> CRM');
 });
 
-// ---------- secrets (REVIEW 8.9, F4) ----------
+// ---------- secrets ----------
 // Key-shaped fixtures are assembled at run time so no literal key shape sits in the repository.
 const rep = (s, n) => s.repeat(n);
 const KEYS = {
@@ -343,7 +343,7 @@ test('secret: ordinary words and prose stay clear', () => {
   }
 });
 
-test('secret: UUIDs and git SHAs are ids, not secrets (documented in REVIEW 8.9)', () => {
+test('secret: UUIDs and git SHAs are ids, not secrets', () => {
   const u = 'https://app.example.com/items/550e8400-e29b-41d4-a716-446655440000/edit';
   assert.deepEqual(hits(u), [['id', '550e8400-e29b-41d4-a716-446655440000']]);
   // full 40-hex SHAs in a commit list are hidden as ids (24+ hex); short 7-char SHAs stay readable
@@ -371,7 +371,7 @@ test('secret: ReDoS-safe on 1 MB pathological strings', () => {
   }
 });
 
-// ---------- self identifiers (F5) ----------
+// ---------- self identifiers ----------
 test('self identifiers: an account email local part becomes a session term, with separator variants', () => {
   assert.deepEqual(D.selfTermsFromEmail('tovanmirello@gmail.test'), ['tovanmirello']);
   assert.deepEqual(D.selfTermsFromEmail('Jane.Doe+news@example.com'), ['jane.doe', 'janedoe', 'jane_doe', 'jane-doe']);
@@ -383,9 +383,9 @@ test('self identifiers: an account email local part becomes a session term, with
 });
 
 test('self identifiers: short and role local parts never become terms', () => {
-  for (const e of ['info@acme.test', 'admin@acme.test', 'support@acme.test', 'hello@acme.test', 'me@acme.test', 'jo@acme.test', 'ali@acme.test',
-    'noreply@acme.test', 'no-reply@acme.test', 'notifications@github.test', 'team@slack.test', 'sales@acme.test', 'billing@acme.test',
-    'newsletter@acme.test', 'a1@acme.test', '1234567@acme.test', 'bounce+abc@acme.test', '0f3a9c2b7d1e4a5b@mailer.acme.test']) {
+  for (const e of ['info@acme.com', 'admin@acme.com', 'support@acme.com', 'hello@acme.com', 'me@acme.com', 'jo@acme.com', 'ali@acme.com',
+    'noreply@acme.com', 'no-reply@acme.com', 'notifications@github.com', 'team@slack.com', 'sales@acme.com', 'billing@acme.com',
+    'newsletter@acme.com', 'a1@acme.com', '1234567@acme.com', 'bounce+abc@acme.com', '0f3a9c2b7d1e4a5b@mailer.acme.com']) {
     assert.deepEqual(D.selfTermsFromEmail(e), [], e);
   }
   assert.equal(D.MIN_SELF, 5);
@@ -424,4 +424,99 @@ test('UI masking (ui/mask.js): titles and URLs keep no detected text, attributes
   assert.equal(redactPlain(url, { self }), 'x.com/[handle]/status/[secret]');
   assert.equal(redactHtml('a < b & "c"', {}), 'a &lt; b &amp; &quot;c&quot;');
   assert.equal(redactPlain(null, {}), '');
+});
+
+test('the account folder in a file path is a name', () => {
+  for (const [text, name] of [
+    ['/home/danafinch/orbit/a.cpp:4: error', 'danafinch'], ['cd /home/dana && ls', 'dana'], ['"at": "/Users/dana.finch/Downloads"', 'dana.finch'], ['gcc -I/home/dana/include', 'dana'],
+    ['C:\\Users\\Dana\\shop', 'Dana'], ['C:\\Users\\Dana Finch\\shop> npm test', 'Dana Finch'], ['"C:\\\\Users\\\\dana\\\\x"', 'dana'], ['/mnt/c/Users/dana/x', 'dana'], ['/c/Users/dana', 'dana'],
+    ['file:///home/dana/a.html', 'dana'], ['Saved in /home/dana.', 'dana'],
+  ]) expectHit(text, 'name', name);
+  for (const text of ['/home/runner/work', '/Users/Shared/x', 'C:\\Users\\Public\\x', '/home/user/x', '~/orbit', '/work/home/orbit', 'src/Users/list.js', '/usr/local/bin', '/home/']) expectClear(text);
+  expectClear('/home/dana/x', { names: false });
+});
+
+test('codes to sign in with, card codes and passwords in addresses are secrets; other codes and numbers are not', () => {
+  const { detect } = globalThis.ABX, seen = text => detect.placeholderText(text, { names: false });
+  const PEM = '-----BEGIN ' + 'PRIVATE KEY-----';
+  for (const [text, shown] of [
+    ['482913 is your verification code', '[secret] is your verification code'], ['G-482913 is your Google verification code', '[secret] is your Google verification code'], ['The code was 482913', 'The code was [secret]'],
+    ['Your code is 482 913.', 'Your code is [secret].'], ['Clicked Use code 482913', 'Clicked Use code [secret]'], ['Security code: 4821', 'Security code: [secret]'], ['CVC 123', 'CVC [secret]'], ['CSC: 123', 'CSC: [secret]'],
+    ['https://ada:made-up-9@files/', 'https://ada:[secret]@files/'], ['Authorization: Basic YWRhOm1hZGUtdXAtOQ==', 'Authorization: Basic [secret]'],
+    ['npm_' + 'a1'.repeat(18), '[secret]'], ['whsec_' + 'a1'.repeat(16), '[secret]'],
+  ]) assert.equal(seen(text), shown, text);
+  for (const text of ['CSC 225 Algorithms', 'Error code 404040', 'Exit code 123456', 'Postal code 902101', 'ZIP code 90210', 'failed with code 10054', 'Promo code 123456', 'Tracking code 482913', 'Order 482913 is your order', 'barcode 482913', 'The civil code 2024 is your guide',
+    '2024 is your year to learn code', 'Pin 3 items', 'Reset code 4 times', 'Basic authentication 2024', 'https://example.com/a:b/c@d']) assert.equal(seen(text), text);
+  assert.ok(!seen(PEM + 'MIIEmadeup' + 'ab12'.repeat(9)).includes('ab12ab12'));
+  const began = performance.now();
+  for (const part of ['code ', '123456 is your ', '://a:b', PEM, 'verification code is ', '111 222 ']) seen(part.repeat(100000 / part.length));
+  assert.ok(performance.now() - began < 2000, 'long texts stay cheap: ' + (performance.now() - began));
+});
+
+test('a card number stays hidden when accounts and IDs are shown, unless that one item was shown by hand', () => {
+  const { detect } = globalThis.ABX, categories = { ids: false }, text = 'Card 4111 1111 1111 1111';
+  assert.equal(detect.placeholderText(text, { pageBlur: { categories, overrides: new Map() } }), 'Card [card]');
+  assert.equal(detect.placeholderText(text, { pageBlur: { categories, overrides: new Map([['ids:4111 1111 1111 1111', false]]) } }), text);
+});
+
+test('amounts as they are written elsewhere, and companies with (Pvt.) or in capitals', () => {
+  const o = { names: true, companies: true, amounts: true }, seen = t => D.placeholderText('We saw ' + t + ' here', o);
+  for (const t of ['US$4,322', '4359 dollars', '4,396 rupees', '4,433/-', '4 507 kr', 'R$ 4.544,00', '4581,00 zł', '€4 820,00', 'Rs 48.2 lakh', '₿0.482', '-$5', '4,322 Rs']) assert.equal(seen(t), 'We saw [amount] here', t);
+  for (const t of ['Kestrel Mills (Pvt.) Ltd.', 'Northwind Traders Pvt Ltd', 'Bolt Works Private Limited', 'HERON FOODS LTD']) assert.equal(seen(t), 'We saw [name] here', t);
+  for (const t of ['20 pounds', '10 krill', '24/7', '1/-1', '4 507 krona', 'page 3 500 items', '24 Dec 2026 500 people', 'cost $a', 'NOT LIMITED', '5/-/6', 'TRY 30 DAYS FREE', 'Room 12 500 seats', '3 rupee-shaped things', '4,322 Rsvp']) assert.equal(seen(t), 'We saw ' + t + ' here', t);
+});
+
+test('an amount or an address over neighbouring elements is read as one, and words that only stand side by side are not', () => {
+  const o = { names: false, amounts: true }, read = (lead, text, tail) => {
+    const context = D.runsOn(text, () => ({ lead, tail }));
+    return D.withSplit(D.findSensitive(text, o), context || { lead: '', text, tail: '' }, o).map(m => text.slice(m.start, m.end));
+  };
+  for (const [lead, text, tail, hidden] of [['Pay $', '4,655', ' now', '4,655'], ['Rs ', '4,692', '', '4,692'], ['', '4,766', ' USD', '4,766'], ['', '4,396', ' rupees', '4,396'], ['', '4,433', '/-', '4,433'],
+    ['', 'dana.finch', '@example.com', 'dana.finch'], ['dana.finch', '@example.com', '', '@example.com'], ['dana.finch@', 'example.com', '', 'example.com'], ['', 'dana.finch@', 'example.com', 'dana.finch@']]) assert.deepEqual(read(lead, text, tail), [hidden], lead + '|' + text + '|' + tail);
+  for (const [lead, text, tail] of [['Order ', '4,655', ' items'], ['US ', '2024', ' plan'], ['', '4,766', ' USDT-like'], ['Rs', 'vp by', ''], ['Meet ', 'dana', ' @ noon'], ['', 'Save', ' $5'], ['$', 'Total', ''], ['5', ' people', '']]) assert.deepEqual(read(lead, text, tail), [], lead + '|' + text + '|' + tail);
+  assert.deepEqual([' USD ', 'Rs.', '$'].map(D.currencyOnly), [true, true, true]);
+  assert.deepEqual(['USD rate', '5 USD', ''].map(D.currencyOnly), [false, false, false]);
+});
+
+test('of a typed value only what may be a secret is kept out of what is stored', () => {
+  const secrets = (value, asks) => D.typedSecrets(value, asks);
+  for (const [value, asks] of [['dress', 'Search Product'], ['Great dress, bought 2026, size 42, 10/10', 'Your review'], ['Quillon Okafor', 'Full name'], ['dana@example.com', 'Email'], ['5550100', 'Phone'],
+    ['Dana', 'Passenger name'], ['shoes', 'Keywords'], ['SUMMER DRESS', ''], ['iphone15 covid19 1200mm', ''], ['House 12, Street 5, 54000', 'Address'], ['this dress is very nice and it fits me well so i buy', '']]) assert.deepEqual(secrets(value, asks), [], value);
+  for (const [value, asks, out] of [['482913', ''], ['QX7F3K-92QDVW', 'Search'], ['use 7F3K92 please', 'Message', ['7F3K92']], ['KZQVMWTR-PLDSHFGN', ''], ['Tr0ub4dor&3', 'Username'], ['73 92 84', ''], ['482 913', ''],
+    ['pebble orchard violin canyon ribbon saddle walnut ember falcon tundra mosaic quartz', ''], ['apple river stone', 'Recovery key'], ['apple river', 'recoveryKey'], ['dress', 'Password hint']]) assert.deepEqual(secrets(value, asks), out || [value], value);
+});
+
+test('all that is typed into a field known as a secret one is kept out, an ordinary word too; a postal code is none', () => {
+  for (const [value, asks] of [['mangolantern', 'Recovery code secret'], ['dress', 'PIN'], ['482913', ' one-time-code'], ['two words', 'user_password'], ['1234', 'accessToken'], ['blue', 'authtoken']]) assert.deepEqual(D.heldSecrets(value, asks), [value], asks);
+  for (const [value, asks] of [['54000', 'Postal code zip'], ['Lahore', 'post_code'], ['DE', 'Country code'], ['Dana', 'Passenger name'], ['Dana', 'secretary'], ['2026', 'Year']]) assert.deepEqual(D.heldSecrets(value, asks), [], asks);
+  assert.deepEqual(D.heldSecrets('7F3K92 please', 'Passport'), ['7F3K92']);
+  // a code editor is no secret field; one for backup codes is
+  const source = 'const button = name; open menu and save the page';
+  assert.deepEqual([D.heldSecrets(source, 'Code', { lines: true }), D.heldSecrets('blue moon', 'Backup codes', { lines: true }), D.heldSecrets('Lahore', 'Airport code'), D.heldSecrets('open menu', 'Search code'), D.heldSecrets('482913', 'Search code')], [[], ['blue moon'], [], [], ['482913']]);
+});
+
+test('a whole recovery phrase leaves text about to be stored, its common words too', () => {
+  const key = D.newTypedKey(), phrase = Array(2).fill('pebble orchard violin canyon ribbon saddle walnut ember harbor tundra mosaic velvet').join(' ');
+  for (const words of [12, 24]) {
+    const said = phrase.split(' ').slice(0, words).join(' ');
+    const [hit] = D.findAll('I entered ' + said + ', then went on', { names: false, typed: { key, h: D.typedHashes(key, said), stored: true } }).filter(m => m.kind === 'typed');
+    assert.deepEqual([hit.start, hit.end], [10, 10 + said.length], words + ' words');
+  }
+});
+
+test('tags for blur alone are found by blur, not where text is stored, and leave with a copy only when used', async () => {
+  const { tagUse } = await import('../extension/core/typed-tags.js');
+  const key = D.newTypedKey(), h = D.typedHashes(key, 'Quillon Verbatimova', { only: 'n:' }), text = 'Hello Quillon Verbatimova';
+  const shown = typed => D.findAll(text, { names: false, typed }).filter(m => m.kind === 'typed').length;
+  assert.deepEqual([shown({ key, h }), shown({ key, h, stored: true })], [1, 0]);
+  const review = D.typedHashes(key, 'Quillon Verbatimova', { only: 'r:' });
+  assert.deepEqual([shown({ key, h: review }), shown({ key, h: review, stored: true }), shown({ key, h: review, agents: true }), shown({ key, h, agents: true })], [0, 0, 1, 1], 'an agent finds both kinds');
+  assert.equal(shown({ key, h: tagUse(D, key, review).tags(), agents: true }), 0);
+  const kept = tagUse(D, key, review); kept.add(text);
+  assert.equal(shown({ key, h: kept.tags(), agents: true }), 1);
+  const whole = D.typedHashes(key, 'Quillon Verbatimova');
+  assert.equal(shown({ key, h: whole, stored: true }), 1);
+  const used = tagUse(D, key, h), other = tagUse(D, key, h);
+  used.add(text); other.add('Hello there');
+  assert.deepEqual([shown({ key, h: used.tags() }), other.tags().length], [1, 0]);
 });

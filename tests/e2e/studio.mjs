@@ -1,7 +1,8 @@
 // Entry model, recording scope, Studio and the accidental-recording rule, in real Chromium with the unpacked
-// extension (round 3, lane D). The toolbar icon is invoked with CDP Extensions.triggerAction (the same path as a
+// extension. The toolbar icon is invoked with CDP Extensions.triggerAction (the same path as a
 // click on the icon); the real popup is driven over its own CDP target.
 //   node tests/e2e/studio.mjs [outDir]
+import { workerURL } from './worker-url.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -35,8 +36,12 @@ async function launch(extraArgs = []) {
   let browser;
   for (let i = 0; i < 60 && !browser; i++) { await sleep(250); browser = await chromium.connectOverCDP('http://127.0.0.1:' + port).catch(() => null); }
   const ctx = browser.contexts()[0];
-  const sw = ctx.serviceWorkers().find((w) => w.url().endsWith('/sw.js')) || await ctx.waitForEvent('serviceworker', { predicate: (w) => w.url().endsWith('/sw.js') });
+  const sw = ctx.serviceWorkers().find((w) => w.url() === workerURL) || await ctx.waitForEvent('serviceworker', { predicate: (w) => w.url() === workerURL });
   const extId = new URL(sw.url()).host;
+  const welcomeUrl = `chrome-extension://${extId}/library.html?welcome=1`;
+  const welcome = ctx.pages().find(p => p.url() === welcomeUrl)
+    || await ctx.waitForEvent('page', { predicate: p => p.url() === welcomeUrl, timeout: 15000 });
+  await welcome.waitForLoadState('load');
   const bc = await browser.newBrowserCDPSession();
   const close = async () => { await browser.close().catch(() => {}); proc.kill(); try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch (e) { /* profile still in use */ } };
   return { port, browser, ctx, sw, extId, bc, close };
@@ -109,7 +114,7 @@ const retained = { openViewerOnStop: false, recordScope: 'window', quality: 'lit
 await setSettings({ ...retained, clickToRecord: true, toolbarClick: 'toggle' });
 const worker = await ctx.newCDPSession(ctl);
 const stopped = new Promise((resolve) => worker.on('ServiceWorker.workerVersionUpdated', ({ versions }) => {
-  if (versions.some((v) => v.scriptURL === EXT + 'sw.js' && v.runningStatus === 'stopped')) resolve();
+  if (versions.some((v) => v.scriptURL === workerURL && v.runningStatus === 'stopped')) resolve();
 }));
 await worker.send('ServiceWorker.enable');
 check('toolbar upgrade fixture: old runtime popup override is empty', await sw.evaluate(async () => {
@@ -265,7 +270,7 @@ const bigSession = st.sessionId;
 const rec = await send({ cmd: 'recent', limit: 3 });
 const stNow = await state();
 const starts = rec.recent.map((s) => s.startedAt);
-check('recent: three newest, newest first, first = the recording afrState still names (the round-2 case)', rec.recent.length === 3 && starts.every((x, i) => i === 0 || starts[i - 1] >= x) && rec.recent[0].id === stNow.sessionId, JSON.stringify({ ids: rec.recent.map((s) => s.id), stateId: stNow.sessionId }));
+check('recent: three newest, newest first, first = the recording afrState still names', rec.recent.length === 3 && starts.every((x, i) => i === 0 || starts[i - 1] >= x) && rec.recent[0].id === stNow.sessionId, JSON.stringify({ ids: rec.recent.map((s) => s.id), stateId: stNow.sessionId }));
 await a1.bringToFront();
 pop = await openPopup(B, BASE + '/p/a1next');
 const rows = await pop.ev(() => [...document.querySelectorAll('#recent [data-id]')].map((b) => b.dataset.id));
@@ -280,7 +285,7 @@ const startsAfter = (await diagEntries()).filter((e) => e.type === 'recording.st
 check('Open Studio opens the library (Recordings) and starts nothing', !!lib && !(await state()).recording && startsAfter === startsBefore, JSON.stringify({ lib: !!lib, startsBefore, startsAfter }));
 if (lib) { await lib.setViewportSize({ width: 1440, height: 900 }); await lib.waitForTimeout(600); await lib.screenshot({ path: path.join(out, 'real-studio-library.png') }); }
 
-// ---------- 9. a recording always opens in Director (stale Grid preference from v1 round 2) ----------
+// ---------- 9. a recording always opens in Director (stale Grid preference) ----------
 await ctl.evaluate(() => chrome.storage.local.set({ abxViewer: { mode: 'grid', speed: 1 } }));
 const v = await ctx.newPage();
 await v.setViewportSize({ width: 1600, height: 900 });
@@ -313,7 +318,7 @@ await v2.waitForFunction(() => window.__abx && window.__abx.stage && window.__ab
 const m2 = await v2.evaluate(() => ({ state: window.__abx.mode, stage: window.__abx.stage.mode }));
 check('viewer: an explicit Grid holds for that recording in that tab; another recording opens in Director', sync(mr, 'grid') && m2.state === 'director' && m2.stage === 'director', JSON.stringify({ mr, m2 }));
 await v2.close();
-// the title uses the free space in the header (round 2: "httpbin, Wikipedia +33 · 9 Dec, 16:..." was cut with room to spare)
+// the title uses the free space in the header ("httpbin, Wikipedia +33 · 9 Dec, 16:..." was cut with room to spare)
 const vs = await ctx.newCDPSession(v);
 const titles = [];
 for (const [w, h, dsf] of [[2040, 1220, 1.65], [2244, 1342, 1.5], [1440, 900, 1]]) {
@@ -330,7 +335,7 @@ for (const [w, h, dsf] of [[2040, 1220, 1.65], [2244, 1342, 1.5], [1440, 900, 1]
   if (w === 2040) await v.screenshot({ path: path.join(out, 'real-viewer-header-2040x1220-1.65x.png'), clip: { x: 0, y: 0, width: w, height: 64 } });
 }
 await vs.send('Emulation.clearDeviceMetricsOverride');
-check('viewer header: a long auto-name shows in full at the test 2040x1220@1.65 and 2244x1342@1.5 (and 1440x900)', titles.every((t) => t.full && t.headH === 52), JSON.stringify(titles));
+check('viewer header: a long auto-name shows in full at 2040x1220@1.65, 2244x1342@1.5 and 1440x900', titles.every((t) => t.full && t.headH === 60), JSON.stringify(titles));
 await v.close();
 
 // ---------- 10. an explicit short recording is discarded (data freed) with Undo ----------
@@ -373,10 +378,12 @@ await B.close();
 }
 
 // ================= the real popup at other device scale factors =================
-// 1.25x on a 1920x1080 screen; 1.5x, 1.65x and 2x on a 3840x2160 (4K) screen, as on the test laptop (150 % Windows scaling)
+// 1.25x on a 1920x1080 screen; 1.5x, 1.65x and 2x on a 3840x2160 (4K) screen, as on a common laptop (150 % Windows scaling)
 for (const dsf of [1, 1.25, 1.5, 1.65, 2]) {
   const X = await launch(['--force-device-scale-factor=' + dsf].concat(dsf >= 1.5 ? ['--screen-info={0,0 3840x2160}', '--window-size=3840,2160'] : []));
   const p = await X.ctx.newPage(); await p.goto(BASE + '/p/x');
+  await p.bringToFront();
+  await p.waitForFunction(() => document.hasFocus() && !document.hidden);
   const xp = await openPopup(X, BASE + '/p/x');
   const mi = xp ? await xp.ev(measure) : null;
   if (xp) { await xp.ev(() => document.querySelector('[data-scope="tabs"]').click()); await sleep(500); }

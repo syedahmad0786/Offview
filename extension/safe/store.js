@@ -13,10 +13,12 @@
 //             at the last journalled moment, and a report says what came back and what did not
 //
 // Only the service worker runs this. Pages read sealed bytes through db.js (readSafeBytes).
+import { openNote } from '../core/password-cleaning.js';
 import { get, getAll, getAllBySession, txDone, recount, trimSession, storeIcons, CHUNK_GRACE_MS } from '../db.js';
 import { MAGIC, encodeRecord, recordSize, placeOf, scan, crc32, portableRow, chunkHeader, blobHeader, dropChat, pagesOf, interruptedSession } from '../core/safe-format.js';
 import { openScreenDB } from '../screen/store.js';
 import { withoutAuthority } from '../core/authority.js';
+import { countSteps } from '../core/session.js';
 import {
   available, recordingDir, recordingDirs, listRecording, writeRecords, appendRecords, openFile, removeFile, removeRecording, readSafeBytes,
   segmentName, dataName, sealedName, newGen, safeName, safeUsage,
@@ -83,6 +85,14 @@ async function rowBytes(d, id, row) {
 function sessionKeys(d, store, id) {
   return done(d.transaction(store).objectStore(store).index('session').getAllKeys(IDBKeyRange.only(id)));
 }
+// The rows under keys (in the store's own order, as sessionKeys gives them), a hundred to one read: a long recording
+// has tens of thousands of rows, and a read for each row was most of the time its packing took.
+async function* rowsOf(d, store, keys, size = 100) {
+  for (let i = 0; i < keys.length; i += size) {
+    const last = keys[Math.min(i + size, keys.length) - 1];
+    yield* await done(d.transaction(store).objectStore(store).getAll(IDBKeyRange.bound(keys[i], last)));
+  }
+}
 // steps with their keys, newest first, down to writtenAt >= since
 function stepsSince(d, id, since, tx = d.transaction('steps')) {
   return new Promise((resolve, reject) => {
@@ -118,7 +128,8 @@ const META_FILE = 'm.abx';
 //   trimming(dirName, trim)         it is about to be trimmed
 // exclusive(fn) runs fn in the worker's storage queue (trim, delete, packing): a seal or a damage check never runs
 // in the middle of one. trim(id, { dropIdleTabs, range }) is the worker's whole trim (rows, screen video, summary).
-export function createSafe({ db, storage = chrome.storage.local, bootId, liveIds, coarsen = (row) => row, log = () => {}, single = true, mirror = null, exclusive = (fn) => fn(), trim = null }) {
+// removing(id) is awaited before a recording's rows and files go (the library notes that it once took the id in).
+export function createSafe({ db, storage = chrome.storage.local, bootId, liveIds, coarsen = (row) => row, log = () => {}, single = true, mirror = null, exclusive = (fn) => fn(), trim = null, removing = null }) {
   const on = available();
   const journals = new Map();
   // recordings being deleted or deleted in this worker's life: nothing is written for them any more
@@ -158,7 +169,8 @@ export function createSafe({ db, storage = chrome.storage.local, bootId, liveIds
   function schedule(ms = FLUSH_MS) {
     if (!on || (timer && ms >= FLUSH_MS)) return;
     clearTimeout(timer);
-    timer = setTimeout(() => { timer = null; flush().catch(warn('flush')); }, ms);
+    // while a copy is being written the timer starts no second one behind it: that copy looks again when it ends
+    timer = setTimeout(() => { timer = null; if (!flushing) flush().catch(warn('flush')); }, ms);
   }
   // Data segments: where the bytes of a live recording's batches are. Everything waiting when a write starts goes
   // into that write, so batches that come while a file is being written share the next write and nothing waits on
@@ -314,14 +326,18 @@ export function createSafe({ db, storage = chrome.storage.local, bootId, liveIds
     if (fresh && !gone.has(id)) home(id, e).catch(() => {});
     schedule(fresh ? 50 : FLUSH_MS);
   }
+  let flushing = false;
   const flush = (only = null) => serial(async () => {
     if (!on) return;
-    for (const [id, e] of [...journals]) {
-      if (only && id !== only) continue;
-      if (!e.queue.length && !e.dirty) continue;
-      e.dirty = false;
-      await flushOne(id, e).catch(err => { e.dirty = true; warn('journal')(err); });
-    }
+    flushing = true;
+    try {
+      for (const [id, e] of [...journals]) {
+        if (only && id !== only) continue;
+        if (!e.queue.length && !e.dirty) continue;
+        e.dirty = false;
+        await flushOne(id, e).catch(err => { e.dirty = true; warn('journal')(err); });
+      }
+    } finally { flushing = false; }
     if ([...journals.values()].some((e) => e.queue.length || e.dirty)) schedule();
   });
 
@@ -531,32 +547,48 @@ export function createSafe({ db, storage = chrome.storage.local, bootId, liveIds
   }
 
   // ---------- sealing a finished recording ----------
-  async function* sealRecords(d, id, session, count) {
-    const rec = (header, payload) => { count.n++; return encodeRecord(header, payload); };
-    yield rec({ t: 'session', v: portableRow(session) });
-    for (const tab of await getAllBySession(d, 'tabs', id)) yield rec({ t: 'tab', v: withoutAuthority(tab) });
-    for (const { k, v } of (await stepsSince(d, id, 0)).reverse()) yield rec({ t: 'step', k, v: withoutAuthority(v) });
-    for (const page of await getAllBySession(d, 'replayPages', id)) yield rec({ t: 'page', v: page });
-    for (const key of await sessionKeys(d, 'chunks2', id)) {
-      const row = await get(d, 'chunks2', key);
-      if (row) yield rec({ t: 'chunk', v: chunkHeader(row) }, await rowBytes(d, id, row));
+  // each(header, payload) may return false to leave a record out, or [header, payload] to write another in its
+  // place; first and last() are headers written before the session row and before the end record.
+  async function* sealRecords(d, id, session, count, { each = null, first = [], last = null } = {}) {
+    const rec = async (header, payload) => {
+      const kept = each ? await each(header, payload) : true;
+      if (kept === false) return null;
+      count.n++;
+      return Array.isArray(kept) ? encodeRecord(kept[0], kept[1]) : encodeRecord(header, payload);
+    };
+    const out = async function* (header, payload) { const r = await rec(header, payload); if (r) yield r; };
+    for (const header of first) { count.n++; yield encodeRecord(header); }
+    yield* out({ t: 'session', v: portableRow(session) });
+    for (const tab of await getAllBySession(d, 'tabs', id)) yield* out({ t: 'tab', v: withoutAuthority(tab) });
+    for (const { k, v } of (await stepsSince(d, id, 0)).reverse()) yield* out({ t: 'step', k, v: withoutAuthority(v) });
+    for (const page of await getAllBySession(d, 'replayPages', id)) yield* out({ t: 'page', v: page });
+    for await (const row of rowsOf(d, 'chunks2', await sessionKeys(d, 'chunks2', id))) {
+      yield* out({ t: 'chunk', v: chunkHeader(row) }, await rowBytes(d, id, row));
     }
-    for (const key of await sessionKeys(d, 'blobs', id)) {
-      const row = await get(d, 'blobs', key);
-      if (row) yield rec({ t: 'blob', v: blobHeader(row) }, await rowBytes(d, id, row));
+    for await (const row of rowsOf(d, 'blobs', await sessionKeys(d, 'blobs', id))) {
+      yield* out({ t: 'blob', v: blobHeader(row) }, await rowBytes(d, id, row));
     }
     for (const key of await sessionKeys(d, 'chunks', id)) {
       const row = await get(d, 'chunks', key);
       if (!row) continue;
       const { events, ...rest } = row;
-      yield rec({ t: 'legacy', v: rest }, enc.encode(JSON.stringify(events || [])));
+      yield* out({ t: 'legacy', v: rest }, enc.encode(JSON.stringify(events || [])));
     }
-    for (const lane of await lanesOf(id)) yield rec({ t: 'lane', v: lane });
+    for (const lane of await lanesOf(id)) yield* out({ t: 'lane', v: lane });
     for (const key of await gopKeysOf(id)) {
       const gop = await gopOf(key);
-      if (gop) yield rec({ t: 'gop', v: gopHeader(gop) }, await gopBytes(id, gop));
+      if (gop) yield* out({ t: 'gop', v: gopHeader(gop) }, await gopBytes(id, gop));
     }
+    for (const header of last ? await last() : []) { count.n++; yield encodeRecord(header); }
     yield encodeRecord({ t: 'end', n: count.n, rev: revOf(session) });
+  }
+  // A finished recording as the records of one whole file, wherever its bytes are now (safe/handover.js).
+  async function* records(id, count = { n: 0 }, options) {
+    const d = await db();
+    const session = await get(d, 'sessions', id);
+    if (!session?.endedAt) throw new Error('The recording has not ended.');
+    for (let e = journals.get(id); e?.writing; e = journals.get(id)) await e.writing;
+    yield* sealRecords(d, id, session, count, options);
   }
 
   // Reads a sealed file back whole. Resolves with its payload places when every record checks out.
@@ -773,7 +805,7 @@ export function createSafe({ db, storage = chrome.storage.local, bootId, liveIds
       ...(times.length ? { from: Math.min(before.from ?? Infinity, ...times.map((c) => c.t0 || Infinity)), to: Math.max(before.to ?? 0, ...times.map((c) => c.t1 || 0)) } : {}),
     };
     const current = await done(tx.objectStore('sessions').get(id));
-    if (current) tx.objectStore('sessions').put({ ...current, damaged, ...(current.sourceRevision ? { sourceRevision: crypto.randomUUID() } : {}) });
+    if (current) tx.objectStore('sessions').put({ ...current, damaged, earlierRevisions: undefined, ...(current.sourceRevision ? { sourceRevision: crypto.randomUUID() } : {}) });
     await committed;
     const counted = await recount(d, id);
     const screenBytes = lostGops.length ? (await lanesOf(id)).reduce((a, lane) => a + (lane.bytes || 0), 0) : null;
@@ -905,7 +937,9 @@ export function createSafe({ db, storage = chrome.storage.local, bootId, liveIds
   // Rows for one recording found here and missing from IndexedDB. Nothing is copied: the rows point at the bytes
   // where they are (the sealed file, or the journal segments until the recording is sealed again). trims are
   // applied after the ones the catalog still holds for it.
-  async function restoreOne(d, dir, live, trims = []) {
+  // adopt: { row(row) -> the session row to keep, echoKey } for a recording another Offview browser handed over
+  // or a file brought in: its typed-word tags and their key arrive with it, in the same transaction as its rows.
+  async function restoreOne(d, dir, live, trims = [], adopt = null) {
     const { segments, sealed, data } = await listRecording(dir);
     let fold = null, part = null;
     for (const s of sealed) {
@@ -992,25 +1026,18 @@ export function createSafe({ db, storage = chrome.storage.local, bootId, liveIds
         ...(fold.last && row.endedAt > fold.last ? { from: fold.last, to: row.endedAt } : {}),
       };
     }
+    if (row.cleaning && !fold.sealed) row.cleaning = openNote(row.cleaning); // the journal still holds what was cleaned in the database
     if (!row.sourceRevision && row.indexedReplay) row.sourceRevision = crypto.randomUUID();
     row.sealedAt ||= now;
     row.restoredAt = now;
+    // the number of steps Studio shows (core/session.js countSteps), also for a file made before it was kept
+    row.stepsShown = countSteps(steps, row);
     // rows restored from a journal hold no bytes in IndexedDB, so there is nothing for the packer to pack
-    if (!fold.sealed) row.compactedAt ||= now;
+    if (!fold.sealed || adopt) row.compactedAt ||= now;
+    if (adopt) row = adopt.row(row);
     const counted_ = !fold.sealed || fold.cut;
-    const tx = d.transaction(['sessions', 'tabs', 'steps', 'replayPages', 'chunks2', 'chunks', 'blobs', 'siteIcons'], 'readwrite');
-    const committed = txDone(tx);
-    const pack = storeIcons(tx, id);
-    row = pack('sessions', row);
-    for (const t of tabs) tx.objectStore('tabs').put(pack('tabs', t));
-    for (const s of steps) tx.objectStore('steps').add(s);
-    for (const p of counted_ ? pagesOf(chunks) : fold.pages) tx.objectStore('replayPages').put(p);
-    for (const c of chunks) tx.objectStore('chunks2').put(c);
-    for (const c of legacy) tx.objectStore('chunks').add(c);
-    for (const b of fold.blobs.values()) tx.objectStore('blobs').put(b);
-    tx.objectStore('sessions').put(row);
-    await committed;
-    if (fold.lanes.size) {
+    const saveLanes = async () => {
+      if (!fold.lanes.size) return;
       // screen lanes: a lane that was still live ends at its last kept frame, and its totals are what came back
       const stx = (await screen()).transaction(['lanes', 'gops'], 'readwrite');
       const sdone = txDone(stx);
@@ -1025,14 +1052,31 @@ export function createSafe({ db, storage = chrome.storage.local, bootId, liveIds
       // a GOP the journal caught while it was still being written is complete as far as it goes
       for (const { open, ...gop } of fold.gops.values()) stx.objectStore('gops').put({ ...gop, open: false });
       await sdone;
-    }
+    };
+    // A recording taken in from elsewhere is confirmed by its session row, so that row is written last: its video
+    // rows live in another database and go first. Stopped in between, the next try writes the same rows again.
+    if (adopt) await saveLanes();
+    const tx = d.transaction(['sessions', 'tabs', 'steps', 'replayPages', 'chunks2', 'chunks', 'blobs', 'siteIcons', ...(adopt?.echoKey ? ['abxEchoKeys'] : [])], 'readwrite');
+    const committed = txDone(tx);
+    if (adopt?.echoKey) tx.objectStore('abxEchoKeys').put(adopt.echoKey, id);
+    const pack = storeIcons(tx, id);
+    row = pack('sessions', row);
+    for (const t of tabs) tx.objectStore('tabs').put(pack('tabs', t));
+    for (const s of steps) tx.objectStore('steps').add(s);
+    for (const p of counted_ ? pagesOf(chunks) : fold.pages) tx.objectStore('replayPages').put(p);
+    for (const c of chunks) tx.objectStore('chunks2').put(c);
+    for (const c of legacy) tx.objectStore('chunks').add(c);
+    for (const b of fold.blobs.values()) tx.objectStore('blobs').put(b);
+    tx.objectStore('sessions').put(row);
+    await committed;
+    if (!adopt) await saveLanes();
     let final = row;
     if (counted_) {
       // a journal carries the session row as it was at its last flush, and a file cut short holds less than its
       // row says: the totals are counted from what came back
       const counted = await recount(d, id);
       const screenBytes = [...fold.gops.values()].reduce((a, g) => a + (g.bytes || 0), 0);
-      final = { ...row, bytesRaw: counted.bytesRaw, bytesStored: counted.bytesStored, chunkCount: counted.chunkCount, blobCount: counted.blobCount, stepCount: steps.length, tabCount: tabs.length, ...('screenBytes' in row ? { screenBytes } : {}) };
+      final = { ...row, bytesRaw: counted.bytesRaw, bytesStored: counted.bytesStored, chunkCount: counted.chunkCount, blobCount: counted.blobCount, stepCount: steps.filter(s => s.kind !== 'term').length, stepsShown: countSteps(steps, row), tabCount: tabs.length, ...('screenBytes' in row ? { screenBytes } : {}) };
       const tx2 = d.transaction('sessions', 'readwrite');
       tx2.objectStore('sessions').put(final);
       await txDone(tx2);
@@ -1087,12 +1131,30 @@ export function createSafe({ db, storage = chrome.storage.local, bootId, liveIds
     return report;
   }
 
+  // A whole sealed file another browser or an import wrote into this recording's directory: read back record by
+  // record, then its rows are made to point into it. Null when the file is not whole or is not this recording's.
+  const takeIn = (id, name, adopt) => serial(() => exclusive(async () => {
+    if (!on) return null;
+    const d = await db();
+    const dir = await recordingDir(id);
+    const file = dir && await openFile(dir, name);
+    if (!file) return null;
+    let owner = null;
+    const summary = await scan(file.read, file.size, ({ header: { t, v } }) => { if (t === 'session') owner = v?.id; });
+    if (!summary.ended || summary.damaged || owner !== id) return null;
+    for (const s of (await listRecording(dir)).sealed) if (s.name !== name) await removeFile(dir, s.name);
+    return restoreOne(d, dir, new Set(), [], adopt);
+  }));
+
   return {
-    on, place, pack, chunk, touch, flush, seal: (id) => serial(() => seal(id)), check: (id) => serial(() => check(id)), reconcile, start, intend, stats,
+    on, place, pack, chunk, touch, flush, seal: (id) => serial(() => seal(id)), check: (id) => serial(() => check(id)), reconcile, start, intend, stats, records, takeIn,
+    // fn runs with no trim, delete, packing or seal in the middle of it (reading a whole recording out)
+    whole: (fn) => exclusive(fn),
     // Deleting: removing(id) first, which resolves once the copy outside the browser is noted as owed a removal
     // (so a stop between the two can never bring the recording back from there), then the rows and files, then
     // removed(id).
     removing: async (id) => {
+      if (removing) await removing(id);
       // from here on nothing is written for it, and a write already under way is over before its files go
       gone.add(id);
       for (let e = journals.get(id); e?.writing; e = journals.get(id)) await e.writing;

@@ -70,3 +70,16 @@ test('bubbles fade in, hold and out; hold shrinks at high speed in wall time', (
   const w1 = bubbleTiming(1).total, w8 = bubbleTiming(8).total / 8;
   assert.ok(w8 < w1, 'shorter on screen at 8x');
 });
+
+test('a pointer has a place only where it is known: not at 0,0 after Enter, and inside a frame only with the frame', () => {
+  const at = (t, data) => ({ type: 3, timestamp: t, data }), move = (t, id, x, y) => at(t, { source: 1, positions: [{ id, x, y, timeOffset: 0 }] });
+  const inner = { id: 20, type: 0, childNodes: [{ id: 21, type: 2, tagName: 'button', attributes: {}, childNodes: [] }] };
+  const events = [{ type: 2, timestamp: 0, data: { node: { id: 1, type: 0, childNodes: [{ id: 2, type: 2, tagName: 'iframe', attributes: {}, childNodes: [] }] } } },
+    at(1, { source: 0, isAttachIframe: true, adds: [{ parentId: 2, nextId: null, node: inner }], removes: [], texts: [], attributes: [] }),
+    move(100, 1, 50, 60), at(200, { source: 2, type: 2, id: 1, x: 0, y: 0 }), move(3000, 21, 7, 8), move(6000, 1, 90, 90)];
+  const track = buildTrack(events), place = p => p.frames ? { x: p.x + 300, y: p.y + 200 } : p;
+  assert.deepEqual(track.map(p => [p.t, p.x, p.y, p.frames]), [[100, 50, 60, undefined], [3000, 7, 8, [2]], [6000, 90, 90, undefined]]);
+  assert.deepEqual(sampleTrack(track, 1000), { x: 50, y: 60 }, 'after Enter it stays where it was');
+  assert.deepEqual(sampleTrack(track, 3000, place), { x: 307, y: 208 });
+  assert.equal(sampleTrack(track, 3500, p => p.frames ? null : p), null, 'without the frame there is no pointer');
+});

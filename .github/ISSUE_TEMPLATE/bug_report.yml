@@ -1,0 +1,54 @@
+name: Something does not work
+description: Recording, Stop, replay, export or install
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This page is public.** Do not attach recordings, tokens, task keys or private screenshots. For a security problem, use a [private report](https://github.com/syedahmad0786/Offview/security/advisories/new).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to see it again
+      description: Use made-up data or a public page.
+    validations:
+      required: true
+  - type: dropdown
+    id: part
+    attributes:
+      label: Part
+      options: [Install or update, Recording, Stop and save, Replay in Studio, Export, Something else]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Offview version
+      placeholder: 1.1.0
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System, browser and agent
+      placeholder: Windows 11, Chrome 159, Claude Code
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of "offview doctor"
+      description: Remove your account name from folder paths first.
+      render: text
+  - type: checkboxes
+    id: checked
+    attributes:
+      label: Before you send
+      options:
+        - label: I removed private details from the text and pictures.
+          required: true

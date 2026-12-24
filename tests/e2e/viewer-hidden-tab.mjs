@@ -5,6 +5,7 @@
 // IndexedDB rows as builds before the file layout wrote them (an imported copy is still written that way).
 // A real browser window on its own display: a page under Playwright always counts as shown.
 //   node tests/e2e/viewer-hidden-tab.mjs      ABX_EXT=<dir>/extension for another tree
+import { workerURL } from './worker-url.mjs';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -29,7 +30,7 @@ try {
   await cp(process.env.ABX_EXT || path.join(root, 'extension'), extension, { recursive: true });
   await mkdir(profile);
   ctx = await nativeBrowser(profile, extension, dir, { allowLoopback: true });
-  const worker = await poll(async () => (await ctx.targets()).find((t) => t.type === 'service_worker' && t.url.endsWith('/sw.js')), 'the extension service worker', 30000);
+  const worker = await poll(async () => (await ctx.targets()).find((t) => t.type === 'service_worker' && t.url === workerURL), 'the extension service worker', 30000);
   const origin = 'chrome-extension://' + new URL(worker.url).host;
   const control = await ctx.page(origin + '/settings.html');
   await poll(() => control.evaluate(() => chrome.runtime.sendMessage({ cmd: 'safe.report' }).then((r) => !!r, () => false)), 'the worker to start', 30000);
@@ -70,10 +71,11 @@ try {
       };
     } finally { db.close(); }
   }, id);
+  // The first tab is there a moment before the page is built and marked as loading; until then only its line says so.
   const shown = (studio) => studio.evaluate(() => {
     const m = window.__abx?.model;
     return m ? {
-      hidden: document.hidden, loading: document.body.classList.contains('loading-tabs'), meta: document.querySelector('#meta').textContent,
+      hidden: document.hidden, loading: document.body.classList.contains('loading-tabs') || /loading tabs/.test(document.querySelector('#meta').textContent), meta: document.querySelector('#meta').textContent,
       tabs: m.tabs.map((t) => t.tabId).sort(), accounting: m.accounting, steps: m.steps.length,
       chunks: m.raw ? m.raw.chunks.length : null, events: m.raw ? m.raw.chunks.reduce((a, c) => a + c.events.length, 0) : null,
     } : null;

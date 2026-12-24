@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { mediaBrowser, pageUrl } from './agent-media-lib.mjs';
+import { mediaBrowser, pageUrl, unclaimedTab } from './agent-media-lib.mjs';
 import { poll } from './agent-video-browser.mjs';
+import { cliHeld } from './held-tabs.mjs';
 
 if (process.platform === 'win32') process.exit(0);
 const server = http.createServer((req, res) => {
@@ -29,7 +30,7 @@ const b = await mediaBrowser({ name: 'reload', dumps: [], hosts: ['dispatch.test
 
 function inspect(file, name, held, map) {
   if (process.env.RELOAD_OUT) fs.copyFileSync(file, path.join(process.env.RELOAD_OUT, name + '.mp4'));
-  const pixels = execFileSync('ffmpeg', ['-v', 'error', '-xerror', '-i', file, '-vf', 'scale=80:45', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-']);
+  const pixels = execFileSync('ffmpeg', ['-v', 'error', '-xerror', '-i', file, '-vf', 'scale=80:45', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], { maxBuffer: 16 << 20 });
   const stride = 80 * 45 * 3;
   const frames = pixels.length / stride;
   const colors = [[35, 105, 157], [153, 53, 80], [19, 106, 58]];
@@ -53,7 +54,7 @@ try {
     const p = await b.ctx.page(`http://dispatch.test:${server.address().port}/new-${key}`);
     const shown = name => poll(async () => await p.evaluate(() => document.querySelector('#state')?.textContent) === name, name);
     await shown('New batch');
-    const { tabId } = (await cli('tabs')).tabs.find(t => t.title === 'Dispatch ' + key);
+    const tabId = await unclaimedTab(b.settings, p, 'Dispatch ' + key, cli);
     const click = async id => {
       const pt = await p.evaluate(i => {
         const r = document.getElementById(i).getBoundingClientRect();
@@ -61,7 +62,7 @@ try {
       }, id);
       for (const type of ['mousePressed', 'mouseReleased']) await p.cdp.send('Input.dispatchMouseEvent', { type, ...pt, button: 'left', clickCount: 1 });
     };
-    assert.equal((await cli('start', '--tabs', tabId)).tabs[0].outcome, 'added');
+    assert.equal((await cliHeld(b, key, cli, tabId)).tabs[0].outcome, 'added');
     await wait(800);
     await click('save');
     await shown('Batch ready');
@@ -97,6 +98,7 @@ try {
     await poll(() => viewer.evaluate(() => !!document.querySelector('[data-presentation=plain]')), 'presentation');
     await viewer.evaluate(() => {
       document.querySelector('[data-presentation=plain]').click();
+      window.__abxExportInStudio = true;
       document.querySelector('#insExport [data-go]').click();
     });
     const studio = await poll(() => viewer.evaluate(() => window.__abxLastExport), 'Studio export', 90000);

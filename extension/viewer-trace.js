@@ -256,8 +256,8 @@ export function traceView({ agentTrace, traceMeasure, sourceLabel, changeStats, 
         ${time.agents ? `<section><h3>By agent</h3>${time.agents.map(a => bar(a, a.name)).join('')}${gap}</section>` : ''}
         <section><h3>By step group</h3>${groups.join('')}${gap}</section>
         <section><h3>By tool</h3>${time.tools.map(t => bar(t, this.text(t.name))).join('')}${gap}</section>
-        <p>Without a tool duration, a span runs to the next step or Stop${time.agents || selected ? ', ending at a helper’s final reply' : ''}. Overlaps count once,
-          ${time.agents || selected ? 'on the deepest helper first, then the earlier step.' : 'on the earlier step.'} Time after Stop is excluded.</p>
+        <p>Without a tool duration, a span runs to the next step or Stop${time.agents || selected ? ', ending at a subagent’s final reply' : ''}. Overlaps count once,
+          ${time.agents || selected ? 'on the deepest subagent first, then the earlier step.' : 'on the earlier step.'} Time after Stop is excluded.</p>
         ${steps.some(s => s.usage?.shared) ? '<p>Shared responses are counted once, on the first recorded call.</p>' : ''}</div>`;
     }
 

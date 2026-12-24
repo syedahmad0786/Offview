@@ -1,4 +1,4 @@
-// Settings layout (plan change 15): common settings first, everything else in each section's Advanced fold, and a
+// Settings layout: common settings first, everything else in each section's Advanced fold, and a
 // filter box at the top. Runs against the mock chrome.* (tests/e2e/pages-mock.js), no extension needed.
 //   node tests/e2e/settings-layout.mjs      exits non-zero when a check fails
 import http from 'node:http';
@@ -26,11 +26,14 @@ const failures = [];
 // Every input, button and select in Settings' main column on main before the folds (3a1d4bf, mock 'idle'): 30 inputs,
 // 27 buttons, 0 selects. The filter adds its own box and, only when nothing matches, a Clear button.
 const BEFORE = { input: 30, button: 27, select: 0 };
-const PERMISSIONS = ['aside-chat', 'claude-chat', 'codex-chat', 'opt-hideCode', 'window-video'];
+const PERMISSIONS = ['aside-chat', 'claude-chat', 'codex-chat', 'opt-hideCode', 'window-video', 'tab-video'];
 
 async function open(vp = { width: 1280, height: 800 }, hash = '') {
   const ctx = await browser.newContext({ viewport: vp, reducedMotion: 'reduce' });
+  await ctx.addInitScript(() => Object.defineProperty(navigator, 'userAgentData', { value: { platform: 'Windows' } }));
   await ctx.addInitScript({ path: path.join(root, 'tests/e2e/pages-mock.js') });
+  // Aside on Windows: the helper last found Aside started its bridge, so Settings offers window video
+  await ctx.addInitScript(() => { window.__abxMock.store.abxScreenOrigin = 'aside'; });
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -60,6 +63,14 @@ await check('every section has an Advanced fold, closed by default, except Keybo
 });
 
 const heights = {};
+await check('optional packs describe page exclusions without promising to hide window video', async () => {
+  const { page, ctx } = await open();
+  const exclusions = await page.locator('#exclusions').innerText();
+  assert.match(exclusions, /off by default/i);
+  assert.match(exclusions, /page lanes.*not.*window video/i);
+  assert.equal(await page.locator('#pack-passwords').isChecked(), true);
+  await ctx.close();
+});
 for (const [w, h] of [[1280, 800], [1366, 705], [1600, 1000]]) {
   await check(`with every fold closed the page is under 2 screens at 1280x800 (measured ${w}x${h})`, async () => {
     const { page, ctx } = await open({ width: w, height: h });
@@ -297,7 +308,7 @@ await check('privacy wording that explains a network request or data use is stil
   const text = await page.evaluate(() => document.querySelector('main').textContent.replace(/\s+/g, ' '));
   for (const s of ['this and “Save pictures and fonts” above are the only network requests Offview makes', 'a picture or font up to 12 MB', 'Never load images, fonts or other assets from the original sites',
     'Frames an agent views are sent to that agent\'s model provider', 'Never page content, addresses, titles, typed text, notes, recording names or ids, or file paths',
-    'small anonymous usage events go to PostHog', 'Turn both off and Offview makes no network request at all', 'They see emails, numbers and names as placeholders']) {
+    'small anonymous usage events go to PostHog', 'With usage data off, Offview makes no analytics requests', 'Offview Cloud is separate and off by default', 'They see emails, numbers and names as placeholders']) {
     assert.ok(text.includes(s), 'missing: ' + s);
   }
   assert.equal(await page.locator('#tel-on').getAttribute('aria-describedby'), 'tel-desc tel-state');

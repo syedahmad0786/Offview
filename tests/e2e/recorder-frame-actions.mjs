@@ -58,7 +58,8 @@ try {
         attached: events.filter(e => e.data?.isAttachIframe).length,
         rewrites: events.filter(e => e.type === 3 && e.data.source === 0 && JSON.stringify(e.data).includes('Rewrite finished')).length,
         typed: d.steps.filter(s => s.kind === 'type').map(s => s.label),
-        leaked: JSON.stringify([d.steps, events]).includes('NotForStorage'),
+        original: JSON.stringify(events).includes('NotForStorage'),
+        leaked: JSON.stringify(d.steps).includes('NotForStorage'),
       };
     } finally { db.close(); }
   }, id);
@@ -144,6 +145,7 @@ try {
   assert.deepEqual(full.clicks, expected);
   assert.equal(shared.pointers.length, 5 + toggleClicks);
   for (const d of [full, shared]) {
+    assert.ok(d.original);
     assert.ok(!d.leaked);
     assert.equal(d.rewrites, 1);
     assert.deepEqual(d.typed, ['Typed in Subject']);

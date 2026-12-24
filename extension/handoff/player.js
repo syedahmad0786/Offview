@@ -1,4 +1,4 @@
-export async function playHandoff(traceView, icon, fmtTime, upperBound, esc, fmtTimecode, problemTypes, traceMeasure) {
+export async function playHandoff(traceView, icon, fmtTime, upperBound, esc, fmtTimecode, problemTypes, traceMeasure, holdScroll, holdScheme) {
   const $ = id => document.getElementById(id);
   async function unpack(id) {
     const binary = atob($(id).textContent);
@@ -128,7 +128,7 @@ export async function playHandoff(traceView, icon, fmtTime, upperBound, esc, fmt
     if (playing) {
       replay.setConfig({ speed });
       replay.play(offset);
-    } else replay.pause(offset);
+    } else replay.pause(now === end ? offset + 1 : offset); // the replayer applies only events strictly before its time
     fit();
   }
   async function show(tab, view) {
@@ -156,8 +156,11 @@ export async function playHandoff(traceView, icon, fmtTime, upperBound, esc, fmt
       first = events.find(e => e.type === 2).timestamp - replayStart + 1;
       replay = new globalThis.rrweb.Replayer(events, {
         root: page, speed, skipInactive: false, showWarning: false, triggerFocus: false, mouseTail: false,
+        blockClass: 'none:not(*), :where(.rr-block:empty[style^="width:"])', // as in stage/stage.js
         pauseAnimation: true, replayCanvas: false, insertStyleRules: ['img:not([src]) { background: #e6e5df }'],
       });
+      holdScroll(replay);
+      holdScheme(replay, events);
       replay.on('resize', fit);
       replay.iframe.tabIndex = -1;
       sync();

@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { setTimeout as wait } from 'node:timers/promises';
 import { mediaBrowser } from './agent-media-lib.mjs';
 import { poll } from './agent-video-browser.mjs';
+import { cliHeld } from './held-tabs.mjs';
 
 if (process.platform === 'win32') process.exit(0);
 
@@ -51,7 +52,7 @@ try {
   await b.settings.activate();
   await poll(() => page.evaluate(() => document.hidden && document.querySelector('main')?.offsetHeight === 1551), 'hidden desktop layout');
   const cli = (...args) => b.cli('--session-key', 'responsive', ...args, { timeout: 120000 });
-  assert.equal((await cli('start', '--tabs', String(tab))).recording, true);
+  assert.equal((await cliHeld(b, 'responsive', cli, tab)).recording, true);
   await poll(async () => (await cli('health')).tabs.some(t => t.pageReady), 'recorded page');
   for (const [i, y] of [0, 589, 1178, 1767, 2356].entries()) {
     const shown = await page.evaluate(y => {

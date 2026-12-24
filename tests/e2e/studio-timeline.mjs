@@ -1,4 +1,4 @@
-// Studio's timeline (regression, plan slice D rows 5 and 6), in Chromium on the sample recording. The ruler's labels and
+// Studio's timeline, in Chromium on the sample recording. The ruler's labels and
 // ticks follow the zoom level (core/ruler.js) and never collide; Ctrl/⌘ + wheel zooms at the pointer and Shift + wheel
 // pans, with a hint at the right of the transport; the +/-/F keys and buttons still zoom and fit. Step markers are
 // packed (core/tick-pack.js) so no two overlap, and hovering one previews its own step text, time and frame. The steps
@@ -123,6 +123,27 @@ for (const [w, h] of [[1600, 1000], [1280, 800]]) {
   await p.waitForTimeout(60);
   const v2 = await p.evaluate(() => ({ v0: window.__abx.tl.v0, span: window.__abx.tl.span }));
   check('Shift + wheel pans the zoomed timeline both ways and keeps the zoom' + at, v1.v0 > v0.v0 && v2.v0 < v1.v0 && Math.abs(v1.span - v0.span) < 1 && Math.abs(v2.span - v0.span) < 1, { v0, v1, v2 });
+
+  // ---------- a click on the ruler jumps there, a drag selects ----------
+  await p.click('#zoomFit');
+  const bar = await p.locator('#tlRuler').boundingBox();
+  const where = () => p.evaluate(() => { const { T, model: m, tl } = window.__abx; return { at: (T - m.start) / (m.end - m.start), sel: tl.sel && [(tl.sel.from - m.start) / (m.end - m.start), (tl.sel.to - m.start) / (m.end - m.start)] }; });
+  const jumps = [];
+  for (const f of [0.6, 0.25]) {
+    await p.mouse.move(bar.x + bar.width * f, bar.y + 10);
+    await p.mouse.down();
+    await p.mouse.move(bar.x + bar.width * f + 2, bar.y + 10); // a hand is never quite still
+    await p.mouse.up();
+    jumps.push({ f, ...(await where()) });
+  }
+  check('a click on the ruler jumps to that time and selects nothing' + at, jumps.every((j) => Math.abs(j.at - j.f) < 0.005 && !j.sel), jumps);
+  await p.mouse.move(bar.x + bar.width * 0.4, bar.y + 10);
+  await p.mouse.down();
+  await p.mouse.move(bar.x + bar.width * 0.7, bar.y + 10, { steps: 4 });
+  await p.mouse.up();
+  const dragged = await where();
+  check('a drag on the ruler still selects a range and does not jump' + at, dragged.sel && Math.abs(dragged.sel[0] - 0.4) < 0.005 && Math.abs(dragged.sel[1] - 0.7) < 0.005 && Math.abs(dragged.at - 0.25) < 0.005, dragged);
+  await p.evaluate(() => window.__abx.tl.setSelection(null));
 
   // ---------- step markers never overlap ----------
   const marks = [];

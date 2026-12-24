@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en" class="studio">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Synchronized replay · Offview Studio</title>
+<link rel="icon" href="icons/icon-32.png">
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/base.css">
+<link rel="stylesheet" href="clean-review.css">
+</head>
+<body>
+<header>
+  <img width="24" height="24" src="icons/offview.svg" alt="">
+  <strong>Offview Studio</strong>
+  <h1>Synchronized replay</h1>
+  <a class="btn" href="clean-review.html">Start over</a>
+</header>
+<main>
+  <section id="setup">
+    <h2>Compare two Clean exports</h2>
+    <p>Choose two extracted folders with 15–20 page videos in total. Only the time shared by all pages plays, at 1×. Window videos stay out.</p>
+    <div class="folder"><b>A</b><span>First recording</span><button class="btn">Choose folder A</button><input type="file" webkitdirectory hidden></div>
+    <div class="folder"><b>B</b><span>Second recording</span><button class="btn">Choose folder B</button><input type="file" webkitdirectory hidden></div>
+    <p>Use original folders with page blur on. Check the footage for sensitive details before sharing. Files stay on this device.</p>
+    <button class="btn btn-primary" id="open" disabled>Open replay</button>
+    <span class="muted">15 fps recommended</span>
+  </section>
+  <div id="controls" hidden>
+    <button class="btn btn-primary" id="play">Play</button>
+    <button class="btn" id="record" aria-describedby="record-note">Record this replay</button>
+    <span id="clock" class="mono"></span>
+    <span id="summary"></span>
+    <span id="quality" class="mono"></span>
+  </div>
+  <p id="record-note" hidden>Silent WebM from the start. Cancel unless the browser offers only this tab. Keep it visible until the end.</p>
+  <p role="status" id="status"></p>
+  <div id="pages"></div>
+</main>
+<script type="module" src="clean-review.js"></script>
+</body>
+</html>

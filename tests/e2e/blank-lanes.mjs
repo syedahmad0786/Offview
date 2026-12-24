@@ -59,6 +59,7 @@ try {
   const worker = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
   const origin = new URL('/', worker.url()).href;
   const p = await ctx.newPage();
+  await p.addInitScript(() => { window.__abxExportInStudio = true; });
   p.on('pageerror', e => errors.push(e.message));
   await p.goto(origin + 'settings.html');
   const id = await p.evaluate(async dump => {
@@ -127,7 +128,7 @@ try {
   await p.locator('#insTabStyle').click();
   for (const opt of ['camera', 'trail', 'captions']) await p.locator(`[data-opt="${opt}"]`).uncheck();
   await p.locator('#insTabExport').click();
-  await p.locator('[data-length="full"]').click(); // "Skip idle" off before #26
+  await p.locator('[data-length="full"]').click(); // the full length
   assert.equal(await p.locator('[data-opt="notes"]').isChecked(), true, 'note cards are on by default');
   await p.evaluate(() => { window.__blankTrace = []; window.__abxLastExport = null; });
   const downloaded = p.waitForEvent('download', { timeout: 180000 });

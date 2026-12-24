@@ -12,7 +12,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'offview-checkpoint-'));
 process.env.OFFVIEW_AGENT_DIR = path.join(tmp, 'bridge');
 process.env.OFFVIEW_ASIDE_DB = path.join(tmp, 'bayside.sqlite');
 const db = new DatabaseSync(process.env.OFFVIEW_ASIDE_DB);
-db.exec('CREATE TABLE bayside_events(session TEXT, seq INTEGER, at INTEGER, kind TEXT, body TEXT, PRIMARY KEY(session, seq))');
+db.exec('PRAGMA journal_mode=WAL; CREATE TABLE bayside_events(session TEXT, seq INTEGER, at INTEGER, kind TEXT, body TEXT, PRIMARY KEY(session, seq))');
 const insert = db.prepare('INSERT INTO bayside_events VALUES (?,?,?,?,?)');
 let seq = 0;
 const reply = (session, text, ...titles) => {
@@ -52,7 +52,14 @@ try {
   assert.deepEqual(await rows(panel.id), ['First reply', 'Open records', 'Parallel task']);
   await command('cmd=say&text=First+reply');
   reply(A, 'Second reply');
-  await waitFor(async () => (await rig.rawText(panel.id)).includes('Second reply') && (await rig.rawText(task.sessionId)).includes('Second reply'), 'both journals', 20000);
+  const journalHas = async (id, text) => {
+    try { return (await rig.rawText(id)).includes(text); }
+    catch (error) {
+      if (!error.message.includes('NotFoundError')) throw error;
+      return false;
+    }
+  };
+  await waitFor(async () => await journalHas(panel.id, 'Second reply') && await journalHas(task.sessionId, 'Second reply'), 'both journals', 20000);
   const expected = ['First reply', 'Open records', 'Read records', 'Second reply'];
   const timed = (await rig.data(task.sessionId)).rows.steps.filter(s => s.src === 'aside').sort((a, b) => a.ts - b.ts);
   assert.deepEqual(timed.map(s => s.text), expected);
@@ -74,7 +81,7 @@ try {
   const orphan = await command('cmd=status');
   reply(A, 'Before the crash');
   await waitFor(async () => (await rows(orphan.sessionId)).includes('Before the crash'), 'orphan checkpoint', 18000);
-  await waitFor(async () => (await rig.rawText(orphan.sessionId)).includes('Before the crash'), 'live task journal', 20000);
+  await waitFor(() => journalHas(orphan.sessionId, 'Before the crash'), 'live task journal', 20000);
   await rig.hardKill();
   reply(A, 'During downtime');
   await rig.boot();

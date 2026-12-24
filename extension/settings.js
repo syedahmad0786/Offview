@@ -103,21 +103,21 @@ function build() {
       '<div class="st-card">' +
         sw('recordCanvas', 'Record canvas', 'Captures charts and drawings that use canvas, such as Meta Ads graphs.') +
         '<div class="st-warn hidden" id="canvas-warn">' + icon('triangle-alert', 14) + '<span>Drawings are sampled about once a second and can add several MB per minute. Some WebGL charts and cross-site images cannot be read. Text inside drawings is not blurred.</span></div>' +
-        sw('saveImages', 'Save pictures and fonts', 'Keeps the pictures and web fonts a page showed in the recording, so it looks the same offline. One from the page’s own site is read from the browser’s cache with no request. When a page cannot hand one over, most often one from another site, Offview downloads that one file again from the address the page loaded it from: no cookies, no sign-in, no referrer, pictures and fonts only. Ones that could not be saved are counted in the recording. Increases recording size and applies to new captures.') +
-        sw('captureStyles', 'Capture page styles', 'Keeps a page’s stylesheets in the recording so it looks the same offline. When a page cannot hand a stylesheet over, Offview downloads that one file again from the address the page loaded it from: no cookies, no sign-in, no referrer, CSS only. Apart from optional usage data (Usage data below, off by default), this and “Save pictures and fonts” above are the only network requests Offview makes. Off: no stylesheet is requested, such pages can look plain, and the recording says so. Applies to new captures.') +
+        sw('saveImages', 'Save pictures and fonts', 'Keeps the pictures and web fonts a page showed in the recording, so it looks the same offline. One from the page’s own site is read from the browser’s cache with no request. When a page cannot hand one over, most often one from another site, Offview downloads that one file again from the address the page loaded it from: no cookies, no sign-in, no referrer, pictures and fonts only. If a picture’s host refuses that, Offview reads the copy the page has, and a request the browser’s cache cannot answer names the page’s site, unless the page’s markup asks for no referrer (a rule sent only in the site’s response header cannot be seen). Ones that could not be saved are counted in the recording. Increases recording size and applies to new captures.') +
+        sw('captureStyles', 'Capture page styles', 'Keeps a page’s stylesheets in the recording so it looks the same offline. When a page cannot hand a stylesheet over, Offview downloads that one file again from the address the page loaded it from: no cookies, no sign-in, no referrer, CSS only. For page capture, this and “Save pictures and fonts” above are the only network requests Offview makes for page assets. Off: no stylesheet is requested, such pages can look plain, and the recording says so. Applies to new captures.') +
         sw('recordIframes', 'Same-origin iframes', 'Records frames from the same site, such as embedded editors. Frames from other sites are not recorded.') +
         sw('chatInVideo', 'Show the conversation in videos and offline HTML', 'Videos cut to the Aside task or show other conversations beside the page. Blurred like the rest. Off: video shows only pages and HTML leaves out chat and Trace. Studio and the SOP still include the conversation.') +
       '</div>');
 
   $('privacy').innerHTML = '<h2 id="h-privacy">Privacy</h2>' +
     '<div class="st-card">' +
-      sw('blur.enabled', 'Blur sensitive text', 'Studio: names, companies, emails and money. Phones, addresses and IDs can show.') +
+      sw('blur.enabled', 'Blur sensitive text', 'Names, companies, emails, money, phones, addresses, IDs. Older recordings too.', '', 'Older recordings follow this switch too, except where you chose blur for one in Studio.') +
       sw('privateSuggested', 'Suggested mail, chat and banking sites', 'Use for shared formats. In Studio, switch on full blur in the Blur menu.') +
     '</div>' +
     advanced('privacy', '<p class="st-intro">Blur hides sensitive text when you watch or export. Strict privacy removes it before anything is saved.</p>' +
       '<div class="st-card">' +
         sw('replayOffline', 'Offline replay', 'Never load images, fonts or other assets from the original sites in replay or video and SOP exports. If off, those hosts can see the asset requests and when they happen. Reopen an existing replay to apply changes.') +
-        '<div class="st-block"><div class="txt"><b>Field values are masked in page recordings</b><span>Screen video records what is visible. Offview keeps keyed fingerprints of eligible typed words to help blur them when a page repeats them. Echoes can remain in the saved recording. Library JSON never includes the fingerprints or their key.</span></div></div>' +
+        '<div class="st-block"><div class="txt"><b>Page recordings keep what you type</b><span>Fields and editors keep original text, except passwords and recognized card numbers, security codes and expiry dates. Strict privacy removes typing permanently. Step labels never include typed values. Library JSON keeps the text, not the fingerprints or key.</span></div></div>' +
         sw('strictPrivacy', 'Strict privacy', 'Detected emails, phone numbers, card and account numbers, and prices and amounts are replaced before anything is saved. Permanent.') +
         '<div class="st-block"><div class="txt"><b>Always strict on these sites</b><span id="strict-sites-desc">Strict privacy for chosen sites only, such as your CRM or inbox.</span></div>' +
           listEditor('strict', 'crm.example.com', 'Add a site for strict privacy') + '</div>' +
@@ -129,7 +129,7 @@ function build() {
         '<div class="st-block"><div class="txt"><b>Client and company names</b><span>Always blurred wherever they appear: pages, step log, captions and SOPs.</span></div>' +
           '<form class="st-add" data-list="terms" novalidate><input class="input" id="terms-input" placeholder="Add a name, such as Northwind" aria-label="Add a name to blur" autocomplete="off" spellcheck="false" style="font-family:var(--font);font-size:13px" aria-describedby="terms-err">' +
           '<button class="btn" type="submit">' + icon('plus', 16) + 'Add</button></form><div class="st-err hidden" id="terms-err" role="alert"></div><div class="st-chips" id="terms-list" aria-label="Names to blur"></div></div>' +
-        '<div class="st-block st-limits"><div class="txt"><b>What blur does not catch</b><span id="blur-limits">Some typed text is missed if the page re-spells it or splits it differently. ' +
+        '<div class="st-block st-limits"><div class="txt"><b>What blur does not catch</b><span id="blur-limits">Studio can blur images and logos separately. ' +
           'Plain names, company names without a suffix and handles can be missed. Text inside images, video and canvas is never read. For mail and chat, use the list below.</span></div></div>' +
       '</div>' +
       '<h3 class="st-sub" id="h-private">Blur all text on these sites</h3><p class="st-intro">Sites you add are fully blurred in exports. For suggested sites, use the Blur menu to apply full blur in Studio and videos you export from its inspector. Shared formats and automatic exports have separate protections.</p>' +
@@ -141,15 +141,16 @@ function build() {
       '</div>');
 
   $('exclusions').innerHTML = '<h2 id="h-exclusions">Site exclusions</h2>' +
+    '<p class="st-intro">Packs are off by default. Your list and enabled packs exclude page lanes, not window video.</p>' +
     '<div class="st-card st-packs" id="packs">' + P.PRESETS.map((p) =>
       '<div class="opt st-pack"><label class="txt" for="pack-' + p.id + '"><b>' + esc(p.name) + '</b><span>' + esc(p.description) + '</span></label>' +
         '<span class="switch"><input type="checkbox" role="switch" id="pack-' + p.id + '" data-pack="' + p.id + '"><span class="track"></span></span></div>').join('') +
       '<div class="st-block st-sites"><div class="txt"><b id="excl-label">Your sites</b></div>' +
-        '<form class="st-add" data-list="excl" novalidate><input class="input" id="excl-input" placeholder="example.com" aria-label="Add a site to never record" autocomplete="off" spellcheck="false" aria-describedby="excl-err">' +
+        '<form class="st-add" data-list="excl" novalidate><input class="input" id="excl-input" placeholder="example.com" aria-label="Exclude a site from page capture" autocomplete="off" spellcheck="false" aria-describedby="excl-err">' +
         '<button class="btn" type="submit">' + icon('plus', 16) + 'Add</button></form><div class="st-err hidden" id="excl-err" role="alert"></div>' +
         '<details class="st-count" id="excl-fold"><summary id="excl-count"></summary><div id="excl-list"></div></details></div>' +
     '</div>' +
-    advanced('site exclusion', '<p class="st-intro">Tabs on these sites are never recorded. In the replay they show as excluded, with no content. ' +
+    advanced('site exclusion', '<p class="st-intro">Matching pages appear as excluded in replay. Window or screen video still shows anything visible. ' +
         'A site covers its subdomains. Use *.example.com for a wildcard or example.com/billing for one section.</p>' +
       '<div class="st-card">' + P.PRESETS.map((p) => '<div class="st-block"><div class="txt"><b>' + esc(p.name) + '</b><span>' + esc(p.description) + '</span></div>' +
         '<details class="st-count"><summary>' + p.patterns.length + ' sites</summary><ul class="mono">' + p.patterns.map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul></details></div>').join('') + '</div>');
@@ -176,14 +177,14 @@ function build() {
   $('about').innerHTML = '<h2 id="h-about">About</h2>' +
     '<div class="st-card"><div class="st-about">' + BRAND_MARK + '<b>Offview</b><span class="mono">Version ' + esc(version || 'unknown') + '</span></div>' +
       '<ul class="st-facts">' +
-        '<li>' + icon('shield-check', 16) + '<span><b>Offview does not upload recordings.</b> Recordings live in this browser’s storage. Online replay can contact the original asset hosts.</span></li>' +
+        '<li>' + icon('shield-check', 16) + '<span><b>Recordings stay local.</b> Optional Offview Cloud uploads confirmed exports, or an original you approve for Render in cloud. Online replay can contact asset hosts.</span></li>' +
       '</ul>' +
     '</div>' +
     advanced('about', '<div class="st-card"><ul class="st-facts">' +
-        '<li>' + icon('download', 16) + '<span><b>Offview works locally, with two kinds of network request you can turn off.</b> With “Capture page styles” and “Save pictures and fonts” on (Recording settings, both on by default), a stylesheet, picture or font a recorded page could not hand over is downloaded once per recording from the address the page itself loaded it from: no cookies, no sign-in, no referrer, and only CSS, pictures and fonts are kept (a stylesheet up to 16 MB, a picture or font up to 12 MB). It is stored with the recording, nothing is sent anywhere, and it never happens on excluded or private sites. Each download is listed in Diagnostics by site and size.</span></li>' +
-        '<li>' + icon('info', 16) + '<span><b>Usage data is sent only if you turn it on.</b> With “Share anonymous usage data” on (Usage data settings, off by default), small anonymous usage events go to PostHog: no page content, addresses, titles, typed text, recording ids or file paths. Each request is shown under What was sent. Turn both off and Offview makes no network request at all.</span></li>' +
+        '<li>' + icon('download', 16) + '<span><b>You can turn off page asset requests.</b> With “Capture page styles” and “Save pictures and fonts” on (Recording settings, both on by default), a stylesheet, picture or font a recorded page could not hand over is downloaded from the address the page itself loaded it from, once for each page of a recording that shows it (once more if Offview no longer has it): no cookies, no sign-in, no referrer (except for a picture whose host refuses that and that the browser’s cache no longer has: that request names the page’s site, unless the page’s markup asks for no referrer), no redirects followed, and only CSS, pictures and fonts are kept (a stylesheet up to 16 MB, a picture or font up to 12 MB). It is stored with the recording. Each download is listed in Diagnostics by site and size.</span></li>' +
+        '<li>' + icon('info', 16) + '<span><b>Usage data is sent only if you turn it on.</b> With “Share anonymous usage data” on (Usage data settings, off by default), small anonymous usage events go to PostHog: no page content, addresses, titles, typed text, recording ids or file paths. Each request is shown under What was sent. With usage data off, Offview makes no analytics requests. Offview Cloud is separate and off by default.</span></li>' +
         '<li>' + icon('hard-drive', 16) + '<span><b>Recordings are not encrypted.</b> Anyone who can open this browser profile can watch them. Blur changes what is shown; Strict privacy changes what is saved.</span></li>' +
-        '<li>' + icon('file-text', 16) + '<span>Open-source components and their licences are listed in <span class="mono">THIRD_PARTY_NOTICES</span>, in the Offview source folder.</span></li>' +
+        '<li>' + icon('file-text', 16) + '<span><b>Source available.</b> Free to use, including at work and for clients. You may not build a competing product from it. Each version becomes MIT after two years. Third-party components and their licences are listed in <span class="mono">THIRD_PARTY_NOTICES.md</span> in the extension folder.</span></li>' +
       '</ul>' +
       '<div class="st-diag"><div class="txt"><b>Diagnostics</b><span>A local log of errors, restarts, reconnects, storage writes and replay speed, for bug reports. It holds no page content, typed text or full addresses (only site origins).</span></div>' +
         '<div class="row"><button type="button" class="btn" id="diag-export">' + icon('download', 16) + 'Export diagnostics</button><button type="button" class="btn btn-ghost" id="diag-clear">Clear</button></div></div>' +
@@ -334,6 +335,7 @@ function wire() {
     if (t.dataset.key) save((s) => {
       setPath(s, t.dataset.key, on);
       if (t.dataset.key === 'blur.amounts') s.studioAmounts = on;
+      if (t.dataset.key === 'blur.enabled') s.blur.chosen = true;
     });
     else if (t.dataset.pack) save((s) => { s.presets = s.presets.filter((x) => x !== t.dataset.pack); if (on) s.presets.push(t.dataset.pack); });
   });
@@ -427,8 +429,12 @@ function spy() {
 }
 
 // ---------- boot ----------
+// One icon per section in the side list, so a section is found by shape as well as by name.
+const NAV_ICONS = { recording: 'circle-dot', privacy: 'eye-off', exclusions: 'ban', storage: 'hard-drive', keyboard: 'keyboard', agent: 'bot', cloud: 'upload', usage: 'gauge', about: 'info' };
+
 async function init() {
   mountShell();
+  for (const a of document.querySelectorAll('.st-nav a')) a.insertAdjacentHTML('afterbegin', icon(NAV_ICONS[a.dataset.sec || 'cloud'], 16));
   $('help').innerHTML = icon('keyboard', 18);
   $('help').addEventListener('click', () => openCheatsheet(SHORTCUTS));
   installCheatsheet(SHORTCUTS);

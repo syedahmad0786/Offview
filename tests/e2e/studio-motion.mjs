@@ -1,4 +1,4 @@
-// Studio's motion pass (regression, plan change 17), in Chromium on the sample recording. Panels slide in for 160 ms on
+// Studio's motion pass, in Chromium on the sample recording. Panels slide in for 160 ms on
 // --ease (the inspector's Style and Export panes, the command menu, the Blur options popover, the Library ⋯ menu,
 // toasts); primary buttons press to scale(.98). With reduced motion none of them animates longer than ~10 ms. The
 // Director camera in the preview follows the same curve as the export: the main page's transform at several moments

@@ -81,3 +81,12 @@ export function scopeLabel(scope, n) {
   if (s.mode === 'group') return 'Tab group';
   return 'Chosen tabs' + (n != null ? ' (' + tabs(n) + ')' : '');
 }
+
+// What a personal recording collects besides the chosen tabs, from the person's Settings grants (agent/consent.js):
+// the Aside task log covers every active Aside task in the interval; window video films the whole Aside window.
+export function scopeAlso(consent, windowHelper) {
+  const parts = [];
+  if (consent?.asideChat === true) parts.push('all active Aside tasks, with their commands and output');
+  if (consent?.windowVideo === true && windowHelper) parts.push('the whole Aside window as unblurred video');
+  return parts.length ? parts.join('; and ') + '. Change this in Settings → Agent control.' : null;
+}

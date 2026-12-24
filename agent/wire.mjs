@@ -16,6 +16,10 @@ export function requestTimeoutMs(cmd, args) {
   if (cmd === 'stop' && args?.export?.walkthrough === true) {
     return MEDIA_LIMITS.walkthroughWaitMs + MEDIA_LIMITS.stillQueueMs + MEDIA_LIMITS.scanMs + 30000;
   }
+  if (cmd === 'cloud.render') return args?.confirm === undefined ? 600000 : 3600000;
+  // Clean: Studio describes each recording (up to 2 minutes each, extension/agent/owner-render.js claimMs) before the
+  // owner's 90-second approval, all inside this one request
+  if (cmd === 'owner.clean') return Math.min(50, Array.isArray(args?.ids) ? Math.max(1, args.ids.length) : 1) * 120000 + 90000 + 30000;
   return 120000;
 }
 

@@ -11,7 +11,7 @@ const dir = await mkdtemp(path.join(os.tmpdir(), 'offview-outcome-'));
 Object.assign(process.env, { OFFVIEW_AGENT_DIR: path.join(dir, 'agent'), OFFVIEW_MEDIA_DIR: path.join(dir, 'media'),
   OFFVIEW_ASIDE_DB: path.join(dir, 'bayside.sqlite') });
 const db = new DatabaseSync(process.env.OFFVIEW_ASIDE_DB);
-db.exec('CREATE TABLE bayside_events(session TEXT, seq INTEGER, at INTEGER, kind TEXT, body TEXT, PRIMARY KEY(session,seq))');
+db.exec('PRAGMA journal_mode=WAL; CREATE TABLE bayside_events(session TEXT, seq INTEGER, at INTEGER, kind TEXT, body TEXT, PRIMARY KEY(session,seq))');
 const insert = db.prepare('INSERT INTO bayside_events VALUES (?,?,?,?,?)');
 const task = 'ferryTask';
 let seq = 0;

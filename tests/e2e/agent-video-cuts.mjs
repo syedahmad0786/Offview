@@ -1,10 +1,12 @@
 // Agent video cuts from the agent page with Studio hidden, on a six-minute, three-tab agent task with
-// background tabs, long waits and few actions:
+// background tabs, long waits and few actions (the shape of a real 6:20 task that exported 75 s):
 //   - video.export&cut=full&zoom=false gives a six-minute file (within one frame) and says nothing was left out;
-//   - video.export with no cut gives the walkthrough (Offview's cut, regression): the waits while the pages load play
+//   - video.export with no cut gives the walkthrough (Offview's cut): the waits while the pages load play
 //     faster, under half a minute is left out (all but the last two minutes of the longest wait), and the result
 //     says so and how to get every moment in real time.
 // Usage: node tests/e2e/agent-video-cuts.mjs   (starts its own Xvfb + openbox, like the other agent video suites)
+import { workerURL } from './worker-url.mjs';
+import { CLOSING_HOLD_MS } from '../../extension/core/recording-end.js';
 import assert from 'node:assert/strict';
 import { cp, mkdtemp, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
@@ -27,7 +29,7 @@ let ctx;
 try {
   await cp(process.env.ABX_EXT || path.join(root, 'extension'), extension, { recursive: true });
   ctx = await nativeBrowser(path.join(dir, 'profile'), extension, dir);
-  await poll(async () => (await ctx.targets()).some((t) => t.url === pageUrl('sw.js')), 'extension service worker');
+  await poll(async () => (await ctx.targets()).some((t) => t.url === workerURL), 'extension service worker');
   const settings = await ctx.page(pageUrl('settings.html#agent'));
   await wait(settings, () => !!document.querySelector('#agent-on'), 'agent consent toggle');
   await settings.evaluate(async (dump) => {
@@ -66,8 +68,10 @@ try {
   assert.equal(full.r.cut, 'full', JSON.stringify(full.r));
   assert.equal(full.r.recordingMs, seconds * 1000);
   assert.equal(full.r.leftOutMs, 0);
-  assert.ok(Math.abs(full.f.nb_frames - seconds * fps) <= 1, `${full.f.nb_frames} frames for ${seconds} s`);
-  assert.ok(Math.abs(full.f.duration * 1000 - seconds * 1000) <= 1000 / fps, `${full.f.duration} s for ${seconds} s`);
+  // the video goes on for the moment its last picture is held; the recording is no longer for it
+  const played = seconds + CLOSING_HOLD_MS / 1000;
+  assert.ok(Math.abs(full.f.nb_frames - played * fps) <= 1, `${full.f.nb_frames} frames for ${seconds} s`);
+  assert.ok(Math.abs(full.f.duration * 1000 - played * 1000) <= 1000 / fps, `${full.f.duration} s for ${seconds} s`);
   assert.equal(full.r.videoMs, Math.round(full.r.frames * 1000 / fps));
   assert.match(full.r.lengthNote, /^Full recording: \d+:\d\d of video from \d+:\d\d of recording\. Nothing was left out\.$/);
   console.log(`agent full cut: ${full.f.nb_frames} frames, ${full.f.duration.toFixed(3)} s for a ${seconds} s recording (surface ${full.r.surface}, ${(full.ms / 1000).toFixed(0)} s to render); "${full.r.lengthNote}"`);

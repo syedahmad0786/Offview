@@ -69,7 +69,7 @@ test('generic: host + short path, no query, no ids', () => {
   assert.equal(L('https://example.com/docs/guide/intro?q=secret#x'), 'Went to example.com/docs/guide');
   assert.equal(L('https://shop.example.com/orders/123456/items'), 'Went to shop.example.com/orders');
   assert.equal(L('https://x.io/u/3f2a9c1e-4b5d-4e6f-8a7b-9c0d1e2f3a4b'), 'Went to x.io/u');
-  assert.equal(L('https://x.io/people/tovan@example.com'), 'Went to x.io/people');
+  assert.equal(L('https://x.io/people/ahmad@example.com'), 'Went to x.io/people');
   assert.ok(L('https://averyveryveryverylonghostname.example.com/section-name/another-long-section').length <= 'Went to '.length + 40);
   assert.equal(L('https://app.example.com/#/contacts/12345'), 'Went to app.example.com#contacts');
   assert.equal(L('https://app.example.com/home#!/settings'), 'Went to app.example.com/home#settings');

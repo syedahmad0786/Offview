@@ -108,7 +108,8 @@ function observeDecoder() {
 function measure(file, at) {
   const args = ['-v', 'error', '-ss', String(at / 1000), '-i', file, '-frames:v', '1'];
   if (out) execFileSync('ffmpeg', [...args, '-y', path.join(out, `${at}.png`)]);
-  const rgb = execFileSync('ffmpeg', [...args, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 4 << 20 });
+  // a video is 1920x1080; the places below are in the painter's 1280x720 layout, so the frame is read at that size
+  const rgb = execFileSync('ffmpeg', [...args, '-vf', 'scale=1280:720', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 4 << 20 });
   assert.equal(rgb.length, 1280 * 720 * 3);
   let letters = 0, mask = 0, focus = 0, menu = 0, exposed = 0;
   for (let y = 110; y < 670; y++) for (let x = 200; x < 1080; x++) {

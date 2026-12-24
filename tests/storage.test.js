@@ -85,9 +85,9 @@ test('on-disk estimate: compressed payload plus per-record overhead; cleanup cou
   assert.equal(diskBytes(null), 0);
 });
 
-test('F9: sizes follow the real backend: estimate() usage apportioned across recordings', async () => {
+test('sizes follow the real backend: estimate() usage apportioned across recordings', async () => {
   const { diskScale, diskBytes } = await import('../extension/core/storage.js');
-  // Aside round 1: cards summed to 30 MB on the SQLite model, the LevelDB+blob folder held 39.7 MB
+  // Cards summed to 30 MB on the SQLite model, the LevelDB+blob folder held 39.7 MB
   const k = diskScale(39.7 * MB, 30 * MB);
   assert.ok(Math.abs(k - 39.7 / 30) < 1e-9);
   const a = { bytesStored: 14 * MB }, b = { bytesStored: 16 * MB };

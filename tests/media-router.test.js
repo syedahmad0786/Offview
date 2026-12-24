@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { createRouter } from '../extension/agent/router.js';
 import { MEDIA_LIMITS } from '../extension/agent/media-protocol.js';
 import { buildReplayOverview } from '../extension/core/session.js';
+import { neutralFileBase } from '../extension/core/format.js';
 import { buildMediaTimeline } from '../extension/core/media-timeline.js';
 import { fakeDeps } from './agent-fakes.mjs';
 import { toRequest } from '../agent/offview.mjs';
@@ -88,6 +89,28 @@ function setup({ bridge = true, consent = { allowFrames: true, allowEdit: true }
 }
 const code = (res) => (res.ok ? 'ok' : res.error.code);
 const GOOD_EDIT = { offviewEdit: 1, segments: [{ from: 0, to: 20000, lane: 1 }, { scene: 2 }] };
+
+test('a 32:14.013 personal page replay becomes consecutive full-speed parts, not an over-limit job', async () => {
+  const { media, r, db, call } = setup();
+  const s = db.sessions.get('mine');
+  s.endedAt = s.startedAt + 1934013;
+  const batch = { results: [], since: 0 };
+  const clips = [];
+  const render = media.render;
+  media.render = async spec => {
+    assert.equal(spec.ownerRender, true);
+    assert.equal(spec.download, undefined);
+    assert.equal(spec.compiled.chat.length, 0);
+    clips.push(...spec.compiled.items);
+    return { ...await render(spec), status: 'done' };
+  };
+  await r.person.ownerRender(s, batch);
+  assert.deepEqual(batch.results.map(x => x.range), [{ from: 0, to: 1800000 }, { from: 1800000, to: 1934013 }]);
+  assert.equal(clips[0].from, 0);
+  assert.equal(clips.at(-1).to, 1934013);
+  assert.ok(clips.every(x => x.speed === 1));
+  for (const { jobId } of batch.results) assert.equal((await call('media.job', { ...A, jobId })).error.code, 'not_found');
+});
 
 test('ownership: a keyed caller reaches its own recording by id and as latest', async () => {
   const { call, calls } = setup();
@@ -302,8 +325,8 @@ test('edit.save: an invalid edit is bad_request naming the first errors; dryRun 
 
 test('edit.save: versions count up, agent text is redacted, and the 51st version is a conflict', async () => {
   const { call, edits } = setup();
-  const edit = { ...GOOD_EDIT, title: { text: 'Mail for sara.ahmed@northwind.test', subtitle: 'call +92 300 1234567' }, segments: [...GOOD_EDIT.segments, { card: { title: 'Then jane@corp.test', text: 'Sara at Northwind' } }], captions: { items: [{ at: 1500, ms: 2500, text: 'Reply to sara.ahmed@northwind.test' }] } };
-  const one = await call('edit.save', { ...A, id: 'mine', edit, label: 'Cut for sara.ahmed@northwind.test' });
+  const edit = { ...GOOD_EDIT, title: { text: 'Mail for sara.ahmed@northwind.io', subtitle: 'call +92 300 1234567' }, segments: [...GOOD_EDIT.segments, { card: { title: 'Then jane@corp.com', text: 'Sara at Northwind' } }], captions: { items: [{ at: 1500, ms: 2500, text: 'Reply to sara.ahmed@northwind.io' }] } };
+  const one = await call('edit.save', { ...A, id: 'mine', edit, label: 'Cut for sara.ahmed@northwind.io' });
   assert.equal(one.ok, true, JSON.stringify(one.error));
   assert.equal(one.result.saved, true);
   assert.equal(one.result.version, 1);
@@ -315,7 +338,7 @@ test('edit.save: versions count up, agent text is redacted, and the 51st version
   assert.match(row.edit.title.text, /\[email\]/);
   assert.ok(!row.edit.title.subtitle.includes('1234567'));
   const card = row.edit.segments.find((s) => s.card).card;
-  assert.ok(!card.title.includes('jane@corp.test'));
+  assert.ok(!card.title.includes('jane@corp.com'));
   assert.ok(!/northwind/i.test(card.text), 'the person\'s blur terms apply too');
   assert.ok(!row.label.includes('sara.ahmed'));
   assert.equal(one.result.label, row.label);
@@ -532,7 +555,7 @@ test('direct: a recording with a conversation gets the panel, with the text the 
   const { call, calls, edits, db } = setup();
   const start = db.sessions.get('mine').startedAt;
   const chat = (at, role, intent, text) => db.steps.get('mine').push({ sessionId: 'mine', tabId: 0, ts: start + at, kind: 'chat', role, ...(intent ? { intent } : {}), text, verb: role === 'person' ? 'Person' : 'Agent', label: '', url: '', title: '', src: 'post', mid: 'm' + at });
-  chat(200, 'person', 'instruction', 'Add the contact sara.ahmed@northwind.test and tell me when it is done. I will be away, so keep working.');
+  chat(200, 'person', 'instruction', 'Add the contact sara.ahmed@northwind.io and tell me when it is done. I will be away, so keep working.');
   chat(900, 'agent', 'plan', 'Open the contacts, add her, confirm.');
   const res = await call('media.direct', { ...A, id: 'mine' });
   assert.equal(res.ok, true, JSON.stringify(res.error));
@@ -557,7 +580,7 @@ test('direct: a recording with a conversation gets the panel, with the text the 
 
 test('direct with a direction: needs "Agents can edit", keeps the rules, redacts what the agent writes', async () => {
   const { call, calls, edits, state } = setup();
-  const direction = { offviewDirection: 1, title: 'Add jane@corp.test as a contact', sequence: ['b2', { card: { title: 'Then the mail', text: 'to jane@corp.test' } }, { beat: 'b1', caption: 'Send to jane@corp.test' }] };
+  const direction = { offviewDirection: 1, title: 'Add jane@corp.com as a contact', sequence: ['b2', { card: { title: 'Then the mail', text: 'to jane@corp.com' } }, { beat: 'b1', caption: 'Send to jane@corp.com' }] };
   const dry = await call('media.direct', { ...A, id: 'mine', direction, dryRun: true });
   assert.equal(dry.ok, true, JSON.stringify(dry.error));
   assert.deepEqual([dry.result.saved, dry.result.why.length], [false, 3]);
@@ -569,7 +592,7 @@ test('direct with a direction: needs "Agents can edit", keeps the rules, redacts
   const row = edits.rows.get('mine')[0];
   assert.deepEqual(row.by, { agent: 'claude-code', via: 'native', key: 'task-a' });
   assert.equal(row.label, 'Contact first');
-  assert.ok(!JSON.stringify(row.edit).includes('jane@corp.test'), 'titles, cards and captions pass the redaction of notes');
+  assert.ok(!JSON.stringify(row.edit).includes('jane@corp.com'), 'titles, cards and captions pass the redaction of notes');
   assert.deepEqual(row.edit.segments.map((s) => (s.card ? 'card' : s.lane)), [2, 'card', 1]);
   assert.ok(res.result.why.every((w) => w.by === 'agent'));
 
@@ -643,7 +666,7 @@ test('stop with a shared screen uses a caller-owned local download job, never th
   assert.equal((await call('media.job', { ...B, jobId }, asB)).error.code, 'not_found');
   const { result } = await call('media.job', { ...A, jobId });
   assert.equal(result.delivery, 'download');
-  assert.equal(result.video.name, 'Offview-recording-16x9.mp4');
+  assert.equal(result.video.name, neutralFileBase(1000) + '-16x9.mp4');
   assert.ok(result.sop.markdown);
 });
 
@@ -932,15 +955,15 @@ test('Studio, for the person: an agent\'s cut keeps its direction and can be cha
   assert.deepEqual([stale.changeable, stale.track.items.length, stale.track.items[0].why.code], [false, 1, 'open']);
 });
 
-test('the walkthrough skill\'s say lines are the command line\'s own words, and its four rules are in both texts', async () => {
+test('the documented walkthrough\'s say lines are the command line\'s own words, and its four rules are in the text', async () => {
   const { readFileSync } = await import('node:fs');
   assert.deepEqual(toRequest(['say', 'Please order the parts', '--role', 'person', '--kind', 'instruction', '--at', '2026-12-11T10:00:00Z']).args, { text: 'Please order the parts', role: 'person', kind: 'instruction', at: '2026-12-11T10:00:00Z' });
   assert.deepEqual(toRequest(['say', 'I will open the shop first', '--kind', 'plan']).args, { text: 'I will open the shop first', kind: 'plan' });
   assert.deepEqual(toRequest(['say', 'The order is placed', '--kind', 'result']).args, { text: 'The order is placed', kind: 'result' });
   assert.deepEqual(coerceArgs('say', { text: 'Please order the parts', role: 'person', kind: 'instruction', sessionKey: 'k' }), { text: 'Please order the parts', role: 'person', kind: 'instruction', sessionKey: 'k' });
-  for (const file of ['../agent/skills/offview-walkthrough/SKILL.md', '../docs/AGENT-CONTROL.md']) {
+  for (const file of ['../docs/AGENT-CONTROL.md']) {
     const text = readFileSync(new URL(file, import.meta.url), 'utf8').replace(/\s+/g, ' ');
-    // regression, from the first live Aside run: the plan was also sent as a reply, and a tab stayed open
+    // The plan was also sent as a reply, and a tab stayed open
     for (const rule of [/The plan is that one message\. Do not post the same text again as a reply/, /Post each later reply you give the person/,
       /Only after step [67] .{0,90}, close every tab you opened for this task/, /Never close a tab the person had open/]) assert.match(text, rule, file);
     assert.ok(text.indexOf('close every tab you opened') > text.indexOf('export=walkthrough') || text.indexOf('close every tab you opened') > text.indexOf('--export walkthrough'), file + ': closing the tabs comes after the stop');
@@ -1018,6 +1041,58 @@ test('hidden conversation text: any edit that repeats the words is hidden at sav
   const after = (await call('edit.get', { ...A, id: 'mine', version: 2 })).result.edit;
   assert.equal(after.title.text, '[hidden]');
   assert.equal(after.segments[0].card.text, '[hidden]');
+});
+
+test('the film Studio makes for an agent has the cut of the agent\'s own walkthrough, not the person\'s with its closing hold', async () => {
+  const { r, db, media, call } = setup(), s = db.sessions.get('mine'), { timeline } = media, asked = [];
+  media.timeline = async (session, owner, signal, pageOnly, plain, fps, covered) => {
+    asked.push([!!owner.person, pageOnly, covered]);
+    const raw = await timeline(session, owner, signal);
+    return owner.person && pageOnly ? { ...raw, lanes: raw.lanes.map(l => ({ ...l, firstPageMs: (l.firstPageMs || 0) + 700 })) } : raw;
+  };
+  const film = await r.person.walkthrough(s, { agentFilm: true }), again = await r.person.walkthrough(s, { recorded: true });
+  assert.deepEqual(asked, [[false, false, false], [true, true, true]]);
+  const own = (await call('media.direct', { ...A, id: 'mine', dryRun: true })).result;
+  assert.deepEqual([film.ok, film.frames, film.durationMs], [true, own.output.frames, own.output.durationMs]);
+  assert.ok(again.ok);
+});
+
+test('Studio, for the person: with the conversation hidden, a tab ticked by hand does not bring its words back', async () => {
+  const { r, db } = setup();
+  const s = db.sessions.get('mine'), ask = 'Please book the table at the river for Thursday at nine';
+  db.steps.get('mine').push({ sessionId: 'mine', tabId: 0, ts: s.startedAt + 100, kind: 'chat', src: 'post', role: 'person', intent: 'instruction', text: ask });
+  Object.assign(s, { name: ask, autoName: false });
+  const words = async (options) => JSON.stringify((await r.person.walkthrough(s, options)).story);
+  assert.match(await words({}), /Thursday at nine/, 'the film opens on the name');
+  s.chatHidden = true;
+  for (const options of [{}, { keep: [12] }, { keep: [11, 12] }]) {
+    const said = await words(options);
+    assert.ok(said.includes('[hidden]') && !/Thursday/.test(said), JSON.stringify(options) + ' ' + said.slice(0, 300));
+  }
+});
+
+test('Studio, for the person: with more tabs than one walkthrough has room for, a tab left out is never shown and never named', async () => {
+  const { r, db } = setup();
+  const s = db.sessions.get('mine'), tab = db.tabs.get('mine').find((t) => t.tabId === 11), pages = [];
+  s.endedAt = s.startedAt + 60000;
+  for (let n = 0; n < 40; n++) {
+    db.tabs.get('mine').push({ ...tab, tabId: 100 + n, url: `https://part${n}.example/`, title: 'Part ' + n });
+    pages.push({ tabId: 100 + n, t0: s.startedAt + 100, t1: s.endedAt, firstFull: s.startedAt + 101 });
+    for (let k = 0; k < 5; k++) db.steps.get('mine').push({ sessionId: 'mine', tabId: 100 + n, ts: s.startedAt + 1000 + k * 11000 + n * 250, kind: 'click', label: 'Clicked "Next"', verb: 'Clicked', target: 'Next', context: '', url: '', title: '' });
+  }
+  db.morePages = new Map([['mine', pages]]);
+  const shown = (w) => new Set(w.story.items.filter((x) => x.kind === 'clip').map((x) => w.story.lanes.find((l) => l.lane === x.lane).tabId));
+  const all = await r.person.walkthrough(s, {});
+  assert.ok(all.ok && all.durationMs <= 60000, JSON.stringify(all).slice(0, 200));
+  assert.ok(shown(all).size < 40, 'not every tab fits');
+  for (const count of [1, 8, 20]) {
+    const without = Array.from({ length: 40 }, (_, n) => 100 + n).filter((id) => !shown(all).has(id)).slice(0, count);
+    for (const id of shown(all)) if (without.length < count && id >= 100) without.push(id);
+    const w = await r.person.walkthrough(s, { hidden: without });
+    assert.deepEqual(without.filter((id) => shown(w).has(id)), [], count + ' left out');
+    const cards = w.story.items.filter((x) => x.kind === 'card').map((x) => x.title + ' ' + x.text).join(' | ');
+    if (/more tab/.test(cards)) for (const id of without) assert.ok(!new RegExp(`part${id - 100}\\.example`).test(cards), cards);
+  }
 });
 
 test('Studio, for the person: the walkthrough as Studio\'s export plays it; a hidden tab is never shown, a tab ticked by hand is put back', async () => {

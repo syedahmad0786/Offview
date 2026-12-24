@@ -3,6 +3,8 @@
 // opened in Studio (its id is only ever used for the link, never shown). Names are shortened and quoted here;
 // the caller escapes and may pass clean() to redact names (emails, keys) before they are shortened.
 
+import { UNFINISHED, leftUnfinished } from './password-cleaning.js';
+
 export const NAME_MAX = 40;
 const LIST_MAX = 3;
 
@@ -148,5 +150,6 @@ export function recordingMarks(s, opts = {}) {
     const t = s.interrupted?.keptUntil || s.endedAt;
     out.push({ kind: 'interrupted', label: 'Interrupted', detail: keptUntilText(t, opts) });
   }
+  if (leftUnfinished(s)) out.push({ kind: 'cleaning', label: 'May show a password', detail: UNFINISHED });
   return out;
 }

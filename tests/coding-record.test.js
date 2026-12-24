@@ -89,6 +89,19 @@ test('Codex: a direct MCP call still needs its ID, and late read classification 
 });
 
 for (const kind of ['claude', 'codex']) {
+  test(`${kind}: log messages keep whitespace and mark over-limit answers`, async t => {
+    const env = await setup(t);
+    const text = '    code\r\n\n\n\tmore  \n' + 'x'.repeat(5000);
+    const rows = JSON.parse(JSON.stringify(fixtureLog(kind, started), (_, v) =>
+      v === prompt ? text : v === finalText ? 'y'.repeat(100001) : v));
+    await writeLog(env, kind, rows);
+    const res = await readCodingSession({ ...request, kind }, env);
+    const messages = asideRows(res.messages);
+    assert.equal(messages[0].text, text);
+    assert.equal(messages.at(-1).text.length, 100000);
+    assert.ok(messages.at(-1).text.endsWith('… [cut]'));
+  });
+
   for (const cli of [false, true]) test(`${kind} ${cli ? 'CLI' : 'MCP'}: matched recording, facts and guide, no tool payloads`, async t => {
     const env = await setup(t);
     const file = await writeLog(env, kind, fixtureLog(kind, started, { cli, late: 900 }));
@@ -160,5 +173,99 @@ for (const kind of ['claude', 'codex']) {
     const r = await readCodingSession({ ...request, kind, tailTo: to + 2000 }, env);
     assert.equal(r.done, true);
     assert.deepEqual(r.messages, []);
+  });
+}
+
+// The start as agents really run it: part of a longer command, or in a script, with its answer sent elsewhere.
+const agentStart = { id: started.sessionId, browser: 'agent', recording: true, address: 'ws://127.0.0.1:41000/' + 'b'.repeat(64), chat: { note: 'Read at Stop { }' } };
+function chained(kind, command, output = JSON.stringify(agentStart, null, 2), change = () => {}) {
+  const rows = fixtureLog(kind, started, { cli: true });
+  for (const r of rows) {
+    const p = r.message?.content?.[0];
+    if (p?.id === startId) p.input.command = command;
+    if (p?.tool_use_id === startId) p.content = output;
+    if (r.payload?.call_id !== startId) continue;
+    if (r.payload.type === 'function_call') r.payload.arguments = JSON.stringify({ cmd: command });
+    else r.payload.output = 'Chunk ID: x\nWall time: 0.1 seconds\nProcess exited with code 0\nOutput:\n' + output;
+  }
+  change(rows);
+  return rows;
+}
+const STARTS = ["cd /x && offview start 'Fix it'", "cd '/a b'; offview start \"Fix (a) b\" 2>&1 | tee start.txt", "FOO=1 BAR='a b' offview start Fix", 'npx -y offview@1.1.0 start Fix && npm test',
+  '/usr/local/bin/node --no-warnings /opt/x/offview.mjs start Fix', "set -e\ncd /work\noffview start \\\n  'Fix it' --video on\nnpm run build", "bash -lc 'cd /x && offview start Fix'", 'OUT=$(offview start Fix); echo "$OUT"',
+  'cd C:\\x && node C:\\y\\offview.mjs start Fix', 'if ! offview start Fix; then exit 1; fi', `OFFVIEW_SESSION_KEY=${key} offview start Fix && echo ok`];
+const NO_STARTS = ["grep 'offview start' log.txt", 'echo "offview start" && ls', 'cat offview/start', 'cd /x && offview status', "git commit -m 'offview start'", `cd /x && offview start Fix --session-key another`];
+
+for (const kind of ['claude', 'codex']) {
+  const read = (env, more) => readCodingSession({ ...request, kind, ...more }, env);
+  const opening = r => [r.ok, r.messages.find(m => m.opening)?.text, r.messages.some(m => m.text === finalText)];
+
+  test(`${kind}: a start inside a longer command is found by its answer, also when the session is not known`, async t => {
+    const env = await setup(t);
+    for (const command of STARTS) {
+      await writeLog(env, kind, chained(kind, command, 'warming up { }\n' + JSON.stringify(agentStart, null, 2) + '\n> build\n{"done":true}'));
+      const r = await read(env);
+      assert.deepEqual(opening(r), [true, prompt, true], command);
+      assert.doesNotMatch(JSON.stringify(r), /b{64}|warming up/, 'nothing of the start is in the chat');
+    }
+    for (const command of NO_STARTS) {
+      await writeLog(env, kind, chained(kind, command));
+      assert.equal((await read(env)).code, 'unlinked', command);
+    }
+    await writeLog(env, kind, chained(kind, STARTS[0]));
+    await writeLog(env, kind, chained(kind, STARTS[0]).map(r => ({ ...r, ...(r.sessionId && { sessionId: otherThread }), ...(r.type === 'session_meta' && { payload: { ...r.payload, id: otherThread } }) })), otherThread);
+    assert.equal((await read(env)).code, 'ambiguous', 'two that fit are none');
+  });
+
+  test(`${kind}: a start whose answer is not in the log needs its own session and a command running at that moment`, async t => {
+    const env = await setup(t), log = callToken(thread);
+    for (const [command, output] of [['cd /x && offview start Fix > start.json', ''], ['offview start Fix | jq -r .address', agentStart.address], ['./record.sh', 'started']]) {
+      await writeLog(env, kind, chained(kind, command, output));
+      const r = await read(env, { log });
+      assert.deepEqual(opening(r), [true, prompt, true], command);
+      assert.equal(r.log, log);
+      assert.doesNotMatch(JSON.stringify(r), /b{64}|started/);
+      assert.equal((await read(env)).code, 'unlinked', 'not without the session: ' + command);
+      assert.equal((await read(env, { log: callToken(otherThread) })).ok, false, 'never from another one: ' + command);
+    }
+    for (const command of ['grok -p "Use offview start for this"', 'cd /x && npx codex exec "Record it"']) {
+      await writeLog(env, kind, chained(kind, command, 'done'));
+      assert.equal((await read(env, { log })).code, 'unlinked', 'another agent inherits the session ID, and its recording is not this chat: ' + command);
+    }
+    const own = (command, output, ms = -60000) => rows => {   // a command of this session a minute before
+      const [call, result] = chained(kind, command, output).filter(r => r.message?.content?.[0]?.id === startId || r.message?.content?.[0]?.tool_use_id === startId || r.payload?.call_id === startId)
+        .map(r => JSON.parse(JSON.stringify(r).replaceAll(startId, 'earlier').replaceAll('row--10', 'row-earlier')));
+      call.timestamp = new Date(from + ms).toISOString();
+      result.timestamp = new Date(from + ms + 2000).toISOString();
+      if (call.uuid) call.uuid = 'row-earlier';
+      rows.splice(rows.findIndex(r => Date.parse(r.timestamp) >= from - 500) + 1, 0, call, result);
+    };
+    for (const [first, output] of [['offview start Mine > a.json', ''], ['offview start Mine', 'offview: no browser']]) for (const command of ['grok -p "record it"', 'claude -p "record it"', null]) {
+      const rows = chained(kind, command || 'true', 'done', own(first, output));
+      await writeLog(env, kind, command ? rows : rows.filter(r => !JSON.stringify(r).includes(startId)));
+      assert.equal((await read(env, { log })).code, 'unlinked', `an earlier start does not claim it: ${first}, then ${command}`);
+    }
+    for (const [first, output, more] of [['grok -p "record it" &', ''], ['nohup claude -p "record it" > out.txt', ''], ['codex exec "record it"', 'Process running with session ID 7'], ...(kind === 'claude' ? [['grok -p "record it"', 'Command running in background with ID: b1', { run_in_background: true }]] : [])]) {
+      const rows = chained(kind, 'npm test', 'ok', own(first, output));
+      if (more) Object.assign(rows.find(r => r.message?.content?.[0]?.id === 'earlier').message.content[0].input, more);
+      await writeLog(env, kind, rows);
+      assert.equal((await read(env, { log })).code, 'unlinked', 'another agent in the background: ' + first);
+    }
+    await writeLog(env, kind, chained(kind, 'cd ~/codex-tools && bash .claude/skills/shop/record.sh', 'started'));
+    assert.equal((await read(env, { log })).ok, true, 'a folder with an agent’s name is no agent');
+    const token = 'c'.repeat(64);
+    for (const command of ['offview start Fix | jq -r .token', './record.sh']) {
+      await writeLog(env, kind, JSON.parse(JSON.stringify(chained(kind, command, token)).replaceAll(terminalOut, 'The token is ' + token)));
+      const r = await read(env, { log });
+      assert.ok(r.ok && r.messages.some(m => /The token is/.test(m.text)));
+      assert.doesNotMatch(JSON.stringify(r), /c{64}/, 'a token repeated later is hidden, though the answer was cut to it: ' + command);
+    }
+    const at = r => Date.parse(r.timestamp), quiet = rows => rows.splice(0, rows.length, ...rows.filter(r => at(r) < from - 10 || at(r) > from + 5));
+    await writeLog(env, kind, chained(kind, './record.sh', 'started', quiet));
+    assert.equal((await read(env, { log })).code, 'unlinked', 'a session that was doing nothing then is not it');
+    await writeLog(env, kind, chained(kind, 'offview start Fix &', 'in the background', rows => { for (const r of rows) if (at(r) === from + 5) r.timestamp = new Date(from - 5).toISOString(); }));
+    assert.deepEqual(opening(await read(env, { log })), [true, prompt, true], 'a start in the background');
+    await writeLog(env, kind, chained(kind, STARTS[0], JSON.stringify({ ...agentStart, id: 's' + (from - 9000) })));
+    assert.equal((await read(env, { log })).code, 'unlinked', 'the answer names another recording');
   });
 }

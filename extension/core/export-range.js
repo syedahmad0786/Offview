@@ -2,13 +2,14 @@ import { get, loadReplayIndex, loadReplayWindow, openDB } from '../db.js';
 import { REPLAY_WINDOW_MS } from './replay-window.js';
 import { buildReplayStage } from './session.js';
 import { selectVideoModel } from './export-scenes.js';
+import { sameRecording } from './video-spool-files.js';
 
 export async function openRangeSource(overview, expected, signal) {
   const db = await openDB();
   const close = () => db.close();
   const check = async () => {
     const session = await get(db, 'sessions', overview.session.id);
-    if (!session || session.sourceRevision !== expected) throw new Error('This recording changed. Reopen it before exporting.');
+    if (!session || !sameRecording(session, expected)) throw new Error('This recording changed. Reopen it before exporting.');
     return session;
   };
   try {

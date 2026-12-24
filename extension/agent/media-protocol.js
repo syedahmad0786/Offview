@@ -96,6 +96,8 @@ export const MEDIA_COMMANDS = Object.freeze([
       fps: { type: 'integer', enum: [15, 30], description: 'Frames per second. Default 15.' },
       sop: { type: 'boolean', description: 'Include the guide (the report for your own automatic walkthrough). Use the returned sop path or inline Markdown. Default true.' },
       label: { type: 'string', minLength: 1, maxLength: 120, description: 'Name of the saved version in Studio. Default "Walkthrough".' },
+      unblurred: { type: 'boolean', description: 'true: names, emails and amounts stay readable, also when the person switched blur on; what they hid by hand stays hidden. Only for export jobs in the agents\' own library; ignored elsewhere.' },
+      blurred: { type: 'boolean', description: 'false: names, emails and amounts stay readable unless the person switched blur on for this recording. Only for export jobs in the agents\' own library; ignored elsewhere. Default: covered.' },
       dryRun: { type: 'boolean', description: 'Check the direction and describe the cut (clips, reasons, length) without saving or rendering.' } }),
     clientArgs: { wait: { type: 'boolean', description: 'Wait locally (polling media.job) until the render ends, for up to 40 minutes. Cancelling the wait does not cancel the job.' } },
   },

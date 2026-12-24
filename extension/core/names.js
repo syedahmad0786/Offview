@@ -2,6 +2,8 @@
 // same rules Studio's Blur applies while replaying (stage/blur.js person, avatar and profile-link rules plus the
 // detectors' name matches in text). Shared by Studio's Copy SOP and SOP export and by the agent's step log and
 // SOP, so both hide the same names. Pure: takes the detector module as an argument.
+import { inlineContext } from './inline-text.js';
+
 const PERSON_TEXT_MAX = 120;
 const ACCOUNT = /account|signed in|logged in|profile/i;
 const ACCOUNT_LABEL = /(?:^|\s)(?:account|profile|(?:signed|logged) in(?: as)?)(?:\s*:\s*|\s+)/i;
@@ -41,7 +43,7 @@ export function markedContact(D, site, text, adjacent) {
   for (const direction of [-1, 1]) {
     const detail = adjacent(direction)?.trim();
     if (!detail || detail.length > PERSON_TEXT_MAX) continue;
-    const matches = D.findSensitive(`${name} ${detail}`);
+    const matches = D.findSensitive(`${name} ${detail}`, { persons: false });
     if (matches.some(m => m.kind === 'name' && m.start === 0 && m.end === name.length)) return true;
   }
   return false;
@@ -62,7 +64,8 @@ export function priorPageNames(tabs, time, D, site) {
 }
 
 function createNameScan(D, site, replay = false) {
-  const knownNames = new Set();
+  const knownNames = new Set(), places = new Set();
+  const seePlaces = (text, title) => { if (D.placesUsed && typeof text === 'string') for (const p of D.placesUsed(text, title)) places.add(p); };
   const selfTexts = [];
   const learn = (raw) => {
     if (!raw) return;
@@ -70,7 +73,7 @@ function createNameScan(D, site, replay = false) {
     if (!name || knownNames.has(name)) return;
     knownNames.add(name);
     const words = name.split(' ');
-    if (words.length >= 2 && words.length <= 3) for (const w of words) if (D.isNameLike(w) && D.wordOk(w, site)) knownNames.add(w);
+    if (words.length >= 2 && words.length <= 3 && !D.isPlaceName?.(name)) for (const w of words) if (D.isNameLike(w) && D.wordOk(w, site)) knownNames.add(w);
   };
   const eff = { names: true, amounts: false, terms: [] };
   function page() {
@@ -81,6 +84,22 @@ function createNameScan(D, site, replay = false) {
       if (parent && /(?:^|\s)name(?:\s|$)/i.test(r.attrs.itemprop)) (parent.nameFields ??= new Set()).add(r.id);
       else parent?.nameFields?.delete(r.id);
     };
+    const unread = new Set();
+    const nav = {
+      parent: r => nodes.get(r.parentId), tag: r => r.type === 3 ? '#text' : r.type === 2 ? r.tag : '', text: r => r.type === 3 ? r.text : textOf(r),
+      sibling: (r, dir) => { const kids = nodes.get(r.parentId)?.kids; return kids && nodes.get(kids[kids.indexOf(r.id) + dir]); },
+    };
+    const readPlaces = () => {
+      for (const id of unread) {
+        const rec = nodes.get(id), parent = nodes.get(rec?.parentId), tag = parent?.tag;
+        if (!rec || (tag !== 'title' && SKIP.has(tag)) || !D.mentionsPlace?.(rec.text)) continue;
+        let title = tag === 'title';
+        for (let p = parent, i = 0; p && i < 4 && !title; p = nodes.get(p.parentId), i++) title = p.tag === 'h1';
+        const { lead, text, tail } = inlineContext(rec, nav);
+        seePlaces(lead + text + tail, title);
+      }
+      unread.clear();
+    };
     const put = (n, parentId, nextId) => {
       if (!n || !Number.isInteger(n.id)) return;
       const rec = { id: n.id, type: n.type, tag: String(n.tagName || '').toLowerCase(), attrs: Object.assign({}, n.attributes || {}), parentId, kids: [], text: n.type === 3 ? String(n.textContent || '') : '' };
@@ -90,6 +109,7 @@ function createNameScan(D, site, replay = false) {
       if (index >= 0) p.kids.splice(index, 0, n.id);
       else if (p) p.kids.push(n.id);
       if (replay && rec.attrs.itemprop) rememberField(rec);
+      if (rec.type === 3) unread.add(rec.id);
       if (!replay || rec.type === 2) dirty.add(n.id);
       for (const c of Array.isArray(n.childNodes) ? n.childNodes : []) put(c, n.id);
     };
@@ -104,6 +124,45 @@ function createNameScan(D, site, replay = false) {
       return out;
     };
     const ancestor = (rec, test) => { for (let p = nodes.get(rec.parentId), i = 0; p && i < 200; p = nodes.get(p.parentId), i++) if (p.type === 2 && test(p)) return true; return false; };
+    const before = (rec) => {
+      const parent = nodes.get(rec?.parentId);
+      if (!parent) return null;
+      for (let i = parent.kids.indexOf(rec.id) - 1; i >= 0; i--) {
+        const n = nodes.get(parent.kids[i]);
+        if (!n || n.type === 5 || n.tag === 'br' || (n.type === 3 && !n.text.trim())) continue;
+        return n;
+      }
+      return null;
+    };
+    const elementKids = (rec) => rec.kids.map((k) => nodes.get(k)).filter((n) => n?.type === 2);
+    // the label a text node is shown with: the node before it, the element before its parent, or its table header
+    const labelsOf = (rec) => {
+      for (let p = nodes.get(rec.parentId), i = 0; p && i < 4; p = nodes.get(p.parentId), i++) {
+        if (p.tag === 'thead') return [];
+        if (p.tag !== 'th' || /^row/i.test(String(p.attrs.scope || ''))) continue;
+        // a th scoped to its column or in a table's first row is a column heading; a th lower down holds a value
+        const row = nodes.get(p.parentId), section = row && nodes.get(row.parentId);
+        const first = (r) => r && !before(r);
+        if (/^col/i.test(String(p.attrs.scope || '')) || (first(row) && (section?.tag === 'table' || first(section)))) return [];
+      }
+      const prev = before(rec);
+      if (prev) return [textOf(prev)];
+      const parent = nodes.get(rec.parentId), out = [];
+      const prior = parent && before(parent);
+      if (prior) out.push(textOf(prior));
+      let cell = parent;
+      for (let i = 0; cell && i < 4 && cell.tag !== 'td' && cell.tag !== 'th'; i++) cell = nodes.get(cell.parentId);
+      const row = cell && nodes.get(cell.parentId);
+      let table = row;
+      for (let i = 0; table && i < 3 && table.tag !== 'table'; i++) table = nodes.get(table.parentId);
+      const head = table && elementKids(table).find((n) => n.tag === 'thead');
+      // the heading row: the thead's first row, else a first row made only of th cells (with or without a tbody)
+      const firstRow = table && (elementKids(table).find((n) => n.tag === 'tr') || elementKids(elementKids(table).find((n) => n.tag === 'tbody') || { kids: [] }).find((n) => n.tag === 'tr'));
+      const bare = !head && firstRow && firstRow !== row && elementKids(firstRow).length && elementKids(firstRow).every((n) => n.tag === 'th') ? firstRow : null;
+      const top = head ? elementKids(head).find((n) => n.tag === 'tr') : bare;
+      if (top && row) out.push(textOf(elementKids(top)[elementKids(row).indexOf(cell)]));
+      return out;
+    };
     const excluded = r => r.attrs.itemtype != null || r.tag === 'button' || r.tag === 'select' || r.attrs.role === 'button' || SKIP.has(r.tag);
     function contacts(parent) {
       for (const id of parent.nameFields) {
@@ -133,12 +192,21 @@ function createNameScan(D, site, replay = false) {
           if (!text || text.length < 3) continue;
           const matches = D.findSensitive(text.slice(0, D.MAX_SCAN || 10000), eff);
           for (const m of matches) if (m.kind === 'name') learn(text.slice(m.start, m.end));
+          if (!matches.some((m) => m.kind === 'name') && D.labelledName && text.length <= 80) {
+            for (const label of labelsOf(r)) { const name = D.labelledName(label, text); if (name) { learn(name); break; } }
+          }
           if (matches.some((m) => m.kind === 'email') && /(?:signed|logged) in as/i.test(text)) selfTexts.push(text);
           continue;
         }
         if (r.type !== 2) continue;
         if (r.nameFields?.size) contacts(r);
         const a = r.attrs;
+        if (D.avatarLabelName) for (const label of [a['aria-label'], a.title, a.alt]) learn(D.avatarLabelName(label));
+        if (D.PERSON_CLASS && typeof a.class === 'string' && D.PERSON_CLASS.test(a.class) && !r.kids.some((k) => nodes.get(k)?.type === 2) &&
+          !excluded(r) && !ancestor(r, excluded)) {
+          const text = textOf(r).trim();
+          if (text.length <= 60 && D.studioName(text)) learn(text);
+        }
         for (const label of [a['aria-label'], a.title]) {
           if (typeof label === 'string' && label.indexOf('@') > 0 && ACCOUNT.test(label)) selfTexts.push(label);
         }
@@ -175,7 +243,7 @@ function createNameScan(D, site, replay = false) {
     function event(e) {
       const d = e && e.data;
       if (!d) return;
-      if (e.type === 2) { evaluate(); nodes.clear(); put(d.node, null); }
+      if (e.type === 2) { evaluate(); nodes.clear(); put(d.node, null); readPlaces(); }
       else if (e.type === 3 && d.source === 0) {
         for (const t of d.texts || []) touch(t.id);
         for (const at of d.attributes || []) touch(at.id);
@@ -189,7 +257,7 @@ function createNameScan(D, site, replay = false) {
           drop(rm.id);
         }
         for (const add of d.adds || []) { put(add.node, add.parentId, add.nextId); touch(add.parentId); }
-        for (const t of d.texts || []) { const r = nodes.get(t.id); if (r) { r.text = String(t.value || ''); touch(t.id); } }
+        for (const t of d.texts || []) { const r = nodes.get(t.id); if (r) { r.text = String(t.value || ''); unread.add(r.id); touch(t.id); } }
         for (const at of d.attributes || []) {
           const r = nodes.get(at.id);
           if (!r) continue;
@@ -197,6 +265,7 @@ function createNameScan(D, site, replay = false) {
           if (replay && 'itemprop' in (at.attributes || {})) rememberField(r);
           touch(at.id);
         }
+        readPlaces();
       }
     }
     return { event, finish: evaluate };
@@ -205,6 +274,7 @@ function createNameScan(D, site, replay = false) {
     for (const label of new Set(selfTexts)) for (const name of accountDisplayNames(label, D)) knownNames.add(name);
     // click-to-blur text the person picked in Studio (session.blurNodes), as Studio adds it
     for (const b of session?.blurNodes || []) { const t = String((b && b.text) || '').trim(); if (t && t.length <= 60) knownNames.add(t); }
+    if (D.placeMarks) for (const mark of D.placeMarks(places, knownNames)) knownNames.add(mark);
     const self = new Set(D.selfIdentifiers ? D.selfIdentifiers(selfTexts) : []);
     return { knownNames, self };
   }

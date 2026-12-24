@@ -6,7 +6,7 @@ import { openScreenDB } from './store.js';
 
 let dbP = null;
 export function screenDB() {
-  if (!dbP) { dbP = openScreenDB(); dbP.catch(() => { dbP = null; }); }
+  if (!dbP) { dbP = openScreenDB(() => { dbP = null; }); dbP.catch(() => { dbP = null; }); }
   return dbP;
 }
 

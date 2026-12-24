@@ -40,6 +40,7 @@ export function createUndoStack({ limit = 50 } = {}) {
   };
 }
 
+const STEP_MS = 250;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // A toast with one action ("Undo") and its key hint. It stays while hovered or focused and closes after ms
@@ -51,23 +52,46 @@ export function actionToast(host, { text, ic = 'check', action = 'Undo', keys = 
     '<button type="button" class="toast-act">' + esc(action) +
     (keys.length ? '<span class="toast-keys" aria-hidden="true">' + keys.map((k) => '<kbd>' + esc(k) + '</kbd>').join('') + '</span>' : '') + '</button>';
   host.appendChild(el);
-  let timer = 0, left = ms, since = 0, closed = false;
+  let timer = 0, left = ms, closed = false, at = null;
   const sticky = !(ms > 0);
   const close = (acted) => {
     if (closed) return;
     closed = true;
-    clearTimeout(timer);
+    clearInterval(timer);
+    document.removeEventListener('pointermove', moved, true);
     const hadFocus = el.contains(document.activeElement);
     el.classList.add('toast--out');
     setTimeout(() => el.remove(), 200);
     if (hadFocus) document.activeElement.blur();
     if (!acted && onExpire) onExpire();
   };
-  const run = () => { if (sticky) return; since = Date.now(); timer = setTimeout(() => close(false), left); };
-  const hold = () => { if (closed || !timer) return; clearTimeout(timer); timer = 0; left = Math.max(1200, left - (Date.now() - since)); };
-  el.addEventListener('pointerenter', hold);
+  // Time passes in small steps, each counted as two at most: while the page is too busy to show the toast or to hear
+  // the pointer, hardly any of it passes.
+  const run = () => {
+    if (sticky || closed || timer) return;
+    let last = performance.now();
+    timer = setInterval(() => {
+      const now = performance.now();
+      left -= Math.min(now - last, 2 * STEP_MS);
+      last = now;
+      if (left <= 0) close(false);
+    }, STEP_MS);
+  };
+  const hold = () => { if (closed || !timer) return; clearInterval(timer); timer = 0; left = Math.max(1200, left); };
+  const place = (e) => e.clientX + ':' + e.clientY;
+  // Another toast can push this one away from under a pointer that rests on it: it is held until the pointer moves.
+  function moved(e) {
+    if (place(e) === at) return;
+    document.removeEventListener('pointermove', moved, true);
+    if (!el.matches(':hover') && !el.contains(document.activeElement)) run();
+  }
+  el.addEventListener('pointerenter', (e) => { at = place(e); hold(); });
+  el.addEventListener('pointermove', (e) => { at = place(e); });
   el.addEventListener('focusin', hold);
-  el.addEventListener('pointerleave', () => { if (!closed && !timer && !el.contains(document.activeElement)) run(); });
+  el.addEventListener('pointerleave', (e) => {
+    if (closed || timer || el.contains(document.activeElement)) return;
+    if (e.pointerType === 'mouse' && place(e) === at) document.addEventListener('pointermove', moved, true); else run();
+  });
   el.addEventListener('focusout', (e) => { if (!closed && !timer && !el.contains(e.relatedTarget) && !el.matches(':hover')) run(); });
   el.querySelector('.toast-act').addEventListener('click', () => { close(true); onAction && onAction(); });
   run();

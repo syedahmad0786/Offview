@@ -23,6 +23,8 @@
 
   // ---------- patterns ----------
   const RE_EMAIL = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}/g;
+  // an address a label was cut in: "dana@example.c…"
+  const RE_EMAIL_CUT = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{0,253}…/g;
   // the same address percent-encoded in a URL ("name%40example.com"): "%40" must not hide it
   const RE_EMAIL_ENC = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._+-]{1,64}%40[A-Za-z0-9.-]{1,253}/gi;
   const RE_PHONE = /(?<![\w+.\/:@,-])(?:\+\d{1,3}[ .-]?)?(?:\(\d{1,4}\)[ .-]?)?\d{1,12}(?:[ .-]\d{1,12}){0,6}(?![\w\/:@%]|[.,-]\d)/g;
@@ -40,20 +42,70 @@
   const PK_PART = '(?:House|Plot|Flat|Apartment|Apt|Shop|Office|Suite|H\\.? ?No\\.?|Street|St\\.?|Lane|Block|Sector|Phase)' +
     ' ?(?:No\\.? ?)?#? ?(?:[A-Z]{1,2}-?)?\\d{1,5}[A-Za-z]?(?:/\\d{1,3})?';
   const RE_ADDRESS_PK = new RegExp('(?<![\\w-])' + PK_PART + '(?:,? +' + PK_PART + '){1,4}(?![\\w/-])', 'g');
-  const CUR_SYM = '[$€£¥₹₨]';
-  const CUR_CODE = 'USD|EUR|GBP|PKR|AED|SAR|INR|CAD|AUD|CHF|JPY|CNY|QAR|KWD|OMR|BHD|Rs\\.?';
-  const NUM = '\\d{1,15}(?:[,.]\\d{1,15}){0,6}';
+  const CUR_SYM = '[$€£¥₹₨₺₽₩₦₫₿]';
+  const CUR_CODE = 'USD|EUR|GBP|PKR|AED|SAR|INR|CAD|AUD|CHF|JPY|CNY|QAR|KWD|OMR|BHD|SEK|NOK|DKK|PLN|CZK|BRL|ZAR|SGD|HKD|NZD|BDT|LKR|Rs\\.?';
+  const CUR_WORD = 'USD|EUR|GBP|PKR|AED|SAR|INR|CAD|AUD|CHF|SEK|NOK|DKK|PLN|CZK|BRL|ZAR|SGD|HKD|NZD|BDT|LKR|Rs|kr|zł|Kč|[Dd]ollars?|[Ee]uros?|[Rr]upees?|[Dd]irhams?|[Rr]iyals?';
+  // thousands may be set apart with a space: "€4 820,00", "4 507 kr"
+  const NUM = '(?:\\d{1,3}(?:[ \\u00a0\\u202f]\\d{3}){1,4}(?!\\d)(?:[.,]\\d{1,2}(?!\\d))?|\\d{1,15}(?:[,.]\\d{1,15}){0,6})';
   const RE_AMOUNT = new RegExp(
-    '(?:(?<![\\w])-?' + CUR_SYM + ' ?-?|(?<![A-Za-z])(?:' + CUR_CODE + ') ?-?)' + NUM + '(?: ?(?:[kKmMbB]|bn|million|billion)\\b)?' +
-    '|(?<![\\w.,])' + NUM + ' ?(?:' + CUR_SYM + '|(?:USD|EUR|GBP|PKR|AED|SAR|INR|CAD|AUD|CHF)(?![A-Za-z]))', 'g');
+    '(?:(?<![\\w])-?(?:(?:US|CA|AU|NZ|HK|SG|R|C|A|S)(?=\\$))?' + CUR_SYM + '[ \\u00a0]?-?|(?<![A-Za-z])(?:' + CUR_CODE + ')[ \\u00a0]?-?)' + NUM + '(?: ?(?:[kKmMbB]|bn|million|billion|thousand|lakhs?|crores?)\\b)?' +
+    '|(?<![\\w.,])' + NUM + '(?:[ \\u00a0\\u202f]?(?:' + CUR_SYM + '(?![A-Za-z0-9_{(])|(?:' + CUR_WORD + ')(?!-?\\p{L}))|/-(?![\\w/]))', 'gu');
+  const RE_CUR_BEFORE = new RegExp('(?:' + CUR_SYM + '|(?<![A-Za-z])(?:' + CUR_CODE + '))\\s*$');
+  const RE_CUR_AFTER = new RegExp('^\\s*(?:' + CUR_SYM + '|(?:' + CUR_WORD + ')(?!\\p{L})|/-(?!\\w))', 'u');
+  const RE_CUR_ONLY = new RegExp('^\\s*(?:' + CUR_SYM + '|' + CUR_CODE + ')\\s*$');
 
-  const COMPANY_FORM = 'Inc|LLC|L\\.L\\.C|Ltd|Limited|GmbH|AG|AB|Corp|Corporation|PLC|LLP|S\\.A|SAS|SARL|BV|B\\.V|Pty|Pvt|SRL';
+  const COMPANY_FORM = 'Inc|LLC|L\\.L\\.C|Ltd|Limited|GmbH|AG|AB|Corp|Corporation|PLC|LLP|S\\.A|SAS|SARL|BV|B\\.V|Pty|Pvt|SRL|INC|LTD|CORP';
   const RE_COMPANY_HINT = new RegExp(`\\b(?:${COMPANY_FORM})\\b`);
-  const RE_COMPANY = new RegExp(String.raw`(?<![\p{L}\p{N}_])\p{Lu}[\p{L}\p{N}'’.-]{0,40}(?:[ \t]+(?:&|and|of|\p{Lu}[\p{L}\p{N}'’.-]{0,40})){0,3}?,?[ \t]+(?:${COMPANY_FORM})\b\.?`, 'gu');
+  const RE_COMPANY = new RegExp(String.raw`(?<![\p{L}\p{N}_])\p{Lu}[\p{L}\p{N}'’.-]{0,40}(?:[ \t]+(?:&|and|of|\p{Lu}[\p{L}\p{N}'’.-]{0,40})){0,3}?,?[ \t]+(?:\(?(?:Pvt|PVT|Private|Pte|PTE|Pty)\.?\)?[ \t]+)?(?:${COMPANY_FORM})\b\.?`, 'gu');
   const PAGE_LABEL = /^(?:Order|Product|Account|Payment|Shipping|Delivery|Billing|Customer|Company|Contact|Email|View|Open|Show|Edit|Manage|Send|Total|Status|Details|Report|Search|Filter|Region|Plan|Reference|Conversion|Invoice|Load|Download|Select|Export|Merchant|Vendor|Supplier|From|To|At|For|Pay|By)\b/i;
   const RE_FAST = /[\d@]/;
 
-  // IP addresses (round 3). IPv4: four octets 0-255; versions are guarded in checkIpv4. IPv6: full or "::" forms.
+  // People's names without a learned list, on only where shared/given-names.js is loaded (never in recorded
+  // pages): a known given name followed by one or two capitalised surnames ("Maria Okafor", "Emily J. Brown"), and
+  // 1-3 capitalised words after a person label ("Assignee: Okafor", "Created by Chidi Eze").
+  const SURNAME = String.raw`(?:\p{Lu}\.|\p{Lu}\p{Ll}+(?:['’-]?\p{Lu}\p{Ll}+)?)`;
+  const RE_PERSON = new RegExp(String.raw`(?<![\p{L}\p{N}_@./#'’-])\p{Lu}\p{Ll}{2,}(?=((?:[ \t]+${SURNAME}){1,2})(?![\p{L}\p{N}_@]|\.\p{L}))`, 'gu');
+  // Account and store handles and record IDs in a web address's path ("admin.example.com/store/acme-widgets/orders/
+  // 81234567"): a handle after a word that names an account, and a path segment that is a long number or carries
+  // several digits. Only where the name lists are loaded, like the names above.
+  const URL_PATH_HEAD = String.raw`(?<=[a-z0-9-]\.[a-z]{2,24}(?::\d{1,5})?(?:\/[^\s\/?#"'<>]+){0,6}\/`;
+  const RE_URL_HANDLE = new RegExp(URL_PATH_HEAD + String.raw`(?:store|stores|shop|shops|account|accounts|org|orgs|organi[sz]ations?|teams?|workspaces?|users?|u|profiles?|merchants?|sellers?|companies|customers?|clients?|tenants?|business(?:es)?|brands?|people|members?)\/)@?[A-Za-z0-9][\w.~%-]{1,63}(?=[\/?#\s"'<>)\]]|$)`, 'gi');
+  const RE_URL_ID = new RegExp(URL_PATH_HEAD + String.raw`)(?:\d{5,}|[0-9a-f]{12,}|[0-9a-f-]{20,}|(?=(?:[\w-]*\d){3})[A-Za-z0-9_-]{6,64})(?=[\/?#\s"'<>)\]]|$)`, 'gi');
+  const RE_URL_HINT = /[a-z0-9-]\.[a-z]{2,24}(?::\d{1,5})?\/[^\s]/i;
+  // A person's account folder in a file path ("/home/dana/shop", "C:\Users\Dana Finch\shop"): only the name in it.
+  // Accounts that every such machine has say nothing about a person.
+  const RE_HOME = new RegExp(String.raw`(?<=(?:^|[^\w.~\/-]|file:\/\/|(?<!\w)-[A-Za-z])(?:(?:\/mnt)?\/[a-z])?\/(?:home|Users)\/)[^\s\/\\:;,"'<>|&()\[\]{}*?$\x60]{1,63}[^\s\/\\:;,.!"'<>|&()\[\]{}*?$\x60]` +
+    String.raw`|(?<=\\(?:Users|Documents and Settings)\\{1,2})[^\s\\\/:*?"'<>|]{1,64}(?:(?: [^\s\\\/:*?"<>|]{1,32}){1,3}(?=\\)|(?<![.,;!)]))`, 'g');
+  const RE_HOME_HINT = /[\\/](?:home|Users|Documents and Settings)[\\/]/;
+  const SHARED_HOME = /^(?:user|users|root|admin|administrator|runner|runneradmin|ubuntu|debian|centos|ec2-user|azureuser|vagrant|node|vscode|codespace|jovyan|circleci|jenkins|gitpod|linuxbrew|git|guest|public|shared|default|all users|default user|%?username%?)$/i;
+  // places and brands that begin with a given name: never a person ("Stella Okafor" still is)
+  const PLACE_PAIRS = new Set(('santa clara|santa monica|santa barbara|santa cruz|santa fe|santa ana|santa rosa|santa maria|santa catarina|' +
+    'sierra nevada|sierra leone|sierra madre|monte carlo|monte rosa|nova scotia|aurora borealis|mercedes benz|bella vista|' +
+    'linda vista|terra nova|luna park|alba iulia|sol melia|del monte|del mar').split('|'));
+  const RE_PAIR = /\p{Lu}\p{Ll}+[ \t]+\p{Lu}/u;
+  // "in Tessa Park", "near Rosa Hill": a common-word surname after a place word reads as a place
+  const RE_PLACE_BEFORE = /(?:^|[^\p{L}])(?:in|at|near|on|to|from|the|via|around|across|through)[ \t]+$/iu;
+  const PERSON_LABEL = 'customer|client|contact|owner|assignee|assigned to|author|reporter|requester|requested by|created by|' +
+    'updated by|modified by|edited by|submitted by|approved by|reviewed by|posted by|written by|signed by|sent by|shared by|invited by|' +
+    'added by|account holder|card ?holder|recipient|sender|attendee|organi[sz]er|manager|employee|patient|student|reviewer|approver|' +
+    'sales rep|account manager|cliente|contacto|propriétaire|kunde|ansprechpartner|klant|responsable';
+  // a field that holds a person's name: whatever is in it is a name, even a common word ("Last Name" | "Doe")
+  const NAME_FIELD_LABEL = '(?:first|last|full|given|family|middle|display|contact|customer|client|owner|account|user|member|' +
+    'employee|patient|student|guest|sender|recipient|person|holder|card ?holder)[ _-]?name|surname|names?|nombre|apellidos?|' +
+    'pr[ée]nom|nom(?: de famille)?|vorname|nachname|familienname|nome|sobrenome|cognome|voornaam|achternaam';
+  const PERSON_LABEL_COLON = 'user|from|to|cc|host|lead|rep|agent|member|guest|by';
+  const RE_PERSON_LABEL = new RegExp(String.raw`(?<![\p{L}\p{N}_])(?:(${NAME_FIELD_LABEL})[ \t]*([:：])|(${PERSON_LABEL}|${NAME_FIELD_LABEL})[ \t]*([:：–—-]?)|(?:${PERSON_LABEL_COLON})[ \t]*([:：]))[ \t]*`, 'giu');
+  const RE_LABEL_ONLY = new RegExp(String.raw`^\s*(?:${PERSON_LABEL}|${NAME_FIELD_LABEL}|user|member|guest|host|rep|agent|lead)[ \t]*[:：–—-]?\s*$`, 'iu');
+  // labels that also stand before a place: a heading "Name", "From: Porto"
+  const RE_PLAIN_NAME = /^\s*(?:names?|nombre|nome|nom|from|to)?[ \t]*[:：]?\s*$/iu;
+  const RE_LABELLED = /\p{Lu}[\p{L}'’.-]{0,30}(?:[ \t]+\p{Lu}[\p{L}'’.-]{0,30}){0,3}/uy;
+  // column and field headings that follow a name heading in a header row; never a person's name
+  const RE_HEADING = /^(?:phone|mobile|tel|address|date|status|role|title|company|organi[sz]ation|department|e-?mail|actions?|type|id|due|amount|price|total|web ?site|url|city|state|country|notes?|tags?|created|updated|stage|priority)(?:[ \t]+\p{L}+)?$/iu;
+  const NOT_PERSON = new Set('unassigned none unknown anonymous admin administrator system everyone nobody team me you guest user owner self n/a na tbd null undefined pending'.split(' '));
+  const RE_AVATAR_LABEL = /^(?:(?:avatar|profile(?: picture| photo| image)?|photo|picture|account)(?: of| for)?[ \t]*:?[ \t]+(.{3,60})|(.{3,60}?)['’]s (?:avatar|profile(?: picture| photo| image)?|photo|picture))$/i;
+  const PERSON_CLASS = /(?:^|[\s_-])(?:user-?name|display-?name|full-?name|author|assignee|owner-?name|profile-?name|contact-?name|customer-?name|member-?name|person-?name|sender-?name)(?:$|[\s_-])/i;
+
+  // IP addresses. IPv4: four octets 0-255; versions are guarded in checkIpv4. IPv6: full or "::" forms.
   const OCT = '(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)';
   const RE_IPV4 = new RegExp('(?<![\\w.-])' + OCT + '(?:\\.' + OCT + '){3}(?![\\w-]|\\.\\d)', 'g');
   const RE_IPV6 = /(?<![\w:.])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\w:.])/g;
@@ -80,15 +132,31 @@
     'tech cloud page link blog news shop net mil int ws la is').split(' '));
   const RE_HOST = /(?<![\w@.-])(?:[a-z][a-z0-9+.-]{1,15}:\/\/)?((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+([a-z]{2,24}))(?![\w-]|\.[a-z0-9])/gi;
 
-  // Secrets a page shows as text (REVIEW 8.9): labelled values ("password: …", "pwd=…", "api_key": "…"),
+  // Secrets a page shows as text: labelled values ("password: …", "pwd=…", "api_key": "…"),
   // "your password is …" / "verification code 482913", well-known key and token shapes, and long key-like runs
   // right after key/token/secret words. Only the value is matched, so the label stays readable.
-  const RE_SECRET_HINT = /pass|pwd|secret|token|key|bearer|signature|pin|otp|code|sk-|_live_|_test_|AKIA|ASIA|gh[pousr]_|github_pat_|xox|AIza|glpat-|eyJ/i;
+  const RE_SECRET_HINT = /pass|pwd|secret|token|key|bearer|signature|pin|otp|code|sk-|_live_|_test_|AKIA|ASIA|gh[pousr]_|github_pat_|xox|AIza|glpat-|eyJ|npm_|hf_|SG\.|whsec_|cv[cv]|csc|:\/\/|basic /i;
   const SECRET_LABEL = 'passwords?|passwd|passwort|pwd|passcode|passphrase|pin(?:[ _-]?code)?|otp|secret(?:[ _-]?key)?|client[ _-]?secret|' +
     'api[ _-]?key|apikey|access[ _-]?key(?:[ _-]?id)?|private[ _-]?key|(?:access|auth|refresh|api|bearer|session|id)[ _-]?token|token|signature|credentials?';
   const RE_SECRET_LABEL = new RegExp('(?<![A-Za-z0-9])(?:' + SECRET_LABEL + ')["\']?[ \t]{0,3}([:=])[ \t]{0,3}["\']?([^\\s"\'<>]{1,200})', 'gi');
   const RE_SECRET_IS = /(?<![A-Za-z0-9])(?:password|passcode|pass code|passphrase|pin|otp|one[ -]time (?:code|password)|verification code|security code|login code)(?: is)?[ \t]{1,3}:?[ \t]{0,3}["']?([^\s"'<>]{4,128})/gi;
   const RE_SECRET_NEAR = /(?<![A-Za-z0-9])(?:(?:api|access|secret|private|license)[ _-]?key|key|token|secret|signature)s?[ \t]{1,3}([A-Za-z0-9+\/=_-]{20,512})(?![A-Za-z0-9+\/=_-])/gi;
+  // A code to sign in with: "482913 is your verification code", "The code was 482913", "Use code 482913", "CVC 123". A bare
+  // "code" counts only before six digits, and never as a postal code, an error code and the like.
+  const CODE_KIND = '(?:(?:verification|confirmation|security|sign[ -]?in|log[ -]?in|access|auth(?:entication|orization)?|one[ -]?time|two[ -]?(?:factor|step)|2fa|mfa|sms|recovery|backup|reset|activation|pairing|device)[ -]?(?:pass)?code|passcode|otp|pin)';
+  const CODE_VALUE = '(?:[A-Z]{1,3}-)?(?:\\d{4,8}|\\d{3}[ -]\\d{3,4})';
+  const OTHER_CODE = '(?<!(?:postal|post|zip|area|country|error|status|exit|return|response|product|item|promo|promotion|discount|coupon|voucher|colou?r|source|sort|bar|qr|dress|tax|vat|hs|booking|order|branch|swift|routing|dialling|dialing|unit|model|part|stock|article|building|tracking|reference|ref|batch|lot|project|employee|student|dealer|event|room|course|class)[ _-]?)';
+  const CODE_SAID = '["\']?(?:[ \\t]*[:=#][ \\t]*|[ \\t]+(?:is|was|ist|est|es)[ \\t]*:?[ \\t]+|[ \\t]+)["\']?';
+  const RE_CODES = [
+    new RegExp('(?<![A-Za-z])' + CODE_KIND + 's?' + CODE_SAID + '(' + CODE_VALUE + ')(?![\\w-]|[.,]\\d)', 'dgi'),
+    new RegExp('(?<![A-Za-z])' + OTHER_CODE + 'code' + CODE_SAID + '((?:[A-Z]{1,3}-)?(?:\\d{6}|\\d{3}[ -]\\d{3}))(?![\\w-]|[.,]\\d)', 'dgi'),
+    new RegExp('(?<![\\w.,-])(' + CODE_VALUE + ')[ \\t]+(?:is|ist|est|es)[ \\t]+(?:your|my|dein|ihr|votre|tu|su)[ \\t](?:[^.\\n]{0,40}[ -])?' + CODE_KIND + '(?![A-Za-z])', 'dgi'),
+    new RegExp('(?<![\\w.,-])((?:[A-Z]{1,3}-)?(?:\\d{6}|\\d{3}[ -]\\d{3}))[ \\t]+(?:is|ist|est|es)[ \\t]+(?:your|my|dein|ihr|votre|tu|su)[ \\t](?:[^.\\n]{0,40}[ -])?code(?![A-Za-z])', 'dgi'),
+    /(?<![A-Za-z])(?:(?:cvc2?|cvv2?)["']?[ \t]*[:=]?|csc["']?[ \t]*[:=])[ \t]*(\d{3,4})(?![\w-])/dgi, // "CSC 225" is a course
+    /:\/\/[^\s\/:@]{1,200}:([^\s\/@]{1,200})@/dg,                            // a password in an address
+    /(?<![A-Za-z])[Aa]uthorization["']?[ \t]*[:=][ \t]*["']?Basic[ \t]+([A-Za-z0-9+\/]{12,2000}={0,2})(?![A-Za-z0-9+\/=])/dg,
+    /-----BEGIN [A-Z0-9 ]{0,30}PRIVATE KEY-----([\s\S]{1,8000}?)(?:-----END|$)/dg,
+  ];
   const RE_BEARER = /(?<![A-Za-z])[Bb]earer[ \t]{1,3}([A-Za-z0-9._~+\/=-]{16,4096})/g;
   const RE_KEY_SHAPE = new RegExp('(?<![A-Za-z0-9_-])(?:' + [
     'sk-(?:proj-|live-|test-|ant-[a-z0-9]{2,8}-)?[A-Za-z0-9_-]{20,200}',  // OpenAI / Anthropic style
@@ -98,6 +166,7 @@
     'xox[abposr]-[A-Za-z0-9-]{10,200}',                               // Slack
     'AIza[0-9A-Za-z_-]{35}',                                          // Google API key
     'glpat-[A-Za-z0-9_-]{20,64}',                                     // GitLab
+    'npm_[A-Za-z0-9]{36}', 'hf_[A-Za-z0-9]{30,60}', 'whsec_[A-Za-z0-9+\\/=]{24,100}', 'SG\\.[A-Za-z0-9_-]{16,40}\\.[A-Za-z0-9_-]{30,60}', // npm, Hugging Face, Stripe webhook, SendGrid
     'eyJ[A-Za-z0-9_-]{8,4096}\\.eyJ[A-Za-z0-9_-]{4,4096}\\.[A-Za-z0-9_-]{4,4096}', // JWT
   ].join('|') + ')(?![A-Za-z0-9_-])', 'g');
   // Words that follow "Password:" in ordinary UI copy, not secrets.
@@ -278,6 +347,13 @@
     while ((m = RE_BEARER.exec(text)) && m.index < to) {
       if (hasDigitAndLetter(m[1])) { const s = m.index + m[0].length - m[1].length; out.push({ start: s, end: s + m[1].length, kind: 'secret' }); }
     }
+    for (const re of RE_CODES) {
+      re.lastIndex = from;
+      while ((m = re.exec(text)) && m.index < to) {
+        const [start, end] = m.indices[1];
+        out.push({ start, end, kind: 'secret' });
+      }
+    }
     run(out, RE_KEY_SHAPE, text, from, to, 'secret', (v) => v.startsWith('sk-') ? hasDigitAndLetter(v.slice(3)) : true);
   }
 
@@ -382,7 +458,7 @@
     return out;
   }
 
-  // ---------- typed values (keyed token hashes, REVIEW 8.9) ----------
+  // ---------- typed values (keyed token hashes) ----------
   // At capture each eligible typed value becomes keyed hashes of its tokens and, for a long note, its
   // complete text. The value is never kept. HMAC-SHA-256 with a per-session key,
   // truncated to 64 bits. Pure JS and synchronous: the replay blur scans text synchronously and
@@ -490,23 +566,70 @@
   const ANCHOR_WORDS = 5;
   const ANCHOR_LIMIT = 128;
   const ANCHOR_PRESENT = 'a:present';
+  const TYPED_FORMAT = 'f:2';
+  // what a tag is for, where it is not for all: 'n:' for blur and for what an agent reads, 'r:' only for the latter
+  const FOR_BLUR = 'n:', FOR_AGENTS = 'r:';
   const NOTE_WORDS = /[\p{L}\p{N}\p{M}]+/gu;
 
   function longTypedValue(value) {
     return value.trim().normalize('NFKC').toLowerCase().replace(/\s+/g, ' ');
   }
 
+  // What of a typed value may be a secret although its field is not known as one: only this is taken out where the page
+  // shows it again. An ordinary word is not private because it was typed. asks: the words by which the field says what it
+  // is for. -> the pieces to look for, the whole value where the field asks for a secret.
+  const ASKS_SECRET = /(?<!\p{L})(?:codes?|keys?|pin|otp|pass(?:word|code|phrase|key|wd)?s?|pwd|phrase|token|secrets?|seed|recovery|recover|backup|unlock|verif\p{L}*|2fa|mfa|two[- ]?(?:step|factor)|cards?|iban|ssn|kennwort|passwort|wiederherstell\p{L}*|schl(?:ü|ue)ssel)(?!\p{L})/iu;
+  const ASKS_NUMBER = /(?<!\p{L})(?:phone|tel|telephone|mobile|zip|post(?:al|code)?|price|amount|budget|total|qty|quantity|year|address|street|size|date|age|number of)(?!\p{L})/iu;
+  const EMAIL_WORD = /^[\w.+%-]+@[\w-]+(?:\.[\w-]+)+$/;
+  function mayBeCode(word) {
+    if (EMAIL_WORD.test(word)) return false;
+    if (/^\d+$/.test(word)) return word.length >= 4 && !/^(?:19|20)\d\d$/.test(word);
+    if (/^\p{Lu}[\p{Lu}-]{5,}$/u.test(word)) return (word.match(/[AEIOUYÄÖÜ]/g) || []).length < word.replace(/-/g, '').length / 5;
+    if (!/\d/.test(word) || !/\p{L}/u.test(word) || word.length < 5) return false;
+    // "covid19", "size42", "1200mm" are words with a number; "QX7F3K" and "Tr0ub4dor" are not
+    return !/^(?:\p{L}?\p{Ll}{2,}-?\d{1,4}|\d{1,4}(?:[.,]\d{1,3})?-?\p{Ll}{1,4})$/u.test(word);
+  }
+  function typedSecrets(value, asks = '') {
+    const text = String(value ?? '').trim();
+    if (!text) return [];
+    const said = String(asks).replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2').replace(/_/g, ' ');
+    const words = text.split(/\s+/);
+    // a recovery phrase: exactly so many plain short words and nothing else
+    if (ASKS_SECRET.test(said) || [12, 15, 18, 21, 24].includes(words.length) && words.every((w) => /^[a-z]{3,8}$/.test(w))) return [text];
+    const numbers = ASKS_NUMBER.test(said), out = [];
+    for (const raw of words) {
+      const word = raw.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+      if (word && mayBeCode(word) && !(numbers && /^\d+$/.test(word))) out.push(word);
+    }
+    // a code written in groups: "482 913", "73 92 84", "7F3K-92QD"
+    if (!numbers) for (const m of text.matchAll(/(?<![\p{L}\p{N}.,])(?:\d{3}[ -]\d{3}|\d{2}(?:[ -]\d{2}){2,}|\d{4}(?:[ -]\d{4})+)(?![\p{L}\p{N}]|[.,]\d)/gu)) out.push(m[0]);
+    return [...new Set(out)];
+  }
+
+  // The same for a field that is known as a secret one (typedFieldAllowed says no). Its tags are kept in memory only, never
+  // stored: a short code could be guessed from them. A postal code and the like are no secrets. asks: as above, with autocomplete.
+  // lines: the field takes more than one line. "Code" alone is source text there and in "Search code", whose words are not private.
+  const PUBLIC_CODE = /(?<!\p{L})(?:zip|post(?:al)?|country|area|dial(?:l?ing)?|region|language|currency|promo|discount|airport|product|source|html)[\s_-]*codes?(?!\p{L})/giu;
+  const SECRET_NAME = /passw|passcode|passphrase|pincode|secret(?!ar)|token|one-?time/i;
+  function heldSecrets(value, asks = '', { lines = false } = {}) {
+    const said = String(asks).replace(PUBLIC_CODE, ' zip ');
+    return typedSecrets(value, (SECRET_NAME.test(asks) ? 'secret ' : '') + (lines || /(?<!\p{L})(?:search|find|filter)(?!\p{L})/iu.test(said) ? said.replace(/(?<!\p{L})codes?(?!\p{L})/giu, ' ') : said));
+  }
+
   // Keyed hashes of one typed value (capture side). Never called for password fields (see content.js).
   // 't:' each token of 3+ characters, 'd:' the digits of a phone-like value or token (5-15 digits),
   // 'w:' the whole value as its tokens of 3+ characters joined by one space (multi-token values only),
   // 'e:' the complete normalized long value; 'a:' bounded word runs across a long value, excluding its start.
-  function typedHashes(keyB64, value) {
+  // only: 'n:' or 'r:' for tags that are not found where text is stored (typedMatcher), so what is stored keeps the words
+  // as the page showed them.
+  function typedHashes(keyB64, value, { only = '' } = {}) {
     const full = String(value == null ? '' : value);
     const v = full.slice(0, 2000);
     if (!keyB64 || !full.trim()) return [];
     const mac = hmacFor(keyB64);
     const tags = new Set();
-    const tag = (s) => tags.add(toB64url(mac(s).subarray(0, TYPED_BYTES)));
+    const tag = (s) => tags.add(toB64url(mac(only + s).subarray(0, TYPED_BYTES)));
+    if (only) tag('');
     if (full.length >= LONG_TYPED_MIN) {
       const whole = longTypedValue(full);
       if (whole.length >= LONG_TYPED_MIN) {
@@ -530,6 +653,9 @@
       if (numericTok(t.raw)) { const d = t.raw.replace(/\D/g, ''); if (d.length >= 5 && d.length <= 15) tag('d:' + d); }
     }
     if (full === v && tokens.length <= 64 && toks.length >= 2) tag('w:' + toks.map((t) => t.n).join(' '));
+    if (full === v && tokens.length === 1 && toks.length === 1) tag('v:' + toks[0].n);
+    // marks tag sets that carry "v:" tags; a recording without it keeps the older strict single-word matching
+    if (toks.length) tag(TYPED_FORMAT);
     if (full === v && /^[\s\d().+-]+$/.test(v)) { const d = v.replace(/\D/g, ''); if (d.length >= 5 && d.length <= 15) tag('d:' + d); }
     return [...tags];
   }
@@ -553,6 +679,8 @@
     return true;
   }
 
+  // { key, h, stored, agents }: stored is set where text is about to be stored and finds only the tags that are for all;
+  // agents is set where an agent reads a recording and finds everything that was typed.
   // Replay side: { key, h } (h: array or Set of tags) -> matcher with a bounded memo of token -> tag hit.
   const typedCache = new WeakMap();
   function typedMatcher(t) {
@@ -564,9 +692,12 @@
     const set = t.h instanceof Set ? t.h : new Set(t.h);
     const mac = hmacFor(t.key);
     const memo = new Map();
-    const hasUncached = (s) => set.has(toB64url(mac(s).subarray(0, TYPED_BYTES)));
+    const tagged = (s) => set.has(toB64url(mac(s).subarray(0, TYPED_BYTES)));
+    const kinds = t.stored ? [] : [FOR_BLUR, ...(t.agents ? [FOR_AGENTS] : [])].filter(tagged);
+    const hasUncached = (s) => tagged(s) || kinds.some((only) => tagged(only + s));
     mm = {
       size,
+      stored: !!t.stored,
       hasUncached,
       has(s) {
         let r = memo.get(s);
@@ -620,7 +751,10 @@
         if ((c.typedStrict || d.length >= 5) && (mm.has('t:' + t.n) || (d.length >= 5 && d.length <= 15 && mm.has('d:' + d)))) strong[i] = hit[i] = 1;
       } else if (mm.has('t:' + t.n)) {
         hit[i] = 1;
-        if (c.typedStrict || (!commonWord(t.n) && !(c.site && c.site.has(t.n)))) strong[i] = 1;
+        // a common or site word alone is a typed value only when it was typed on its own ("v:"); inside a longer
+        // typed value it counts only as part of that value (the "w:" runs below), even with strict matching
+        const plain = commonWord(t.n) || (c.site && c.site.has(t.n));
+        if (!plain || mm.has('v:' + t.n) || (c.typedStrict && !mm.has(TYPED_FORMAT))) strong[i] = 1;
       }
     }
     const gapOk = (i) => RUN_GAP.test(text.slice(toks[i - 1].e, toks[i].s));
@@ -628,7 +762,9 @@
       if (hit[i]) {
         // whole values: consecutive hit tokens (short tokens in between are skipped)
         const parts = [toks[i].n];
-        for (let j = i + 1; j < n && j - i <= 10 && gapOk(j); j++) {
+        // strict matching (agent pictures and video) and text about to be stored (a recovery phrase has up to 24 words)
+        // look as far as a typed value can be tagged (64 tokens)
+        for (let j = i + 1; j < n && j - i < (c.typedStrict || mm.stored ? 64 : 11) && gapOk(j); j++) {
           if (glyphs(toks[j].n) < 3) continue;
           if (!hit[j]) break;
           parts.push(toks[j].n);
@@ -654,7 +790,7 @@
     }
   }
 
-  // ---------- profile links (names, round 3) ----------
+  // ---------- profile links (names) ----------
   // Anchor hrefs that open a person's profile on a known social site -> the handle, else null.
   const PROFILE_RESERVED = new Set(('about explore home i login logout signup settings notifications messages search compose hashtag ' +
     'tos privacy help features topics orgs organizations marketplace pricing sponsors issues pulls trending collections events ' +
@@ -684,7 +820,7 @@
   // ---------- self identifiers ----------
   // The local part of an account email ("tovanmirello" from tovanmirello@gmail.test) is also the user's handle on
   // other sites (x.com/Tovanmirello). Role and common words never become terms, nor anything under 5 letters
-  // unless it has a digit (round 3: "black", "job" and "google" were learned and blurred everywhere).
+  // unless it has a digit ("black", "job" and "google" were learned and blurred everywhere).
   const COMMON_LOCAL = new Set(('info admin administrator support hello help contact contacts sales team mail email noreply no-reply ' +
     'donotreply do-not-reply notifications notification notify news newsletter newsletters office billing accounts account service ' +
     'services feedback jobs careers hr marketing press media webmaster postmaster hostmaster root abuse security privacy legal test ' +
@@ -774,22 +910,27 @@
 
   function compile(opts) {
     if (!opts || typeof opts !== 'object') opts = EMPTY;
-    const studioPage = opts.studioPage === true;
+    const studioPage = opts.studioPage === true, companies = opts.companies === true;
+    const persons = opts.names !== false && opts.persons !== false && !!(root.ABX && root.ABX.givenNames);
     const terms = opts.terms, names = opts.names === false ? null : opts.knownNames, self = opts.self;
     const site = opts.site ? (opts.site instanceof Set ? opts.site : new Set(listOf(opts.site))) : null;
     const tSize = sizeOf(terms), nSize = sizeOf(names), sSize = sizeOf(self), amounts = !!opts.amounts;
     const typedSize = opts.typed && opts.typed.h ? sizeOf(opts.typed.h) : 0, siteSize = sizeOf(opts.site), typedStrict = !!opts.typedStrict;
     let c = compiled.get(opts);
     if (c && c.terms === terms && c.names === names && c.self === self && c.tSize === tSize && c.nSize === nSize && c.sSize === sSize &&
-      c.amounts === amounts && c.typedSize === typedSize && c.siteSize === siteSize && c.typedStrict === typedStrict && c.studioPage === studioPage) return c;
+      c.amounts === amounts && c.typedSize === typedSize && c.siteSize === siteSize && c.typedStrict === typedStrict && c.studioPage === studioPage && c.companies === companies && c.persons === persons) return c;
+    const typed = typedMatcher(opts.typed);
+    const typedName = n => opts.pageBlur?.originals && typed && n.includes(' ') &&
+      typed.has('w:' + typedTokens(n).filter(t => glyphs(t.n) >= 3).map(t => t.n).join(' '));
     c = {
       terms, names, self, tSize, nSize, sSize, amounts, typedSize, siteSize, site, typedStrict,
-      nameHeur: opts.names !== false, studioPage,
+      nameHeur: opts.names !== false, studioPage, companies, persons, pageBlur: !!opts.pageBlur,
       termRe: wordRegex(listOf(terms)),
-      // a learned name of one word is used on its own only when it passes wordOk ("Google" or "Job" do not)
-      nameRe: wordRegex(listOf(names).filter((n) => isNameLike(n) && nameOk(n, site) && !(studioPage && PAGE_LABEL.test(n)))),
+      nameRe: wordRegex(listOf(names).filter((n) => /\s/.test(String(n).trim()) && isNameLike(n) && (nameOk(n, site) || typedName(n)) && !(studioPage && PAGE_LABEL.test(n)))),
+      nameWords: nameWords(listOf(names).filter((n) => !(studioPage && PAGE_LABEL.test(n))), site),
       selfRe: wordRegex(listOf(self).map((s) => String(s).toLowerCase()).filter((s) => selfOk(s, site))),
-      typed: typedMatcher(opts.typed),
+      typed: opts.pageBlur?.originals ? null : typed,
+      places: new Set(listOf(names).filter((n) => String(n).startsWith(PLACE_MARK)).map((n) => n.slice(PLACE_MARK.length))),
     };
     if (opts !== EMPTY) compiled.set(opts, c);
     return c;
@@ -815,6 +956,194 @@
     return words.some((w) => !commonWord(w.replace(/[^\p{L}\p{N}]/gu, '')) && !(site && site.has(w)));
   }
 
+  // One word of a learned name ("Okafor" of "Maria Okafor") is hidden by itself only when it is written as a name, with
+  // a capital, and is not an ordinary word or a site word; short words must be known given names or surnames ("Omar").
+  // Any word of it is hidden beside another word of the same name ("Okafor, Grace") or in a sender line ("From:
+  // Grace"), where an ordinary word is a name too.
+  // A learned name of one word is matched in any case, and only when it passes wordOk ("Google" or "Job" do not).
+  function nameWords(names, site) {
+    const whole = new Set(), alone = new Set(), beside = new Map();
+    for (const n of names) {
+      if (!isNameLike(n) || !nameOk(n, site)) continue;
+      const words = String(n).trim().split(/\s+/);
+      if (words.length === 1) { whole.add(words[0].toLowerCase()); continue; }
+      if (isPlaceName(n) || placePhrase(String(n).trim())) continue; // "New York" and "Porto Cathedral" do not make their words names
+      const parts = words.map((w) => w.toLowerCase()).filter((w) => (w.match(/\p{L}/gu) || []).length >= 2);
+      for (const p of parts) {
+        if (!beside.has(p)) beside.set(p, new Set());
+        for (const q of parts) if (q !== p) beside.get(p).add(q);
+      }
+      if (words.length <= 3) for (const w of words) if (isNameLike(w) && nameWordOk(w, site)) alone.add(w.toLowerCase());
+    }
+    for (const p of beside.keys()) whole.delete(p); // listed by itself because it is a word of a longer name
+    const re = wordRegex([...whole, ...beside.keys()]);
+    return re && { re, whole, alone, beside, site };
+  }
+  function nameWordOk(word, site) {
+    if (wordOk(word, site)) return true;
+    const t = word.toLowerCase();
+    return !commonWord(t) && !(site && site.has(t)) && (givenName(t) || !!(root.ABX && root.ABX.surnameWords && root.ABX.surnameWords.has(t)));
+  }
+  const RE_SENDER = /(?<![\p{L}\p{N}_])(?:from|to|cc|bcc|sender|recipient|sent by|reply[- ]to)[ \t]*[:：][ \t]*["“]?$/iu;
+  const RE_WORD_AFTER = /^(?:\s+|\s*,\s*)([\p{L}][\p{L}\p{M}'’.-]*)/u, RE_WORD_BEFORE = /([\p{L}][\p{L}\p{M}'’.-]*)(?:\s+|\s*,\s*)$/u;
+  function nameWordAt(n, word, start, text) {
+    const t = word.toLowerCase(), capital = (w) => /^\p{Lu}/u.test(w);
+    const others = n.beside.get(t), end = start + word.length;
+    if (others && besideOwnName(n, others, word, start, text)) return 'beside';
+    if (n.whole.has(t) || (capital(word) && n.alone.has(t))) return true;
+    if (!others) return false;
+    return capital(word) && RE_SENDER.test(text.slice(Math.max(0, start - 24), start));
+  }
+  // Beside another word of the same name: "Okafor, Grace".
+  function besideOwnName(n, others, word, start, text) {
+    const t = word.toLowerCase(), capital = (w) => /^\p{Lu}/u.test(w), end = start + word.length;
+    const rare = (w) => !commonWord(w) && !(n.site && n.site.has(w));
+    return [RE_WORD_AFTER.exec(text.slice(end, end + 48)), RE_WORD_BEFORE.exec(text.slice(Math.max(0, start - 48), start))].some((m) => {
+      if (!m) return false;
+      const q = m[1].toLowerCase(), other = others.has(q) ? q : q.replace(/[.'’-]+$/, '');
+      return others.has(other) && ((capital(word) && capital(m[1])) || rare(t) || rare(other));
+    });
+  }
+
+  // ---------- places ----------
+  // A learned name that is also a well-known place (shared/place-names.js) stays readable where it is used as the
+  // place. A full name, a title ("Mr. Porto"), a name field and a street address are never a place. Where the text
+  // around a word does not tell, the page's own use does: placesUsed() finds the places a page names in its title or
+  // in "in", "to" or "from" a place, and they travel with the learned names as "place:porto" (never a name: a name
+  // has no colon). A place that is also a given name ("Sofia") needs more than "to" or "from".
+  const PLACE_MARK = 'place:';
+  const RE_PLACE_WORD = /(?<![\p{L}\p{M}\p{N}_@#./'’-])\p{Lu}[\p{L}\p{M}'’-]*/gu;
+  const RE_PLACE_HERE = new RegExp(RE_PLACE_WORD.source, 'uy'); // apart from the one above, whose position a scan keeps
+  const RE_NEXT_WORD = /^([ \t]+)([\p{L}][\p{L}\p{M}'’-]*)/u;
+  const RE_PERSON_TITLE = /(?:^|[^\p{L}])(?:mr|mrs|ms|miss|mx|dr|dra|prof|professora?|sir|madam|lady|lord|sr|sra|srta|señor(?:a|ita)?|senhor(?:a|ita)?|do[nm]a?|doña|doutora?|doctora?|sh?ri|shrimati|smt|janab|begum|maulana|sheikh|uncle|aunt|dear|hi|hey|hola|olá|oi|car[oa]|prezad[oa]|estimad[oa]|querid[oa])\.?[ \t]+$/iu;
+  const RE_PERSON_VERB = /^[ \t]+(?:said|says|wrote|writes|replied|asked|called|commented|approved|assigned|disse|escreveu|respondeu|dijo|escribió|respondió)(?!\p{L})/iu;
+  const RE_PLACE_IN = /(?:^|[^\p{L}])(?:in|en|em)[ \t]+$/iu;
+  const RE_PLACE_TO = /(?:^|[^\p{L}])(?:to|from|near|around|across|via|towards?|visit(?:ing)?|no|na|para|desde|hacia|hasta|até)[ \t]+$/iu;
+  const RE_PLACE_OF = /(?:^|[ \t(])\p{Ll}[\p{L}\p{M}]{2,}[ \t]+(?:de|do|da|del)[ \t]+$/u;
+  const RE_TRAVEL_A = /(?<!\p{L})(?:vuelos?|viajes?|trenes|tren|env[íi]os?|rutas?|entregas?|volar|viajar|llegar|ir|voos?|viagem|viagens|trem|rotas?|chegar)[ \t]+a[ \t]+$/iu;
+  const RE_ABOUT_PERSON = /(?<![\p{L}])(?:e-?mails?|messages?|repl(?:y|ies|ied)|calls?|notes?|comments?|assign(?:ed)?|report(?:s|ed)?|wrote|write|written|talk(?:ed|ing)?|spoke|speak|listen|according|thanks|belongs?|invited?|forward(?:ed)?|introduced?|said|say|married|believe|confide|mensa(?:jes?|gem|gens)|correos?|gracias|obrigad[oa]|llamar?|ligar|señor|senhor)[ \t]+(?:\p{L}+[ \t]+)?\p{L}+[ \t]+$/iu;
+  const PLACE_NOUN = new Set(('airport aeropuerto aeroporto cathedral catedral city cities ciudad cidade hotel hotels hoteles hotéis hostel hostels ' +
+    'station estación estação metro harbour harbor port bridge beach river riverside park museum university weather climate forecast travel ' +
+    'trip trips tour tours tourism guide map maps flight flights region province district state county coast downtown centre center ' +
+    'restaurants office branch warehouse timezone time').split(' '));
+  const RE_PLACE_JOIN = String.raw`(?:[ \t]*[,/|&·→–—-][ \t]*|[ \t]+(?:and|or|to|y|e|o|a|para)[ \t]+|[ \t,;|→–—-]*(?:from|to)[ \t]*[:：][ \t]*)`;
+  const RE_JOIN_AFTER = new RegExp('^' + RE_PLACE_JOIN, 'iu'), RE_JOIN_BEFORE = new RegExp(RE_PLACE_JOIN + '$', 'iu');
+  const RE_LAST_WORDS = /(?:\p{Lu}[\p{L}\p{M}'’-]*[ \t]+(?:d[aeo]s?[ \t]+|del[ \t]+)?){0,3}\p{Lu}[\p{L}\p{M}'’-]*$/u;
+  const STREET = '(?:rua|avenida|av|travessa|praça|largo|calle|carrera|paseo|plaza|camino|via|street|road|avenue|lane)';
+  const RE_STREET_BEFORE = new RegExp(String.raw`(?:^|[^\p{L}])${STREET}\.?[ \t]+(?:(?:de|do|da|del|dos|das|la|el)[ \t]+){0,2}$`, 'iu');
+  // "Rua do Porto 12, Porto", "221 Baker Street, London", "4000-322 Porto": the end of a street address before the place
+  const RE_ADDRESS_BEFORE = new RegExp(String.raw`(?:(?:^|[^\p{L}])${STREET}\.?[ \t]+[^\n;:]{0,40}\d[^\n;:]{0,20}|\d[\p{L}\d-]{0,5},?[ \t]+${STREET}\b[^\n;:]{0,40}|\d[\p{L}\d-]{0,5},?[ \t]+[^\d\n,;:]{2,40}[ \t](?:${STREET_SUFFIX})\b\.?)[ \t]*,[ \t]*(?:\d[\d-]{2,8}[ \t]+)?$`, 'iu');
+  const placeKey = (s) => s.normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase().replace(/’/g, "'").replace(/\s+/g, ' ').trim();
+  const isPlaceName = (s) => !!(root.ABX && root.ABX.placeNames && root.ABX.placeNames.has(placeKey(String(s))));
+  let placeStarts = null;
+  // The longest known place that starts at `start`, as { start, end, key }.
+  function placeAt(text, start) {
+    const names = root.ABX && root.ABX.placeNames;
+    if (!names) return null;
+    if (!placeStarts) {
+      placeStarts = new Map();
+      for (const n of names) { const w = n.split(' '); placeStarts.set(w[0], Math.max(placeStarts.get(w[0]) || 0, w.length)); }
+    }
+    RE_PLACE_HERE.lastIndex = start;
+    const first = RE_PLACE_HERE.exec(text);
+    if (!first) return null;
+    let end = start + first[0].replace(/['’]s$/, '').length, key = placeKey(text.slice(start, end)), found = null;
+    const most = placeStarts.get(key) || 0;
+    for (let n = 1; n <= most; n++) {
+      if (names.has(key)) found = { start, end, key };
+      const next = n < most && RE_NEXT_WORD.exec(text.slice(end, end + 40));
+      if (!next) break;
+      end += next[0].length;
+      key = placeKey(text.slice(start, end));
+    }
+    return found;
+  }
+  // "Porto Cathedral", "Lahore airport": a place and one word for something that has a place
+  function placePhrase(text) {
+    const p = placeAt(text, 0), next = p && RE_NEXT_WORD.exec(text.slice(p.end));
+    return !!next && p.end + next[0].length === text.length && !givenName(p.key) && PLACE_NOUN.has(next[2].toLowerCase());
+  }
+  function mentionsPlace(text) {
+    if (!(root.ABX && root.ABX.placeNames) || typeof text !== 'string') return false;
+    for (const m of text.matchAll(RE_PLACE_WORD)) if (placeAt(text, m.index)) return true;
+    return false;
+  }
+  // The matches of a text read together with the words around it ({ lead, text, tail }), at the text's own positions.
+  function findInContext({ lead, text, tail }, opts) {
+    const from = lead.length, to = from + text.length, out = [];
+    for (const { contacts, ...m } of findAll(lead + text + tail, opts)) {
+      if (m.end > from && m.start < to) out.push({ ...m, start: Math.max(m.start, from) - from, end: Math.min(m.end, to) - from });
+    }
+    return out;
+  }
+  // 'person', 'place', or null when the text around the place does not tell.
+  function placeUse(text, p) {
+    const before = text.slice(Math.max(0, p.start - 80), p.start), after = text.slice(p.end, p.end + 48);
+    if (RE_PERSON_TITLE.test(before) || RE_PERSON_VERB.test(after) || RE_STREET_BEFORE.test(before) || RE_ADDRESS_BEFORE.test(before)) return 'person';
+    const given = givenName(p.key), next = RE_NEXT_WORD.exec(after), prev = /([\p{L}][\p{L}\p{M}'’-]*)[ \t]+$/u.exec(before);
+    const noun = next && PLACE_NOUN.has(next[2].toLowerCase()) && !(given && root.ABX.surnameWords && root.ABX.surnameWords.has(next[2].toLowerCase()));
+    if (next && !noun && /^\p{Lu}/u.test(next[2])) {
+      const w = next[2].toLowerCase(), country = root.ABX.countryNames && root.ABX.countryNames.has(placeKey(w)) && !givenName(w);
+      if (!country && !NOT_NAME.has(w) && (!commonWord(w) || givenName(w) || root.ABX.surnameWords.has(w))) return 'person';
+      if (country) return 'place';
+    }
+    if (prev && /^\p{Lu}/u.test(prev[1]) && givenName(prev[1])) return 'person';
+    if (noun) return 'place';
+    const join = RE_JOIN_AFTER.exec(after);
+    const other = join && placeAt(text, p.end + join[0].length);
+    if (other && !givenName(other.key)) return 'place';
+    const joined = RE_JOIN_BEFORE.exec(before);
+    const last = joined && RE_LAST_WORDS.exec(before.slice(0, joined.index));
+    if (last && last[0].split(/[ \t]+/).some((w, i, all) => { const n = all.slice(i).join(' '); return isPlaceName(n) && !givenName(placeKey(n)); })) return 'place';
+    if (RE_ABOUT_PERSON.test(before)) return null;
+    if (RE_PLACE_IN.test(before) || RE_TRAVEL_A.test(before) || (!given && (RE_PLACE_TO.test(before) || RE_PLACE_OF.test(before)))) return 'place';
+    return null;
+  }
+  // The places a page's text uses as places. title: the page's own title or main heading, where naming the place is
+  // enough unless it reads as part of a person's name.
+  function placesUsed(text, title = false) {
+    const out = [];
+    if (typeof text !== 'string' || !(root.ABX && root.ABX.placeNames)) return out;
+    if (text.length > MAX_SCAN) text = text.slice(0, MAX_SCAN);
+    RE_PLACE_WORD.lastIndex = 0;
+    for (let m; (m = RE_PLACE_WORD.exec(text));) {
+      const at = RE_PLACE_WORD.lastIndex, p = placeAt(text, m.index);
+      RE_PLACE_WORD.lastIndex = p ? p.end : at;
+      if (!p) continue;
+      const use = placeUse(text, p), before = text.slice(Math.max(0, p.start - 80), p.start);
+      const prev = /([\p{L}][\p{L}\p{M}'’-]*)[ \t]+$/u.exec(before);
+      if (use === 'place' || (title && !use && !givenName(p.key) && !RE_ABOUT_PERSON.test(before) &&
+          !(prev && /^\p{Lu}/u.test(prev[1]) && prev[1].length > 3 && !commonWord(prev[1].toLowerCase())))) out.push(p.key);
+    }
+    return out;
+  }
+  // "place:" entries for the learned names that contain one of these places.
+  function placeMarks(places, names) {
+    const keys = [...names].filter((n) => !String(n).startsWith(PLACE_MARK)).map((n) => ' ' + placeKey(String(n)) + ' ');
+    return [...places].filter((p) => keys.some((k) => k.includes(' ' + p + ' '))).map((p) => PLACE_MARK + p);
+  }
+  // A name match that is the place: "Porto", or "Porto Airport" and "Florence Italy".
+  function readsAsPlace(c, text, m) {
+    if (m.kind !== 'name' || m.company || m.sure) return false;
+    const p = placeAt(text, m.start);
+    if (!p || p.end > m.end && !isPlaceName(text.slice(m.start, m.end))) return false;
+    if (p.end < m.end && !/^[ \t]+\S+$/.test(text.slice(p.end, m.end))) return false;
+    const use = placeUse(text, p);
+    if (use === 'person') return false;
+    if (p.end < m.end) return use === 'place' && RE_NEXT_WORD.exec(text.slice(p.end))?.[0].length === m.end - p.end;
+    return use === 'place' || !m.beside && c.places.has(p.key) || !!m.guess;
+  }
+  // A street address with the place that ends it: "221 Baker Street, London".
+  function withPlace(m, start, out, text) {
+    const end = start + m.length, gap = /^[ \t]*,[ \t]*(?:\d[\d-]{2,8}[ \t]+)?/.exec(text.slice(end, end + 24));
+    const p = gap && placeAt(text, end + gap[0].length);
+    return p ? p.end - start : m.length;
+  }
+  // An element or cell that only calls itself a name ("Name", data-name) and holds a place the page uses as one.
+  function heldPlace(text, opts, label = '') {
+    return RE_PLAIN_NAME.test(label) && isPlaceName(text) && compile(opts).places.has(placeKey(text));
+  }
+
   function cleanName(s) {
     s = String(s == null ? '' : s).replace(/^From:\s*/i, '').replace(/\s+/g, ' ').trim();
     return isNameLike(s) ? s : null;
@@ -823,6 +1152,95 @@
   function studioName(s) {
     const name = cleanName(s);
     return name && !PAGE_LABEL.test(name) && !RE_COMPANY_HINT.test(name) ? name : null;
+  }
+
+  function givenName(w) {
+    const set = root.ABX && root.ABX.givenNames;
+    return !!(set && set.has(String(w).toLowerCase()));
+  }
+  function surnameOk(w) {
+    if (/^\p{Lu}\.$/u.test(w)) return true;
+    const t = w.toLowerCase();
+    if (NOT_NAME.has(t) || PAGE_LABEL.test(w) && t.length === w.length && PAGE_LABEL.exec(w)[0].length === w.length) return false;
+    return !commonWord(t) || !!(root.ABX && root.ABX.surnameWords && root.ABX.surnameWords.has(t));
+  }
+  // "Maria Okafor" -> its length; "Maria Settings" -> 0. parts: the surname words after the given name.
+  function personLength(m, place = false) {
+    const first = m.match(/^\S+/)[0];
+    if (!givenName(first)) return 0;
+    const pair = m.toLowerCase().split(/[ \t]+/).slice(0, 2).join(' ');
+    if (PLACE_PAIRS.has(pair)) return 0;
+    let len = first.length, kept = 0;
+    const re = /[ \t]+(\S+)/g;
+    re.lastIndex = first.length;
+    for (let p; (p = re.exec(m));) {
+      if (!surnameOk(p[1])) break;
+      kept++;
+      len = re.lastIndex;
+    }
+    if (!kept) return 0;
+    if (place && m.slice(first.length, len).split(/[ \t]+/).some((w) => w && commonWord(w.toLowerCase()))) return 0;
+    while (/[ \t]\p{Lu}\.$/u.test(m.slice(0, len))) len = m.slice(0, len).replace(/[ \t]+\p{Lu}\.$/u, '').length;
+    return len > first.length ? len : 0;
+  }
+  // The words after a person label, when they read as a name. field: the label names a name field ("Last name:", a
+  // "Last Name" column), so any 1-4 capitalised words are a name, common words included ("Doe", "Frank"); colon: a
+  // person label with a colon ("Owner: Okafor"); neither: text that only reads as a label ("Customer Maria Okafor").
+  function labelledPerson(words, colon, field = false) {
+    const list = String(words).trim().split(/[ \t]+/).filter(Boolean);
+    if (!list.length || list.length > (field ? 4 : 3)) return 0;
+    while (list.length && /^\p{Lu}\.?$/u.test(list.at(-1)) && list.length > 1) list.pop();
+    const name = list.join(' ');
+    const low = list.map((w) => w.toLowerCase().replace(/[.'’]+$/, ''));
+    if (low.some((w) => NOT_PERSON.has(w)) || RE_COMPANY_HINT.test(name) || /\.\p{L}|\p{L}['’]s\b|[\d@<>{}[\]|\\/=_:;!?#]/u.test(name)) return 0;
+    if (field && (RE_LABEL_ONLY.test(name) || RE_HEADING.test(name))) return 0;
+    if (field) return name.length >= 2 && name.length <= 60 && /^\p{Lu}/u.test(name) && !(list.length === 1 && PAGE_LABEL.test(name) && PAGE_LABEL.exec(name)[0].length === name.length) ? name.length : 0;
+    if (!isNameLike(name) || PAGE_LABEL.test(name)) return 0;
+    const rare = low.filter((w) => w.length >= 2 && !commonWord(w));
+    if (givenName(list[0])) return name.length;
+    if (colon ? !rare.length : list.length < 2 || rare.length < list.length) return 0;
+    return name.length;
+  }
+  // A person's name shown beside its label in another element ("Last Name" | "Doe", a table header, <dt>/<dd>): the
+  // label says the value is a person, so common words are names here.
+  function labelledName(label, text) {
+    if (!(root.ABX && root.ABX.givenNames) || typeof label !== 'string' || typeof text !== 'string' || label.length > 40 || text.length > 80) return null;
+    if (!RE_LABEL_ONLY.test(label)) return null;
+    const name = text.replace(/\s+/g, ' ').trim();
+    return labelledPerson(name, true, true) === name.length ? name : null;
+  }
+  // The person an avatar's or profile's label names: "Avatar of Maria Okafor", "Maria Okafor's profile".
+  function avatarLabelName(label) {
+    const m = typeof label === 'string' && RE_AVATAR_LABEL.exec(label.trim());
+    if (!m) return null;
+    const name = cleanName(m[1] || m[2]);
+    return name && !PAGE_LABEL.test(name) && !RE_COMPANY_HINT.test(name) ? name : null;
+  }
+  function runPersons(out, text, from, to) {
+    RE_PERSON.lastIndex = from;
+    for (let m; (m = RE_PERSON.exec(text));) {
+      if (m.index >= to) break;
+      const len = personLength(m[0] + m[1], RE_PLACE_BEFORE.test(text.slice(Math.max(0, m.index - 12), m.index)));
+      if (!len) continue;
+      out.push({ start: m.index, end: m.index + len, kind: 'name', guess: true });
+      RE_PERSON.lastIndex = m.index + len;
+    }
+    RE_PERSON_LABEL.lastIndex = from;
+    for (let m; (m = RE_PERSON_LABEL.exec(text));) {
+      if (m.index >= to) break;
+      if (!m[0]) { RE_PERSON_LABEL.lastIndex++; continue; }
+      const at = m.index + m[0].length;
+      RE_LABELLED.lastIndex = at;
+      const n = RE_LABELLED.exec(text);
+      if (!n) continue;
+      // code ("name: String(x)", "owner: PERSON", "connect({ name: PORT })"): a call or member right after the value,
+      // or a lower-case key with an upper-case constant inside an object or argument list ("owner: PERSON,");
+      // "Assignee: OKAFOR", "last name: DOE" and "Okafor (external)" are people
+      const after = text.slice(at + n[0].length);
+      if (/^(?:\(|\.\p{L}|\[)/u.test(after) || (/^\p{Ll}/u.test(m[0]) && /^\p{Lu}[\p{Lu}\d_]+$/u.test(n[0]) && (/[\d_]/.test(n[0]) || /^[ \t]*[,;}]/.test(after)))) continue;
+      const len = labelledPerson(n[0], !!(m[2] || m[4] || m[5]), !!m[2] || /[:：]/.test(m[4] || ''));
+      if (len && !WORDCH.test(text[at + len] || '')) out.push({ start: at, end: at + len, kind: 'name', sure: !RE_PLAIN_NAME.test(m[0]) });
+    }
   }
 
   // ---------- scanning ----------
@@ -892,35 +1310,57 @@
   }
 
   const isContact = m => m.kind === 'email' || m.kind === 'phone';
+  const categories = { email: 'emails', phone: 'phones', name: 'names', handle: 'names', address: 'addresses',
+    amount: 'amounts', id: 'ids', account: 'ids', iban: 'ids', card: 'ids', ip: 'ids' };
+
+  function blurItem(opts, category, value, label = value, card = false) {
+    if (!category || (!opts?.pageBlur && !opts?.onDetect)) return true;
+    const key = category + ':' + value.trim().replace(/\s+/g, ' ').toLowerCase();
+    opts.onDetect?.(key, label.trim());
+    if (!opts.pageBlur) return true;
+    // a whole card number is a secret, not an account detail: switching a category or all blur off does not show it
+    return opts.pageBlur.overrides.get(key) ?? (card || opts.pageBlur.categories[category]);
+  }
 
   function scanWindow(text, from, to, c, out, hasDigit, secrets) {
     if (hasDigit) {
-      if (text.indexOf('@') >= 0) run(out, RE_EMAIL, text, from, to, 'email', (m) => validEmail(m));
+      if (text.indexOf('@') >= 0) { run(out, RE_EMAIL, text, from, to, 'email', (m) => validEmail(m)); run(out, RE_EMAIL_CUT, text, from, to, 'email'); }
       if (text.indexOf('%40') >= 0) run(out, RE_EMAIL_ENC, text, from, to, 'email', (m) => { const v = validEmail(m.replace(/%40/i, '@')); return v ? v + 2 : v; });
       run(out, RE_CARD, text, from, to, 'card', checkCard);
       run(out, RE_IBAN, text, from, to, 'iban', checkIban);
-      if (!c.studioPage) run(out, RE_PHONE, text, from, to, 'phone', (m, s, o) => { phonesIn(m, s, o); return null; });
+      if (!c.studioPage || c.pageBlur) run(out, RE_PHONE, text, from, to, 'phone', (m, s, o) => { phonesIn(m, s, o); return null; });
       if (c.amounts) run(out, RE_AMOUNT, text, from, to, 'amount');
-      if (!c.studioPage) {
-        run(out, RE_ADDRESS, text, from, to, 'address');
-        run(out, RE_ADDRESS_PK, text, from, to, 'address');
+      if (!c.studioPage || c.pageBlur) {
+        run(out, RE_ADDRESS, text, from, to, 'address', withPlace);
+        run(out, RE_ADDRESS_PK, text, from, to, 'address', withPlace);
         run(out, RE_UUID, text, from, to, 'id');
       }
       run(out, RE_HEX, text, from, to, 'id', (m) => /\d/.test(m) && /[a-fA-F]/.test(m));
       run(out, RE_TOKEN, text, from, to, 'id', validToken);
-      if (!c.studioPage) {
+      if (!c.studioPage || c.pageBlur) {
         run(out, RE_ACCOUNT, text, from, to, 'account', (m, s, o, t) => !compactDate(m) && !isbnAt(t, s, m));
         runIps(out, text, from, to);
         if (RE_PHONE_HINT.test(text)) runLabelledPhones(out, text, from, to);
       }
     } else if (text.indexOf('@') >= 0) {
       run(out, RE_EMAIL, text, from, to, 'email', (m) => validEmail(m));
+      run(out, RE_EMAIL_CUT, text, from, to, 'email');
     }
     if (secrets) runSecrets(out, text, from, to);
     if (c.termRe) run(out, c.termRe, text, from, to, 'term');
     if (c.selfRe) run(out, c.selfRe, text, from, to, 'handle');
     if (c.nameRe) run(out, c.nameRe, text, from, to, 'name');
-    if (c.studioPage && c.nameHeur && RE_COMPANY_HINT.test(text)) {
+    if (c.nameWords) run(out, c.nameWords.re, text, from, to, 'name', (m, s) => {
+      const at = nameWordAt(c.nameWords, m, s, text);
+      if (at) out.push({ start: s, end: s + m.length, kind: 'name', word: true, beside: at === 'beside' });
+      return null;
+    });
+    if (c.pageBlur) {
+      run(out, /(?<="(?:custname|full_name|contact_name)"\s{0,3}:\s{0,3}")[^"\n]{2,60}(?=")/gi, text, from, to, 'name', m => !!studioName(m));
+      run(out, /(?<=\bcall (?:you |me )?(?:at|on) )\d{5,15}\b/gi, text, from, to, 'phone');
+      run(out, /(?<=\b(?:account|id|acct)(?: number| no\.?)?[: #]{1,4})[a-z0-9][a-z0-9-]{4,31}\b/gi, text, from, to, 'id', m => /\d/.test(m));
+    }
+    if ((c.studioPage || c.companies) && c.nameHeur && RE_COMPANY_HINT.test(text)) {
       run(out, RE_COMPANY, text, from, to, 'name', (m, start) => {
         let name = m;
         while (PAGE_LABEL.test(name) && /[ \t]/.test(name)) name = name.replace(/^\S+[ \t]+/, '');
@@ -930,6 +1370,12 @@
         return null;
       });
     }
+    if (c.persons) runPersons(out, text, from, to);
+    if (c.persons && RE_URL_HINT.test(text)) {
+      run(out, RE_URL_HANDLE, text, from, to, 'id', (m) => !/^(?:new|edit|settings|admin|home|index|login|search|all|list|overview|dashboard|me|about)$/i.test(m));
+      run(out, RE_URL_ID, text, from, to, 'id');
+    }
+    if (c.nameHeur && RE_HOME_HINT.test(text)) run(out, RE_HOME, text, from, to, 'name', (m) => !SHARED_HOME.test(m));
     if (c.nameHeur && text.indexOf('@') >= 0) runAtHandles(out, text, from, to);
     if (c.typed) runTyped(out, text, from, to, c);
     // a name written right beside an email or a phone number is blurred with it
@@ -953,6 +1399,19 @@
     });
   }
 
+  // A word inside its own full name is that name: shown or hidden with it, not an item of its own.
+  function outsideFullNames(matches) {
+    if (!matches.some((m) => m.word)) return matches;
+    const full = matches.filter((m) => m.kind === 'name' && !m.word && !m.company).sort((a, b) => a.start - b.start);
+    const inside = new Set();
+    let i = 0, end = -1;
+    for (const m of matches.filter((x) => x.word)) { // in text order
+      while (i < full.length && full[i].start <= m.start) end = Math.max(end, full[i++].end);
+      if (end >= m.end) inside.add(m);
+    }
+    return matches.filter((m) => !inside.has(m));
+  }
+
   function resolve(cands, out, offset) {
     cands.sort((a, b) => a.start - b.start || (b.end - b.start) - (a.end - a.start) || PRIORITY[a.kind] - PRIORITY[b.kind]);
     for (const m of cands) {
@@ -969,7 +1428,7 @@
           last.end = end;
           last.kind = 'term';
         }
-      } else out.push({ start, end, kind: m.kind, ...(m.company && { company: true }) });
+      } else out.push({ start, end, kind: m.kind, ...(m.company && { company: true }), ...(m.word && { word: true }) });
     }
     return out;
   }
@@ -987,16 +1446,26 @@
     // Fast path: no digit, no '@', no secret word and no term/name/self hit -> nothing to find.
     const hasDigit = RE_FAST.test(slice);
     const secrets = RE_SECRET_HINT.test(slice);
-    if (!hasDigit && !secrets && !c.typed && !(c.studioPage && c.nameHeur && RE_COMPANY_HINT.test(slice))) {
+    if (!hasDigit && !secrets && !c.typed && !(c.nameHeur && RE_HOME_HINT.test(slice)) && !(c.pageBlur && /name"/i.test(slice)) && !((c.studioPage || c.companies) && c.nameHeur && RE_COMPANY_HINT.test(slice)) && !(c.persons && (RE_PAIR.test(slice) || RE_URL_HINT.test(slice))) &&
+        !(c.persons && (RE_PERSON_LABEL.lastIndex = 0, RE_PERSON_LABEL.test(slice)))) {
       let hit = false;
       if (c.termRe) { c.termRe.lastIndex = 0; hit = c.termRe.test(slice); }
       if (!hit && c.selfRe) { c.selfRe.lastIndex = 0; hit = c.selfRe.test(slice); }
       if (!hit && c.nameRe) { c.nameRe.lastIndex = 0; hit = c.nameRe.test(slice); }
+      if (!hit && c.nameWords) { c.nameWords.re.lastIndex = 0; hit = c.nameWords.re.test(slice); }
       if (!hit) return out;
     }
     const cands = [];
     scanWindow(slice, from - sliceStart, to - sliceStart, c, cands, hasDigit, secrets);
-    return resolve(guard(slice, cands), out, sliceStart);
+    let named = guard(slice, cands);
+    if (root.ABX && root.ABX.placeNames) {
+      const sure = named.filter((m) => m.sure);
+      named = named.filter((m) => sure.some((s) => m.start < s.end && m.end > s.start) || !readsAsPlace(c, slice, m));
+    }
+    const matches = outsideFullNames(named);
+    if (!opts?.pageBlur && !opts?.onDetect) return resolve(matches, out, sliceStart);
+    const kept = matches.filter((m) => blurItem(opts, m.company && m.kind === 'name' ? 'companies' : categories[m.kind], slice.slice(m.start, m.end), undefined, m.kind === 'card'));
+    return resolve(kept, out, sliceStart);
   }
 
   // Whole string, in bounded windows.
@@ -1044,7 +1513,7 @@
     return out;
   }
 
-  // Capitalised 2-3 word names right before or after an email: "Jane Doe <jane@x.test>", "jane@x.test (Jane Doe)".
+  // Capitalised 2-3 word names right before or after an email: "Jane Doe <jane@x.com>", "jane@x.com (Jane Doe)".
   // Returns [{ start, end, kind: 'name', name }].
   function namesNearEmails(text) {
     if (typeof text !== 'string' || text.indexOf('@') < 0) return [];
@@ -1052,6 +1521,40 @@
     const emails = [];
     run(emails, RE_EMAIL, t, 0, t.length, 'email', (m) => validEmail(m));
     return nearEmails(t, emails);
+  }
+
+  // A text that may be a password or a code by the words that stand before it in another element: "<td>Password</td><td>…",
+  // "<b>Code:</b> 482913". -> the label to read it with, or ''.
+  const RE_LABEL_BEFORE = new RegExp('(?<![A-Za-z])(?:' + SECRET_LABEL + '|' + CODE_KIND + 's?|' + OTHER_CODE + 'code)[ \\t]*(?:is|was)?[ \\t]*[:=]?\\s*$', 'i');
+  // An amount or an email address that goes over neighbouring elements: "$" "4,655", "4,766" "USD", "dana" "@example.com".
+  // beside: () -> { lead, tail }, the words around the text, asked for only when the text can be a part of one.
+  // -> { lead, text, tail } to read it with, or null.
+  function runsOn(text, beside) {
+    if (text.length > 80 || !/[\d@]|^\s*[\w.%+-]+\s*$/.test(text)) return null;
+    const { lead, tail } = beside();
+    const amount = /^\s*\d/.test(text) && RE_CUR_BEFORE.test(lead) || /\d\s*$/.test(text) && RE_CUR_AFTER.test(tail);
+    const email = /[\w.%+-]+$/.test(text) && /^@[\w-]/.test(tail) || /[\w%+-]@$/.test(lead + text) && /^[\w-]/.test(tail) || /[\w%+-]@[\w.-]*$/.test(lead) && /^[\w.-]/.test(text) || /[\w%+-]$/.test(lead) && /^@[\w-]/.test(text) || /[\w%+-]@[\w.-]*$/.test(text) && /^[\w.-]/.test(tail);
+    return amount || email ? { lead, text, tail } : null;
+  }
+  // a cell that holds nothing but a currency
+  const currencyOnly = (text) => RE_CUR_ONLY.test(text);
+  // what a text shows by itself, and with the words beside it: together, in order and without overlaps
+  function withSplit(own, context, opts) {
+    const all = own.concat(findInContext(context, opts)).sort((a, b) => a.start - b.start || b.end - a.end), out = [];
+    for (const m of all) { const last = out.at(-1); if (last && m.start < last.end) last.end = Math.max(last.end, m.end); else out.push({ ...m }); }
+    return out;
+  }
+  function secretLabel(text, before) {
+    if (!/^\s*[^\s]{4,128}\s*$/.test(text) || !/\d/.test(text)) return '';
+    const label = RE_LABEL_BEFORE.exec(before.slice(-80));
+    return label ? label[0].replace(/[:=\s]*$/, '') + ': ' : '';
+  }
+
+  // redactText for a text read together with the words around it (findInContext).
+  function redactInContext(context, opts) {
+    let out = '', last = 0;
+    for (const m of findInContext(context, opts)) { out += context.text.slice(last, m.start) + '•'.repeat(m.end - m.start); last = m.end; }
+    return out + context.text.slice(last);
   }
 
   function redactText(text, opts, char) {
@@ -1073,7 +1576,7 @@
     return out + text.slice(last);
   }
 
-  // DOM name heuristics (REVIEW 8.2, list 1-3). Selectors only; the DOM layers walk the page.
+  // DOM name heuristics. Selectors only; the DOM layers walk the page.
   const PERSON_SELECTORS = [
     '[email]', '[data-hovercard-id]', '[data-hovercard-owner-id]', '[data-name]',
     '[itemtype*="Person"] [itemprop="name"]', '[aria-label^="From:"]',
@@ -1091,10 +1594,11 @@
   root.ABX = root.ABX || {};
   root.ABX.detect = {
     MAX_SCAN, KINDS, PLACEHOLDER,
-    findSensitive, findAll, redactText, placeholderText, namesNearEmails, isNameLike, cleanName, studioName,
+    findSensitive, findAll, redactText, placeholderText, namesNearEmails, isNameLike, cleanName, studioName, labelledName, avatarLabelName, PERSON_CLASS,
+    placesUsed, mentionsPlace, secretLabel, runsOn, withSplit, currencyOnly, findInContext, redactInContext, placeMarks, isPlaceName, heldPlace,
     selfIdentifiers, selfTermsFromEmail, MIN_SELF, wordOk, nameOk, siteWords, profileHandle,
-    typedHashes, typedTokens, typedFieldAllowed, redactLongTyped, newTypedKey, TYPED_BYTES, sha256, hmacFor,
-    PERSON_SELECTORS, AVATAR_SELECTORS, NAME_AUTOCOMPLETE, NAME_AUTOCOMPLETE_SELECTOR, nameHeuristics,
+    typedHashes, typedTokens, typedFieldAllowed, typedSecrets, heldSecrets, redactLongTyped, newTypedKey, TYPED_BYTES, sha256, hmacFor,
+    PERSON_SELECTORS, AVATAR_SELECTORS, NAME_AUTOCOMPLETE, NAME_AUTOCOMPLETE_SELECTOR, nameHeuristics, blurItem,
     _internal: { luhn, mod97 },
   };
 })(typeof globalThis !== 'undefined' ? globalThis : self);

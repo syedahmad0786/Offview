@@ -3,7 +3,7 @@
 // Ported to plain JS from OpenCut's ruler-utils.ts, without its per-frame branch (Studio's time is in ms, so the frame
 // intervals are replaced by sub-second ones):
 //   https://github.com/OpenCut-app/OpenCut/blob/cf5e79e919/apps/web/src/timeline/ruler-utils.ts
-//   commit cf5e79e919, MIT, OpenCut contributors (full licence in THIRD_PARTY_NOTICES.md)
+//   commit cf5e79e919, MIT, OpenCut contributors (full licence in ../THIRD_PARTY_NOTICES.md)
 
 // sub-second intervals in ms, used before whole seconds when zoomed far in; labels start at 100 ms so there is always
 // at least one tick between two labels

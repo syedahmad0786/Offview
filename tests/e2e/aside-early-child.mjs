@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createRig, sleep, waitFor } from './crash-safe-lib.mjs';
+import { holdTabs } from './held-tabs.mjs';
 
 const rig = await createRig();
 try {
@@ -16,7 +17,8 @@ try {
   const parent = await rig.browser.newPage();
   await parent.goto(rig.base + '/parent');
   const id = await control.evaluate(async url => (await chrome.tabs.query({ url }))[0].id, parent.url());
-  const { sessionId } = await call('start', { tabIds: [id] });
+  const { sessionId } = await call('start');
+  await holdTabs(rig.worker, sessionKey, id);
   await waitFor(async () => (await call('health')).tabs.some(t => t.tabId === id && t.pageReady), 'parent snapshot');
   await rig.worker.evaluate(() => {
     const run = chrome.scripting.executeScript.bind(chrome.scripting);

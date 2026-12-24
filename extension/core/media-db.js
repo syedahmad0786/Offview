@@ -17,7 +17,7 @@ const DB = 'abxMedia';
 const done = (req) => new Promise((resolve, reject) => { req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error); });
 const finished = (tx) => new Promise((resolve, reject) => { tx.oncomplete = () => resolve(); tx.onerror = tx.onabort = () => reject(tx.error || new Error('The media store could not be written.')); });
 
-export function openMediaDB() {
+export function openMediaDB(closed) {
   return new Promise((resolve, reject) => {
     const r = indexedDB.open(DB, 2);
     r.onupgradeneeded = () => {
@@ -28,7 +28,7 @@ export function openMediaDB() {
       store('shares', 'sessionId');
       store('counters', 'sessionId');
     };
-    r.onsuccess = () => resolve(r.result);
+    r.onsuccess = () => { r.result.onclose = () => closed?.(); resolve(r.result); };
     r.onerror = () => reject(r.error);
   });
 }

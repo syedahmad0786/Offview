@@ -1,4 +1,4 @@
-// regression: deleting a recording cannot half-succeed. A real media-store failure is injected in the extension's own
+// Deleting a recording cannot half-succeed. A real media-store failure is injected in the extension's own
 // service worker: the delete reports the media store as pending, the edit, scan cache and share grant are still
 // there and the delete is owed in chrome.storage.local, the id cannot be taken by an import meanwhile, and a new
 // worker finishes the purge at its start. A recording that later takes the id never inherits a grant.
@@ -126,7 +126,7 @@ try {
     try { rid = await importDump(db, d); session = await get(db, 'sessions', rid); } finally { db.close(); }
     const mdb = await openMediaDB();
     try {
-      // a grant row written before this import (as a pre-regression failed delete could have left behind)
+      // a grant row written before this import (as a delete that failed in an older version could have left behind)
       await new Promise((resolve, reject) => { const tx = mdb.transaction('shares', 'readwrite'); tx.objectStore('shares').put({ sessionId: rid, at: stale }); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); });
       return { rid, shared: await isShared(mdb, rid, session), importedAt: session.importedAt };
     } finally { mdb.close(); }

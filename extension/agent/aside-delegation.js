@@ -154,9 +154,10 @@ export async function delegatePage(req, sender, { live, edit, pages, sign, open 
     return { ...completion, allFinished: completion.issued > 0 && completion.unfinished === 0 };
   }
   if ((owner.delegations?.length || 0) >= 49) throw new AgentError('conflict', 'This recording has reached its browser helper limit.');
-  const token = 'ovj-' + crypto.randomUUID().replaceAll('-', '');
+  // one form for every code, so none enters a recording even when it is sent alone (shared/sanitize.js hideAccess)
+  const code = () => 'ovj-' + crypto.randomUUID().replaceAll('-', ''), token = code();
   const grant = { digest: await sign('aside-join\0' + token), expires: Date.now() + lifetime, tabs: [] };
-  if (pair) Object.assign(grant, { offer: crypto.randomUUID(), waiting: [] });
+  if (pair) Object.assign(grant, { offer: code(), waiting: [] });
   const state = await edit(owner.sessionId, s => ({ ...s, delegations: [...(s.delegations || []), grant] }));
   if (!state) throw invalid();
   if (pair) return { issued: state.delegations.length, expiresAt: grant.expires, offer: grant.offer };

@@ -158,6 +158,12 @@ test('typed tags reach only the member named with them', () => {
   assert.deepEqual([...by.get('s2').tags], [tag('b')]);
   assert.equal(typedByMember(['s1:' + tag('a'), 's1:' + tag('b'), 's1:' + tag('c')], 2).get('s1').overflow, true);
   assert.equal(typedByMember(null, 2).size, 0);
+  // a tag that must not be stored says so; the same one from an ordinary field may be
+  const held = typedByMember(['s1:!' + tag('a'), 's1:!' + tag('b'), 's1:' + tag('b'), 's1:!' + tag('c'), 's1:' + tag('d'), 's1:!short'], 9).get('s1');
+  assert.deepEqual([[...held.tags], [...held.held]], [['a', 'b', 'c', 'd'].map(tag), ['a', 'c'].map(tag)]);
+  // ordinary words are the ones a full list leaves out, never what may be a secret
+  const full = typedByMember(['s1:~' + tag('a'), 's1:~' + tag('b'), 's1:~' + tag('c'), 's1:' + tag('d'), 's1:!' + tag('e'), 's1:' + tag('a')], 2).get('s1');
+  assert.deepEqual([[...full.tags], [...full.plain], [...full.held], full.overflow], [['a', 'b', 'd', 'e'].map(tag), [tag('b')], [tag('e')], true]);
 });
 
 test('a shared document is captured with the most private settings of its members', () => {

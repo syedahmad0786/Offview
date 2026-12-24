@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright';
-import { serve, launch, openViewer, startExport, finishExport, ffprobe, lumaScan, memSampler, root } from '../tests/e2e/export-lib.mjs';
+import { serve, launch, openViewer, startExport, finishExport, ffprobe, lumaScan, memSampler, root, savedViewer } from '../tests/e2e/export-lib.mjs';
 
 const a = Object.fromEntries(process.argv.slice(2).reduce((acc, x, i, arr) => (x.startsWith('--') ? acc.concat([[x.slice(2), arr[i + 1] && !arr[i + 1].startsWith('--') ? arr[i + 1] : 'on']]) : acc), []));
 const session = path.resolve(a.session || path.join(root, 'samples/sample-session.json'));
@@ -20,7 +20,6 @@ async function launchUnpacked() {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'abx-export-prof-'));
   const ext = fs.mkdtempSync(path.join(os.tmpdir(), 'abx-export-ext-'));
   fs.cpSync(a['extension-dir'] ? path.resolve(a['extension-dir']) : path.join(root, 'extension'), ext, { recursive: true });
-  fs.copyFileSync(session, path.join(ext, 'bench-fixture.json'));
   const ctx = await chromium.launchPersistentContext(profile, { channel: 'chromium', headless: true, viewport: null,
     args: [`--load-extension=${ext}`, `--disable-extensions-except=${ext}`, ...(a['auto-share'] ? ['--auto-accept-this-tab-capture'] : []), '--window-size=1920,1080',
       '--screen-info={0,0 1920x1080}', `--force-device-scale-factor=${Number(a.dpr || 1)}`] });
@@ -33,7 +32,7 @@ if (ext) {
   const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
   p = await ctx.newPage();
   p.on('pageerror', e => errors.push(e.message));
-  await p.goto(new URL('viewer.html?demo=bench-fixture.json', sw.url()).href);
+  await p.goto(await savedViewer(ctx, sw, JSON.parse(fs.readFileSync(session))));
   await p.waitForFunction(() => window.__abx?.stage);
 } else p = await openViewer(ctx, base, errors);
 const model = await p.evaluate(() => { const m = window.__abx.model; return { tabs: m.tabs.length, steps: m.steps.length, rangeMs: m.end - m.playStart, events: m.tabs.reduce((n, t) => n + t.events.length, 0) }; });

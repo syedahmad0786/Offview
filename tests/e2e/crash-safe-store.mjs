@@ -86,6 +86,9 @@ try {
     await w.close();
     return (await handle.getFile()).size;
   }, { dir: dirB, file: (await rig.catalog(b.id)).file, rows: whole.rows.chunks2 });
+  // A page that has read a megabyte of the file keeps it and goes on showing it; the damage is met by a page that
+  // reads the file from disk, so this one starts anew.
+  await rig.control.reload();
   const broken = await rig.data(b.id);
   assert.ok(broken.error, 'reading past the cut fails');
   const checked = await rig.send({ cmd: 'safe.check', id: b.id });
@@ -132,6 +135,8 @@ try {
     await w.close();
   }, { dir: dirC, file: target[0], at: target[1] + Math.floor(target[2] / 2) });
   assert.equal((await rig.files())[dirC][target[0]], sizeC, 'the file is as long as before');
+  // read from disk by a page that has not read this file before (see 5)
+  await rig.control.reload();
   const flipped = await rig.data(c.id);
   assert.match(String(flipped.error), /could not be read from disk/, 'changed bytes are refused, not handed to the decoder');
   const checkedC = await rig.send({ cmd: 'safe.check', id: c.id });

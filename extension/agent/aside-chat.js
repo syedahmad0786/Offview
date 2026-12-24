@@ -2,23 +2,25 @@
 // Started only by the person: Studio's Conversation pane (a runtime message the worker accepts from Studio's own
 // top-level page) or "offview aside-import" at a terminal (the bridge's { type: 'aside-start' }). The worker resolves
 // the recording from its own store, the native bridge shows its own window and reads the chosen task's rows only after
-// the person's Import (agent/aside-import.mjs), and the rows are written through the same path as say (addChat: typed
-// values scrubbed, Strict applied, blurred when read) if the recording is still the one the window named. Messages
+// the person's Import (agent/aside-import.mjs), and the rows are written through the same path as say (addChat: Strict applied,
+// blurred when read) if the recording is still the one the window named. Messages
 // already posted with say are not added twice. No agent command reaches this. Never throws.
 // No chrome.* calls; the service worker passes them in.
-import { chatRole, chatIntent, chatText, placeMessages, CHAT_PER_RECORDING, CHAT_MAX } from '../core/conversation.js';
+import { chatRole, chatIntent, chatText, placeMessages, CHAT_PER_RECORDING } from '../core/conversation.js';
 import { traceFacts } from '../core/trace-facts.js';
 import { helperActor, actorName } from '../core/agent-lanes.js';
+import { rowParts } from '../core/agent-parts.js';
 
-// The host's messages, checked again: a role, words, a time; at most one recording's worth.
-export function asideRows(list, code = false, client) {
+// The host's messages, checked again: a role, words, a time; at most one recording's worth. A helper's rows need the
+// message that launched it in the same list, except between checkpoints (live), where an earlier one had it.
+export function asideRows(list, code = false, client, live = false) {
   const out = [];
   for (const m of Array.isArray(list) ? list : []) {
     if (out.length >= CHAT_PER_RECORDING) break;
     if (!m || typeof m !== 'object') continue;
     const role = chatRole(m.role);
     const raw = typeof m.text === 'string' ? m.text : '';
-    const text = m.task && raw.length <= CHAT_MAX && raw.trim() ? raw.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '') : chatText(raw);
+    const text = chatText(raw);
     const at = typeof m.at === 'number' && Number.isFinite(m.at) && m.at > 0 ? Math.round(m.at) : null;   // Aside's times are ms
     if (!role || !text || at == null) continue;
     const task = Number.isSafeInteger(m.task) && m.task > 0 ? m.task : null;
@@ -28,9 +30,9 @@ export function asideRows(list, code = false, client) {
     const change = code && task && role === 'agent' && kind === 'action' && m.change;
     const actor = client && role === 'agent' && helperActor(m, client);
     if (m.actor && !actor) continue;
-    out.push({ role, text, at, ...(kind ? { kind } : {}), ...(task ? { task } : {}), ...(m.opening === true ? { opening: true } : {}), ...(trace && { trace }), ...(change && { change }), ...(actor && { actor }) });
+    out.push({ role, text, at, ...(kind ? { kind } : {}), ...(task ? { task } : {}), ...(m.opening === true ? { opening: true } : {}), ...(trace && { trace }), ...(change && { change }), ...(actor && { actor }), ...(client && rowParts(m)) });
   }
-  if (!out.some(m => m.actor)) return out;
+  if (live || !out.some(m => m.actor)) return out;
   const calls = new Map();
   return out.filter(m => {
     if (m.actor) {
@@ -43,7 +45,7 @@ export function asideRows(list, code = false, client) {
   });
 }
 
-const NOT_CONNECTED = 'The Offview command-line bridge is not connected, and only it can read Aside\'s chat file. Install it (node agent/install.mjs) and turn Agent control on.';
+const NOT_CONNECTED = 'The Offview command-line bridge is not connected, and only it can read Aside\'s chat file. Install it (node agent/offview.mjs install) and turn Agent control on.';
 // The person's answer plus the read: the bridge's window waits 60 s, the read and the reply a little more.
 export const ASIDE_WAIT_MS = 90000;
 
@@ -99,7 +101,8 @@ export async function importAside(session, deps, { timeoutMs = ASIDE_WAIT_MS } =
     return res(['denied', 'expired', 'none', 'no_file'].includes(code) ? 'skipped' : 'failed', reason, { code });
   }
   const messages = asideRows(reply.messages);
-  const note = reply.truncated ? 'Only the first ' + messages.length + ' messages fit.' : null;
+  const truncated = reply.truncated || reply.messages?.length > CHAT_PER_RECORDING;
+  const note = truncated ? 'Only the first ' + messages.length + ' messages fit.' : null;
   const conflict = () => res('failed', 'The recording changed or was deleted while the window was open. Nothing was imported.', { code: 'conflict', found: messages.length });
   const now = await Promise.resolve(deps.getSession(session.id)).catch(() => null);
   if (!sameDest(now, dest)) return conflict();
@@ -107,7 +110,7 @@ export async function importAside(session, deps, { timeoutMs = ASIDE_WAIT_MS } =
   const placed = placeMessages(messages, { start: dest.startedAt, end: dest.endedAt });
   let r;
   // guard: checked again inside the write's transaction, so nothing is added to a recording replaced meanwhile
-  try { r = await deps.addChat({ sessionId: session.id, rows: placed.rows, src: 'aside', live: false, agent: 'aside', sameText: true, guard: (s) => sameDest(s, dest) }); } catch (e) { r = { ok: false, message: String(e && e.message || e) }; }
+  try { r = await deps.addChat({ sessionId: session.id, rows: placed.rows, ...(truncated && { truncated: true }), src: 'aside', live: false, agent: 'aside', sameText: true, guard: (s) => sameDest(s, dest) }); } catch (e) { r = { ok: false, message: String(e && e.message || e) }; }
   if (r && r.code === 'conflict' && r.changed) return conflict();
   if (!r || r.ok === false) return res('failed', String(r?.message || 'The recording did not take the messages.').slice(0, 300), { code: r?.code || 'error', found: messages.length });
   return res('done', note, { added: r.added || 0, duplicates: r.duplicates || 0, found: messages.length });

@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { mediaBrowser } from './agent-media-lib.mjs';
+import { mediaBrowser, unclaimedTab } from './agent-media-lib.mjs';
 import { poll } from './agent-video-browser.mjs';
+import { cliHeld } from './held-tabs.mjs';
 
 if (process.platform === 'win32') process.exit(0);
 const names = ['Orders', 'Order table', 'Inventory', 'Inventory table', 'Other task'];
@@ -31,7 +32,7 @@ const keep = (file, name) => { if (process.env.PAGES_OUT) fs.copyFileSync(file, 
 async function open(host, i) {
   const page = await b.ctx.page(`http://${host}:${server.address().port}/${i}`);
   await poll(async () => await page.evaluate(() => document.title) === names[i], 'page loaded');
-  const { tabId } = (await cli('tabs')).tabs.find(t => t.title === names[i]);
+  const tabId = await unclaimedTab(b.settings, page, names[i], cli);
   return { page, tabId };
 }
 
@@ -80,7 +81,7 @@ try {
     document.addEventListener('visibilitychange', () => { if (document.hidden) window.hiddenDuringTask = true; });
     setInterval(() => { document.querySelector('button').textContent = 'Other task ' + ++window.changes; }, 250);
   });
-  const start = await cli('start', '--tabs', `${orders.tabId},${stock.tabId}`);
+  const start = await cliHeld(b, 'tables', cli, [orders.tabId, stock.tabId]);
   assert.equal(start.tabs.length, 2);
   assert.ok(start.tabs.every(t => t.outcome === 'added' && t.preexisting));
   await cli('say', 'Which totals do the two tables show?', '--role', 'person', '--kind', 'instruction');

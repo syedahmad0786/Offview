@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { blurOn } from './blur-on.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const ext = path.join(root, 'extension');
@@ -46,6 +47,7 @@ for (const p of ctx.pages()) if (p.url().includes('library.html')) await p.close
 
 const ctl = await ctx.newPage();
 await ctl.goto(E('settings.html'));
+await blurOn(ctl);
 const send = (msg) => ctl.evaluate((m) => chrome.runtime.sendMessage(m), msg);
 
 const idle = await ctl.evaluate(async () => (await chrome.scripting.getRegisteredContentScripts()).length);
@@ -63,7 +65,7 @@ const pause = (ms = 700) => new Promise((r) => setTimeout(r, ms));
 
 await B.bringToFront(); await pause();
 await B.click('#name'); await B.keyboard.type('Sara Ahmed', { delay: 60 }); await pause(400);
-await B.click('#email'); await B.keyboard.type('sara.ahmed@northwind.test', { delay: 30 }); await pause(400);
+await B.click('#email'); await B.keyboard.type('sara.ahmed@northwind.io', { delay: 30 }); await pause(400);
 await B.click('#phone'); await B.keyboard.type('+92 300 1234567', { delay: 40 }); await pause(400);
 await B.selectOption('#plan', 'Growth'); await pause(400);
 await B.check('#nda'); await pause(400);
@@ -86,6 +88,7 @@ const viewerP = ctx.waitForEvent('page', { predicate: (p) => p.url().includes('v
 const tStop = Date.now();
 const stopped = await send({ cmd: 'stop' });
 const viewer = await viewerP;
+await viewer.evaluate(() => { window.__abxExportInStudio = true; });
 watch(viewer, 'viewer');
 // the viewer opens the first action's tab first and loads the others behind it: wait for all of them
 await viewer.waitForFunction(() => window.__abx && window.__abx.model && window.__abx.stage && !window.__abx.rest && !document.body.classList.contains('loading-tabs'), null, { timeout: 30000 });
@@ -139,11 +142,11 @@ check('director camera: the form card is fully in frame at the Save click', !!fr
 check('director bubble: shown, and covers neither the button nor the cursor', !!(framing && framing.bubble) && !overlaps(framing.bubble, framing.button) && !overlaps(framing.bubble, framing.cursor), JSON.stringify(framing && { bubble: framing.bubble, button: framing.button, cursor: framing.cursor }));
 const masked = await viewer.evaluate(() => {
   const st = window.__abx.stage; const vals = [];
-  for (const t of st.tiles.values()) { const d = t.r && t.r.iframe && t.r.iframe.contentDocument; if (!d) continue; for (const i of d.querySelectorAll('input,textarea')) if (i.value) vals.push({ v: i.value, sec: getComputedStyle(i).webkitTextSecurity, type: i.type }); }
+  for (const t of st.tiles.values()) { const d = t.r && t.r.iframe && t.r.iframe.contentDocument; if (!d) continue; for (const i of d.querySelectorAll('input,textarea')) if (i.value) vals.push({ v: i.value, filter: getComputedStyle(i).filter, type: i.type }); }
   return vals;
 });
-const shown = masked.filter((x) => !/^[*•\s]*$/.test(x.v) && x.sec !== 'disc' && !['checkbox', 'radio', 'submit', 'button'].includes(x.type));
-check('privacy: replayed fields hold no visible typed text', shown.length === 0, JSON.stringify(masked.slice(0, 4)));
+const contacts = masked.filter(x => /Sara Ahmed|sara\.ahmed@northwind\.io|1234567/.test(x.v));
+check('privacy: replay keeps and visibly blurs the three typed contacts', contacts.length === 3 && contacts.every(x => x.filter.includes('blur(')), JSON.stringify(contacts));
 
 await viewer.click('#mGrid');
 await viewer.waitForTimeout(1200);
@@ -182,7 +185,7 @@ const exportOnce = async (fmt, kind) => {
 };
 // select a range on the timeline for the video exports (first 60% of the session)
 await viewer.evaluate(() => { const s = window.__abx; s.tl.setSelection({ from: s.model.playStart, to: s.model.playStart + (s.model.end - s.model.playStart) * 0.6 }); });
-// Round 3: the export runs in a popup window of its own; the viewer's window keeps its state and bounds.
+// The export runs in a popup window of its own; the viewer's window keeps its state and bounds.
 const winOf = () => viewer.evaluate(async () => { const w = await chrome.windows.getCurrent(); return { id: w.id, state: w.state, left: w.left, top: w.top, width: w.width, height: w.height }; });
 const vw0 = await winOf();
 let exportWins = null;

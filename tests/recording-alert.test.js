@@ -108,19 +108,70 @@ test('Stop and the same terminal job distinguish held images from omitted work',
   }
 });
 
-test('installed owner loop checks helper receipts, warns in the task and stops even on failure', () => {
+test('the installed Aside skill leaves recording to the main task and names every loss', () => {
   const skill = configureAgent('aside', null, null);
-  assert.match(skill, /delegated helper.*Never Start or Stop/);
-  assert.match(skill, /Start and verify it BEFORE delegating/);
-  assert.match(skill, /Recording started late.*fresh handoff/);
-  assert.match(skill, /cmd=delegate&agent=aside&key=KEY/);
-  assert.match(skill, /window\.offviewResult\.result\.openPrefix/);
-  assert.match(skill, /cmd=delegations&agent=aside&key=KEY/);
-  assert.match(skill, /pending = pendingPages = 0/);
-  assert.match(skill, /cmd=health&check=pages/);
-  assert.match(skill, /pageReady === true and state === "ok".*Recheck after navigation/);
-  assert.match(skill, /even if blocked.*explicitly Stop your own recording once/);
-  assert.match(skill, /Repeat known gaps and unverified pages/);
-  assert.match(skill, /explicitly say the video is partial/);
-  assert.match(skill, /Never count tabs as unique pages, links or verified scrolls/);
+  assert.match(skill, /If you are a subagent, make neither call/);
+  assert.match(skill, /Start, before any other work/);
+  assert.match(skill, /If work had already begun, say that it is not in the recording/);
+  assert.match(skill, /On an error, say that nothing is recorded, and why/);
+  assert.match(skill, /Already recording this task\? Go on with that recording and run nothing/);
+  assert.match(skill, /Never call a recording complete when something is missing/);
+  assert.match(skill, /`waitingForHelpers`: it saves itself when your subagents are done.*Do not stop again/);
+});
+
+test('a Stop after the recording ended by itself gets that recording and the reason; a second Stop is still refused', async () => {
+  const { db, deps } = fakeDeps();
+  const router = createRouter(deps);
+  const run = (cmd, args = {}) => router.handle({ cmd, args: { sessionKey: 'owner', ...args }, agent: 'aside' }, { via: 'page' });
+  const { sessionId } = (await run('start')).result;
+  db.live.clear();
+  Object.assign(db.sessions.get(sessionId), { endedAt: 125000, stopReason: 'no_tabs', tabCount: 0, capturedTabs: 0 });
+  db.tabs.set(sessionId, []);
+  const late = (await run('stop')).result;
+  assert.deepEqual([late.recording, late.sessionId, late.saved, late.stopped.reason], [false, sessionId, true, 'no_tabs']);
+  assert.deepEqual(db.stops, [], 'nothing is stopped twice');
+  assert.match(recordingResult('stop', {}, late).recordingAlert, /already ended when you stopped it.*No tab was claimed.*No page is in this recording/);
+  assert.equal((await router.handle({ cmd: 'stop', args: { sessionKey: 'other' }, agent: 'aside' }, { via: 'page' })).error.code, 'conflict', 'another key learns nothing');
+  assert.equal((await router.handle({ cmd: 'stop', args: { sessionKey: 'other', id: sessionId }, agent: 'aside' }, { via: 'page' })).error.code, 'not_found');
+  for (const stopReason of ['agent', 'person']) {
+    db.sessions.get(sessionId).stopReason = stopReason;
+    assert.equal((await run('stop')).error.code, 'conflict');
+  }
+});
+
+test('that the person has not said yet whether Offview may film is a note of Start, once, and never an alert', async () => {
+  const { db, deps } = fakeDeps(), create = deps.start;
+  let answer = null;
+  deps.start = async (o) => { const st = await create(o); if (!st.reused && answer === null) db.sessions.get(st.sessionId).tabVideoLost = 'ask'; return st; };
+  const router = createRouter(deps);
+  const run = async (sessionKey, cmd) => { const { result, error } = await router.handle({ cmd, args: { sessionKey }, agent: 'aside' }, { via: 'page' }); assert.ok(result, error?.message); return recordingResult(cmd, {}, result); };
+  const first = await run('one', 'start');
+  assert.match(first.filmNote, /asks the person once/);
+  for (const r of [first, await run('one', 'start'), await run('one', 'status'), await run('one', 'health'), await run('one', 'stop')]) {
+    assert.doesNotMatch(r.recordingAlert || '', /film/);
+    assert.equal(r.tabVideoLost, undefined);
+    if (r !== first) assert.equal(r.filmNote, undefined);
+  }
+  for (answer of [false, true]) assert.equal((await run('after-' + answer, 'start')).filmNote, undefined, 'not again after an answer');
+  db.sessions.get((await run('lost', 'start')).sessionId).tabVideoLost = 'cancelled';
+  assert.match((await run('lost', 'status')).recordingAlert, /notice about Offview was closed/, 'what is really lost is still an alert');
+});
+
+test('that the window was minimized and drew nothing is said once while it is so, and at Stop with how long it was', async () => {
+  const { db, deps } = fakeDeps(), clock = deps.now();
+  const router = createRouter({ ...deps, now: () => clock, awayTold: async (id) => { db.sessions.get(id).tabVideoAway.told = true; } });
+  const run = async (sessionKey, cmd) => { const { result, error } = await router.handle({ cmd, args: { sessionKey }, agent: 'aside' }, { via: 'page' }); assert.ok(result, error?.message); return recordingResult(cmd, {}, result); };
+  const session = db.sessions.get((await run('one', 'start')).sessionId);
+  assert.equal((await run('one', 'status')).filmNote, undefined);
+  session.tabVideoAway = { since: clock - 40000, ms: 0 };
+  const said = await run('one', 'status');
+  assert.match(said.filmNote, /^Aside has been minimized for 40 seconds\. .*no real video; the pages, clicks and chat are complete.*open behind others/);
+  assert.doesNotMatch(said.recordingAlert || '', /minimized/);
+  assert.equal((await run('one', 'status')).filmNote, undefined, 'once');
+  session.tabVideoAway = { since: null, ms: 178000, told: true };
+  assert.equal((await run('one', 'status')).filmNote, undefined, 'the window is back');
+  assert.match((await run('one', 'stop')).filmNote, /^Aside was minimized for 3 minutes\./);
+  const lost = db.sessions.get((await run('two', 'start')).sessionId);
+  Object.assign(lost, { tabVideoAway: { since: null, ms: 60000 }, tabVideoLost: 'cancelled' });
+  assert.equal((await run('two', 'stop')).filmNote, undefined, 'another reason says it all');
 });

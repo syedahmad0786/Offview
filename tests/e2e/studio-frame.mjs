@@ -1,5 +1,5 @@
-// Studio's export frame (regression, plan slice B), in Chromium on the sample recording. While a person watches, the
-// page keeps its full size (the test bar: at least 60% of the window height). The frame turns on by itself while the
+// Studio's export frame, in Chromium on the sample recording. While a person watches, the
+// page keeps its full size (the bar: at least 60% of the window height). The frame turns on by itself while the
 // inspector's Export or Style tab is open, following their shape and captions, and back off when it closes; the header's
 // 16:9 | 9:16 control and the command menu turn it on for good (remembered). Inside it, the main page, its site
 // header and the captions bar sit where an export composition (the same Stage in export layout, 1920x1080 or
@@ -153,8 +153,10 @@ for (const fmt of ['16x9', '9x16']) {
 await p.click('#aspect [data-f="16x9"]');
 await p.waitForTimeout(400);
 const railText = () => p.evaluate(() => document.querySelector('#stage .chat-rail .cr-feed')?.textContent || '');
-const blurred = await railText();
 await p.evaluate(() => document.activeElement?.blur());
+await p.keyboard.press('b'); // Studio starts with blur off
+await p.waitForTimeout(400);
+const blurred = await railText();
 await p.keyboard.press('b');
 await p.waitForTimeout(400);
 const revealed = await railText();
@@ -203,7 +205,7 @@ await p.waitForTimeout(500);
 await p.reload(); await ready(); await p.waitForTimeout(500);
 check('"Hide the export frame" in the command menu goes back to the full-size page, remembered', !(await framed()) && await p.evaluate(() => window.__abx.layout.frame === false));
 
-// ---------- the test bar with the frame off (measured as viewer-layout.mjs does: the main tile's height over the window's) ----------
+// ---------- the same bar with the frame off (measured as viewer-layout.mjs does: the main tile's height over the window's) ----------
 const sizes = [];
 for (const [label, w, h, dpr] of [['1920x1080', 1920, 1080, 1], ['2040x1220@1.65', 2040, 1220, 1.65], ['2560x1440', 2560, 1440, 1]]) {
   const q = await b.newPage({ viewport: { width: Math.round(w), height: Math.round(h) }, deviceScaleFactor: dpr });

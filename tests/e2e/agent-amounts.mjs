@@ -1,6 +1,6 @@
-// Prices and amounts on every agent surface: one recording with a price, read by an agent in the three
-// states the person can choose: the default (amounts not blurred), Settings > Prices and amounts on, and a recording
-// made with Strict privacy. Frame, contact sheet, render, the Studio video and the step text (show) must agree: the
+// Prices and amounts on every agent surface: a recording with a price, read by an agent in the
+// three states the person can choose: Settings > Prices and amounts off, on, and a recording made with Strict
+// privacy. Each recording keeps the choice it was made with (its blur choices in Studio). Frame, contact sheet, render, the Studio video and the step text (show) must agree: the
 // price is readable in all of them, or in none.
 // Usage: node tests/e2e/agent-amounts.mjs   (starts its own Xvfb + openbox, like the other agent media suites)
 // SHOTS=dir keeps each recording's frame and sheet there.
@@ -14,6 +14,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { mediaBrowser } from './agent-media-lib.mjs';
 import { poll } from './agent-video-browser.mjs';
 import { cliJob } from './agent-video-jobs-lib.mjs';
+import { cliHeld } from './held-tabs.mjs';
 
 if (process.platform === 'win32') {
   console.log('Skipped: this suite uses a disposable native host profile without Windows registry changes.');
@@ -59,7 +60,7 @@ try {
     const page = await b.ctx.page(url);
     await poll(() => page.evaluate(() => document.readyState === 'complete'), 'the invoice page');
     const tab = await b.settings.evaluate(async (u) => (await chrome.tabs.query({})).filter((t) => t.url === u).sort((x, y) => y.id - x.id)[0].id, url);
-    const { sessionId: id } = await cli('start', '--tabs', tab, ...(strict ? ['--strict'] : []));
+    const { sessionId: id } = await cliHeld(b, 'amounts-task', cli, tab, ...(strict ? ['--strict'] : []));
     assert.ok(id, 'recording started');
     for (let i = 0; i < 3; i++) {
       await delay(1000);
@@ -90,14 +91,14 @@ try {
   const SHOWN = 0.002;
   const verdict = (r) => ({ show: r.show, frame: r.frame > SHOWN, sheet: r.sheet > SHOWN, render: r.render > SHOWN, video: r.video > SHOWN });
 
-  const plain = await record(false);
   await blurAmounts(false);
+  const plain = await record(false);
   const off = await surfaces(plain);
-  assert.deepEqual(verdict(off), { show: true, frame: true, sheet: true, render: true, video: true }, 'the default: the price reads everywhere ' + JSON.stringify(off));
-  console.log('PASS default (Prices and amounts off): the price reads in show, frame, sheet, render and video ' + JSON.stringify(off));
+  assert.deepEqual(verdict(off), { show: true, frame: true, sheet: true, render: true, video: true }, 'the switch off: the price reads everywhere ' + JSON.stringify(off));
+  console.log('PASS Prices and amounts off: the price reads in show, frame, sheet, render and video ' + JSON.stringify(off));
 
   await blurAmounts(true);
-  const on = await surfaces(plain);
+  const on = await surfaces(await record(false));
   assert.deepEqual(verdict(on), { show: false, frame: false, sheet: false, render: false, video: false }, 'the switch on: the price is covered everywhere ' + JSON.stringify(on));
   console.log('PASS Prices and amounts on: the price is covered in show, frame, sheet, render and video ' + JSON.stringify(on));
 

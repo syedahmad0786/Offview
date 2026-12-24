@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { workerURL } from './worker-url.mjs';
 import { execFile, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
@@ -155,7 +156,7 @@ async function unattendedAgentVideo(selected) {
     {
       const adapter = path.join(extension, 'viewer-export.js');
       const source = await readFile(adapter, 'utf8');
-      const beforeChoice = 'const model = withoutScreens(source);';
+      const beforeChoice = 'const model = pageOnly ? pageOnlyModel(source) : withoutScreens(source);';
       assert.ok(source.includes(beforeChoice));
       // A test-only gate before the renderer is chosen: the initial request can be cancelled before any job id exists.
       const gate = transition ? 'window.__unattendedTrace.selection = { hidden: document.hidden, ms: performance.now() };'
@@ -195,7 +196,7 @@ async function unattendedAgentVideo(selected) {
       }
     });
     ctx = await nativeBrowser(profile, extension, dir, { allowCoveredPaint: coveredPaint });
-    await poll(async () => (await ctx.targets()).some(t => t.url === pageUrl('sw.js')), 'extension service worker');
+    await poll(async () => (await ctx.targets()).some(t => t.url === workerURL), 'extension service worker');
     const settings = await ctx.page(pageUrl('settings.html#agent'));
     await wait(settings, () => !!document.querySelector('#agent-on'), 'agent consent toggle');
     await settings.evaluate(async dump => {
@@ -311,7 +312,7 @@ async function unattendedAgentVideo(selected) {
       assert.deepEqual(r.omittedScenes, omittedScenes);
       assert.equal(r.omittedDurationMs, omittedScenes.reduce((sum, x) => sum + x.durationMs, 0));
       const { file, suggestedFilename } = await poll(() => ctx.downloads[downloads], `${name} complete video download`);
-      assert.match(suggestedFilename, /^offview-recording-16x9\.(mp4|webm)$/i);
+      assert.match(suggestedFilename, /^offview-\d{4}-\d{2}-\d{2}-\d{4}-16x9\.(mp4|webm)$/i);
       assert.equal(ctx.downloadStarts.length, starts + 1);
       assert.equal((await stat(file)).size, r.bytes);
       assert.equal(ffprobe(file).nb_frames, r.frames);
@@ -471,7 +472,7 @@ async function unattendedAgentVideo(selected) {
       assertStarted(blankJob, id);
       // The minimized owner can wait: the same job waits for the person instead of delivering unverified pixels.
       const blankStatus = await settle(() => blank.tool('offview_export_video_status', { id, jobId: blankJob.jobId }));
-      assert.deepEqual(blankStatus, { id, jobId: blankJob.jobId, status: 'waiting_for_visibility', message: 'Open the Aside window; export will continue' },
+      assert.deepEqual(blankStatus, { id, jobId: blankJob.jobId, status: 'waiting_for_visibility', message: 'Show the browser window containing Offview Studio; export will continue' },
         'unverified pixels must not be delivered');
       assert.equal(ctx.downloadStarts.length, starts);
       await studio.evaluate(() => document.querySelector('section.xbar[aria-label="Waiting video export"] button').click());

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync as exec } from 'node:child_process';
 import { chromium } from 'playwright';
-import { root, ffprobe, startExport, finishExport, installExportWindowHook } from './export-lib.mjs';
+import { root, ffprobe, startExport, finishExport, frontAfterInstall, installExportWindowHook } from './export-lib.mjs';
 import { START, HOUR } from '../../perf/long-fixture.mjs';
 
 const out = process.argv[2] || fs.mkdtempSync(path.join(os.tmpdir(), 'abx-indexed-scenes-'));
@@ -77,6 +77,7 @@ function observeEncoder(owner) {
 try {
   const worker = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
   const origin = new URL('/', worker.url()).href;
+  await ctx.addInitScript(() => { window.__abxExportInStudio = true; });
   const page = await ctx.newPage();
   await page.goto(origin + 'settings.html');
   const id = await page.evaluate(async dump => {
@@ -85,6 +86,7 @@ try {
   }, fixture);
   await page.goto(origin + 'viewer.html?session=' + encodeURIComponent(id));
   await page.waitForFunction(() => window.__abx?.replay && window.__abx?.stage);
+  await frontAfterInstall(page);
   let interrupted = false;
   for (const [selected, layout, restart] of process.env.ABX_MASK_ONLY ? [] : [[0, 'grid'], [0, 'director'], [1, 'grid'], [0, 'grid', true], [0, 'grid', true]]) {
     await page.locator('#export').click();
@@ -148,7 +150,7 @@ try {
   maskFixture.steps = [[1, 250], [2, 9000], [1, 15500]].map(([tabId, ts]) =>
     ({ tabId, ts: START + ts, kind: 'click', verb: 'Clicked', target: 'Next', url: tabs[tabId - 1].url }));
   const maskId = await page.evaluate(async dump => {
-    await chrome.storage.local.set({ abxSettings: { privateSites: ['orchid.test'] } });
+    await chrome.storage.local.set({ abxSettings: { privateSites: ['orchid.test'], blur: { enabled: true, chosen: true } } });
     const s = await import('/db.js'), db = await s.openDB();
     try { return await s.importDump(db, dump); } finally { db.close(); }
   }, maskFixture);

@@ -97,6 +97,24 @@ sealed class Fixture : NativeWindow, IDisposable {
             g.FillRectangle(Brushes.Black, 0, 0, size.Width, 80);
             g.DrawString("Offview synthetic window    UPDATE " + tick, font, Brushes.Orange, 32, 24);
         }
+        Present();
+    }
+
+    // bench-small: what an agent's chat page shows while someone watches it. A 480x270 "stream" changes every tick
+    // and a new chat line appears every 20 ticks; the rest of the window stays as it was.
+    void PaintSmall(int tick) {
+        using (var brush = new SolidBrush(Color.FromArgb(tick * 7 % 256, 80, 160)))
+            g.FillRectangle(brush, 1200, 300, 480, 270);
+        g.DrawString("LIVE " + tick, font, Brushes.White, 1220, 320);
+        if (tick % 20 == 0) {
+            int row = tick / 20 % 18;
+            g.FillRectangle(Brushes.Black, 32, 700 + row * 34, 1100, 34);
+            g.DrawString("viewer" + tick % 97 + ": message " + tick, font, Brushes.White, 32, 700 + row * 34);
+        }
+        Present();
+    }
+
+    void Present() {
         var dc = CreateCompatibleDC(IntPtr.Zero);
         var obj = canvas.GetHbitmap();
         var old = SelectObject(dc, obj);
@@ -240,11 +258,15 @@ sealed class Fixture : NativeWindow, IDisposable {
             }
             if (!SetProcessDpiAwarenessContext((IntPtr)(-4))) return 2;
             hosted = args.Length > 1 && args[1] == "--hosted";
-            bool large = !hosted && args.Length > 1, busy = large && args[1] == "busy";
+            // bench-busy / bench-idle (windows-capture.mjs --bench): a window the size of a maximized laptop browser,
+            // repainted in full as fast as it can or painted once
+            bool bench = !hosted && args.Length > 1 && args[1].StartsWith("bench-");
+            bool large = !hosted && args.Length > 1, busy = large && (args[1] == "busy" || args[1] == "bench-busy");
+            bool small = bench && args[1] == "bench-small";
             var memory = new ulong[8];
             memory[0] = 64;
             if (large && (!GlobalMemoryStatusEx(memory) || memory[2] < 3900000000L || memory[4] < 6500000000L)) return 6;
-            size = large ? new Size(3840, 2160) : new Size(800, 450);
+            size = bench ? new Size(2576, 1408) : large ? new Size(3840, 2160) : new Size(800, 450);
             x = hosted ? 32 : GetSystemMetrics(76) - size.Width - 150;
             using (var cover = new Fixture(true, "Cover"))
             using (var target = new Fixture(false, args[0])) {
@@ -254,7 +276,7 @@ sealed class Fixture : NativeWindow, IDisposable {
                     command = "stop";
                 }) { IsBackground = true }.Start();
                 Console.WriteLine(target.Handle.ToInt64() + " " + TestWindowSupport(target.Handle).ToString("x8"));
-                int tick = 0, interval = large && !busy ? 1000 : 200;
+                int tick = 0, interval = bench ? (busy ? 1 : small ? 33 : Int32.MaxValue) : large && !busy ? 1000 : 200;
                 var clock = Stopwatch.StartNew();
                 while (clock.Elapsed.TotalSeconds < 80 && command != "stop") {
                     Application.DoEvents();
@@ -273,10 +295,11 @@ sealed class Fixture : NativeWindow, IDisposable {
                         if (GetWindow(target.Handle, 3) != cover.Handle) return 4;
                         if (clock.ElapsedMilliseconds / interval > tick) {
                             tick = (int)(clock.ElapsedMilliseconds / interval);
-                            target.Paint(tick, busy);
+                            if (small) target.PaintSmall(tick);
+                            else target.Paint(tick, busy);
                         }
                     }
-                    Thread.Sleep(25);
+                    Thread.Sleep(bench ? 5 : 25);
                 }
             }
             return activated ? 3 : 0;

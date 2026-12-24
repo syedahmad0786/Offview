@@ -14,7 +14,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
-import { CHAT_MAX, CHAT_PER_RECORDING } from '../extension/core/conversation.js';
+import { chatText, CHAT_PER_RECORDING } from '../extension/core/conversation.js';
 
 export const ASIDE_TESTED = '2.26.1211.747';
 export const ASIDE_SESSION = /^[A-Za-z0-9_-]{6,64}$/;
@@ -28,9 +28,19 @@ export function asideDbPath(env = process.env) {
   return path.join(os.homedir(), '.aside', 'u', '0', 'bayside.sqlite');
 }
 
+// Every account of Aside on this computer (u/0, u/1, ...), the usual one first.
+export function asideDbPaths(env = process.env) {
+  const first = asideDbPath(env);
+  if (env.OFFVIEW_ASIDE_DB) return [first];
+  const root = path.join(os.homedir(), '.aside', 'u');
+  let names = [];
+  try { names = fs.readdirSync(root).filter(n => /^\d{1,3}$/.test(n)).sort((a, b) => a - b); } catch { /* not installed */ }
+  return [...new Set([first, ...names.map(n => path.join(root, n, 'bayside.sqlite'))])].filter((f, i) => !i || fs.existsSync(f));
+}
+
 const fail = (code, reason) => ({ ok: false, code, reason, messages: [] });
 export const parse = (s) => { try { const v = JSON.parse(s); return v && typeof v === 'object' ? v : null; } catch (e) { return null; } };
-export const cap = (t) => { const s = String(t).replace(/\r\n?/g, '\n').trim(); return s.length > CHAT_MAX ? s.slice(0, CHAT_MAX - 1).trimEnd() + '…' : s; };
+export const cap = chatText;
 // Only the parts of type text; thinking, tool calls, tool results and images are never read.
 export function textOf(content) {
   if (typeof content === 'string') return content;
@@ -46,7 +56,22 @@ export function toolsOf(content) {
 export function personText(body) {
   const m = body && body.message;
   if (!m || m.role !== 'user') return '';
-  return textOf(m.content).trim();
+  const text = textOf(m.content);
+  return text.trim() ? text : '';
+}
+const ATTACHED = /image|file|document|audio|video|attachment/i;
+function attachedLine(content) {
+  if (!Array.isArray(content)) return '';
+  const types = content.map(p => typeof p?.type === 'string' && p.type !== 'text' && ATTACHED.test(p.type) ? p.type : '').filter(Boolean);
+  const images = types.filter(t => /image/i.test(t)).length, files = types.length - images;
+  const said = [images && `${images} ${images === 1 ? 'image' : 'images'}`, files && `${files} ${files === 1 ? 'file' : 'files'}`].filter(Boolean);
+  return said.length ? `[${said.join(' and ')} attached]` : '';
+}
+// The same for a recording, with what was attached counted (never read), so a message with a picture does not look
+// like one without.
+export function personSaid(body) {
+  const text = personText(body), attached = body?.message?.role === 'user' ? attachedLine(body.message.content) : '';
+  return text && attached ? text + '\n' + attached : text || attached;
 }
 const used = (counts) => 'Used ' + [...counts].map(([name, n]) => (n > 1 ? name + ' (' + n + '×)' : name)).join(', ');
 
@@ -68,8 +93,8 @@ export function asideMessages(events) {
     } else if (e.kind === 'message') {
       const m = body.message;
       if (!m || m.role !== 'assistant') continue;   // toolResult and anything else: not the conversation
-      const text = textOf(m.content).trim();
-      if (text) { flush(); out.push({ role: 'agent', text: cap(text), at }); continue; }
+      const text = textOf(m.content);
+      if (text.trim()) { flush(); out.push({ role: 'agent', text: cap(text), at }); continue; }
       const names = toolsOf(m.content);
       if (!names.length) continue;
       tools ||= { at, counts: new Map() };

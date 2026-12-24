@@ -3,6 +3,7 @@ import { getLanes, openScreenDB } from '../screen/store.js';
 import { indexedSopOptions, sopOptions } from './names.js';
 import { buildReplayOverview, buildSession } from './session.js';
 import { maskLearned, matchingMoments, recordingDocument } from './library-search.js';
+import { interactionTime, recordingTime } from './summary.js';
 
 async function lanes(id) {
   const db = await openScreenDB();
@@ -24,16 +25,16 @@ export async function indexRecording(db, session, settings) {
     const model = buildSession({ ...dump, screens }, { density: false });
     const doc = recordingDocument(model, settings, key);
     maskLearned(doc, sopOptions({}, model, globalThis.ABX.detect));
-    return { sourceRevision, doc, checked: true };
+    return { sourceRevision, doc, checked: true, activity: interactionTime(model.steps, recordingTime(session)) };
   }
   const model = buildReplayOverview(index, tabs, steps, { screens });
-  return { sourceRevision, doc: recordingDocument(model, settings, key), checked: false };
+  return { sourceRevision, doc: recordingDocument(model, settings, key), checked: false, activity: interactionTime(model.steps, recordingTime(session)) };
 }
 
 export async function findRecording(db, session, entry, words) {
   const hit = matchingMoments(entry.doc, words);
   if (!hit || entry.checked) return hit;
-  const names = await indexedSopOptions({}, { session }, globalThis.ABX.detect, sopChunks(db, session));
+  const names = await indexedSopOptions({}, { session }, globalThis.ABX.detect, sopChunks(db, session, { search: true }));
   maskLearned(entry.doc, names);
   entry.checked = true;
   return matchingMoments(entry.doc, words);

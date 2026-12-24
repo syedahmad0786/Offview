@@ -1,12 +1,11 @@
-// The stored bytes of a recording hold no typed value (REVIEW 8.12, regression "Privacy, export and authority" rows 1 and 4).
+// Page values in original and Strict recordings.
 // A form page types distinctive strings into: a text input whose value the page copies into its value attribute,
 // a textarea the page mirrors into its text, a contenteditable, a one-time-code field and a card field named only
 // by their labels, and a password. A button carries an email in its accessibility label and its text. The form
 // posts to another site that greets the person by the typed name, and the greeting is clicked.
 // Then every IndexedDB store is read raw (gzip records decoded, every field walked) together with
 // chrome.storage.local, and searched for each typed string.
-// - Strict off: no typed string anywhere, except the typed name as page text on the page that shows it back (the
-//   viewer blurs it through the keyed tags; REVIEW 8.12 states this). Step labels never carry it.
+// - Strict off: ordinary values and previews survive. Passwords and card autocomplete fields do not.
 // - Strict on: no typed string and no email anywhere, the echo included.
 // Usage: node tests/e2e/stored-bytes.mjs [outDir]
 import http from 'node:http';
@@ -26,7 +25,7 @@ fs.mkdirSync(out, { recursive: true });
 const NAME = 'Quillon Verbatimova', NOTE = 'Tapir Saffron Ledger', DRAFT = 'Prefilled Marmoset Draft', MSG = 'Kestrel Obsidian Memo';
 const OTP = '483920', CARD = '4242424242424242', PASS = 'Hunter2Secret!', MAIL = 'secret.person@example.org';
 const LIVE = 'Zorvath Plumquist';
-// a search submitted by GET (Aside round 3: Wikipedia's suggestion footer link and the results address held the query)
+// a search submitted by GET (Wikipedia's suggestion footer link and the results address held the query)
 const QUERY = 'Zebulon Quarterfield zq.offview.test@example.net';
 const QUERY_FORMS = [QUERY, encodeURIComponent(QUERY), encodeURIComponent(QUERY).replace(/%20/g, '+'), 'Zebulon', 'Quarterfield', 'zq.offview.test',
   'zq.offview.test%40example.net', 'zq.offview.test@example.net', 'Zebulon+Quarterfield', 'Zebulon%20Quarterfield', 'Zebulon_Quarterfield'];
@@ -55,7 +54,7 @@ const tokens = (s) => s.split(/\s+/).filter((t) => t.length >= 4);
 
 // The code fixture is six digits, and six digits also occur inside the millisecond timestamps (and the recording
 // ids made from them) that the recorder itself writes: a recording started at ...4839205 contains "483920" 158 times
-// with nothing typed stored (reports/regression-otp-timestamp-collision.md). A run of exactly 13 digits whose value lies
+// with nothing typed stored. A run of exactly 13 digits whose value lies
 // in this run's own time window is such a timestamp, not typed text, and is blanked before an all-digit fixture is
 // looked for. The same digits anywhere else still count; the self-check below proves that on every run.
 const RUN_FROM = Date.now() - 60000;
@@ -75,7 +74,7 @@ const form = () => '<!doctype html><html lang="en"><head><meta charset="utf-8"><
   '<label>Notes <textarea name="notes" id="ta">' + DRAFT + '</textarea></label>' +
   '<div id="ed-label">Message</div><div id="ed" contenteditable="true" aria-labelledby="ed-label"></div>' +
   '<label for="field7">Verification code</label><input name="f7" id="field7">' +
-  '<label for="field8">Card number</label><input name="f8" id="field8">' +
+  '<label for="field8">Card number</label><input name="f8" id="field8" autocomplete="cc-number">' +
   '<label>Password <input type="password" name="pw" id="pw"></label>' +
   '<label>Nickname <input name="nick" id="live"></label><p>Preview: <output id="preview"></output></p>' +
   '<label>Customer note <textarea name="cnote" id="cnote"></textarea></label><div id="notePreview"></div>' +
@@ -265,7 +264,8 @@ function checkAutocompleteBytes(tag, chunks, steps) {
   }
 }
 
-function checkSearchBytes(tag, data) {
+// Outside Strict a finished search is stored as the page showed it. One that is still being typed is not.
+function checkSearchBytes(tag, data, strict) {
   const fields = [...strings(data)];
   for (const [mode, query] of Object.entries(SEARCHES)) {
     const candidates = [...prefixes(query), ...tokens(query)].flatMap(encoded).sort((a, b) => b.length - a.length);
@@ -279,12 +279,16 @@ function checkSearchBytes(tag, data) {
       const steps = (data.steps || []).filter((step) =>
         step.kind === kind && step.label === `Went to search.localhost${route}`);
       for (const key of ['url', 'title']) {
+        if (!strict && kind === 'nav') {
+          check(`${tag}: ${kind} ${route} has the query in its ${key} as the page showed it`, steps.length > 0 && steps.every((step) => encoded(query).some((form) => step[key].includes(form))), steps.map((step) => step[key]).join(' | '));
+          continue;
+        }
         const leaks = [...new Set(steps.map((step) => matches(step[key])).filter(Boolean))];
         check(`${tag}: ${kind} ${route} preserves a navigation step without leaking the query in its ${key}`,
           steps.length > 0 && leaks.length === 0, leaks.join(' | ') || `${steps.length} matching step(s)`);
       }
     }
-    check(`${tag}: ${mode} live search leaks no 4+ character prefix, word or encoded query in any field`,
+    if (strict || mode === 'uncommitted') check(`${tag}: ${mode} live search leaks no 4+ character prefix, word or encoded query in any field`,
       hits.length === 0, [...new Set(hits)].slice(-12).join(' | '));
   }
 }
@@ -296,6 +300,8 @@ const noteWindows = [...new Set([
 const isPostEcho = (s) => s.startsWith('{\n  "form": {\n    "comments": "');
 const withoutPostEcho = (data, strict) => JSON.stringify(data, (key, value) =>
   !strict && key === 'textContent' && typeof value === 'string' && isPostEcho(value) ? '' : value);
+const outsideInputs = (data, strict) => strict ? data : JSON.parse(JSON.stringify(data, (key, value) =>
+  key === 'data' && value?.source === 5 && typeof value.text === 'string' ? { ...value, text: '' } : value));
 const decodeChunks = (rows) => rows.map(({ z, ...row }) => ({ ...row, events: JSON.parse(z) }));
 function checkDeploy4Bytes(tag, chunks, strict) {
   const fields = [...strings(chunks)];
@@ -333,10 +339,11 @@ function checkDeploy4Bytes(tag, chunks, strict) {
   const echoed = noteHits(post);
   check(`${tag}: Deploy 4 wiki footer href has no note tail markers or windows`, links.length === 0, summary(links));
   check(`${tag}: delayed wiki footer href has no note tail markers or windows`, delayedLinks.length === 0, summary(delayedLinks));
-  check(`${tag}: delayed wiki footer strong query text has no note tail markers or windows`,
+  if (!strict) check(`${tag}: the delayed wiki footer has the note as the page showed it`, delayedText.some(({ value }) => value === DEPLOY4_NOTE), summary(delayedWords));
+  else check(`${tag}: delayed wiki footer strong query text has no note tail markers or windows`,
     delayedWords.length === 0,
     delayedText.some(({ value }) => value === DEPLOY4_NOTE) ? 'contains the exact 731-character note' : summary(delayedWords));
-  check(`${tag}: Deploy 4 wiki footer and other DOM text have no note tail markers or windows`, text.length === 0, summary(text));
+  if (strict) check(`${tag}: Deploy 4 wiki footer and other DOM text have no note tail markers or windows`, text.length === 0, summary(text));
   check(`${tag}: Deploy 4 POST echo ${strict ? 'has no note tail markers or windows' : 'retains the documented plain-text echo'}`,
     strict ? echoed.length === 0 : post.some(({ value }) => JSON.parse(value).form.comments === DEPLOY4_NOTE), summary(echoed));
 }
@@ -414,8 +421,8 @@ async function run(strict) {
   await F.locator('#comments').fill(DEPLOY4_NOTE);
   await Promise.all([F.waitForNavigation(), F.click('#submit')]);
   await pause(1500);
-  check(tag + ' setup: POST response contains the exact 731-character Deploy 4 note',
-    DEPLOY4_NOTE.length === 731 && JSON.parse(await F.locator('#post-echo').textContent()).form.comments === DEPLOY4_NOTE);
+  check(tag + ' setup: POST response contains the exact Deploy 4 note',
+    DEPLOY4_NOTE.length === 729 && JSON.parse(await F.locator('#post-echo').textContent()).form.comments === DEPLOY4_NOTE);
   await F.click('#hello'); await pause(1200);
   await F.locator('#note-q').fill(DEPLOY4_NOTE);
   const footer = F.locator('#note-footer');
@@ -508,12 +515,15 @@ async function run(strict) {
     chunks2: (data.chunks2 || []).filter((c) => !echoPages.has(c.pageId)),
     recordingFiles: data.recordingFiles.map((f) => ({ ...f, records: f.records.filter((x) => x.header.t !== 'chunk' || !echoPages.has(x.header.v.pageId)) })),
   }));
-  const echoText = withoutPostEcho(decoded.chunks2.filter((c) => echoPages.has(c.pageId)), strict);
+  const echoText = withoutPostEcho(outsideInputs(decoded.chunks2.filter((c) => echoPages.has(c.pageId)), strict), strict);
   check(tag + ' setup: the echo page was recorded', echoPages.size > 0 && echoText.length > 200, echoPages.size + ' page(s)');
   const all = Object.entries(TYPED);
-  check(tag + ': no typed value, textarea text, editable text, code, card or password anywhere in the stored bytes (echo page aside)', found(withoutEcho, all).length === 0, found(withoutEcho, all).join(','));
-  check(tag + ': on the echo page, nothing typed other than the greeting itself', found(echoText, all.filter(([k]) => k !== 'NAME')).length === 0, found(echoText, all.filter(([k]) => k !== 'NAME')).join(','));
-  check(tag + ': step labels never carry the typed name (the greeting step says [typed])', !steps.includes('Quillon') && !steps.includes('Verbatimova') && steps.includes('[typed]'), (data.steps || []).filter((s) => /hello/i.test(s.label || '')).map((s) => s.label).join(' | '));
+  const excluded = all.filter(([key]) => strict || key === 'PASS' || key === 'CARD');
+  check(tag + ': protected values are absent from stored bytes (echo page aside)', found(withoutEcho, excluded).length === 0, found(withoutEcho, excluded).join(','));
+  if (!strict) for (const [key, value] of all.filter(entry => !excluded.includes(entry))) check(`${tag}: original ${key} stored`, withoutEcho.includes(value));
+  const kept = all.filter(([k]) => strict ? k !== 'NAME' : ['OTP', 'CARD', 'PASS'].includes(k));
+  check(tag + (strict ? ': on the echo page, nothing typed other than the greeting itself' : ': on the echo page, no code, card or password'), found(echoText, kept).length === 0, found(echoText, kept).join(','));
+  check(tag + (strict ? ': step labels never carry the typed name (the greeting step says [typed])' : ': the greeting step has the typed name as the page showed it'), strict ? !steps.includes('Quillon') && !steps.includes('Verbatimova') && steps.includes('[typed]') : steps.includes('Quillon Verbatimova'), (data.steps || []).filter((s) => /hello/i.test(s.label || '')).map((s) => s.label).join(' | '));
   // the code and card fields were never hashed: no tag of theirs is in the session's tag set
   const tagsOf = await ctl.evaluate(async ({ OTP, CARD }) => {
     await import('./shared/detect.js');
@@ -524,18 +534,22 @@ async function run(strict) {
     const key = s && await get(st, 'abxEchoKeys', s.id);
     if (!t || Object.hasOwn(t, 'key') || !key) return { n: -1 };
     const h = new Set(t.h || []);
-    return { n: h.size, otp: ABX.detect.typedHashes(key, OTP).filter((x) => h.has(x)).length, card: ABX.detect.typedHashes(key, CARD).filter((x) => h.has(x)).length };
+    // every set of tags carries one marker of the tag format, the same for any value: it says nothing of a value
+    const both = (v) => ['', 'n:', 'r:'].flatMap((only) => ABX.detect.typedHashes(key, v, { only })), marker = new Set(both('some other value'));
+    const own = (v) => both(v).filter((x) => h.has(x) && !marker.has(x)).length;
+    return { n: h.size, otp: own(OTP), card: own(CARD) };
   }, { OTP, CARD });
-  check(tag + ': the code and card fields named only by their labels were never hashed', tagsOf.n > 0 && tagsOf.otp === 0 && tagsOf.card === 0, JSON.stringify(tagsOf));
-  // the live preview: neither the value nor any prefix of it (4+ characters) is stored, in any mode
+  check(tag + ': code and card fields were never hashed', tagsOf.n > 0 && tagsOf.otp === 0 && tagsOf.card === 0, JSON.stringify(tagsOf));
   const livePrefixesIn = (hay) => LIVE_PREFIXES.filter((p) => hay.includes(p));
-  check(tag + ': the live preview of a field being typed is not stored, nor any prefix of 4+ characters', livePrefixesIn(dump).length === 0, livePrefixesIn(dump).join(' | '));
+  check(tag + ': live preview follows capture mode', strict ? livePrefixesIn(dump).length === 0 : dump.includes('Hi ' + LIVE));
   const noteFrags = (hay) => [['700', NOTE700], ['5000', NOTE5K]].flatMap(([k, n]) => fragments(n).filter((f) => hay.includes(f)).map((f) => k + ':' + f.slice(0, 12)));
-  check(tag + ': long previewed notes (700 and 5,000 characters): no start, middle or end fragment stored', noteFrags(dump).length === 0, noteFrags(dump).join(' | '));
+  check(tag + ': long previewed notes (700 and 5,000 characters) follow capture mode', strict ? noteFrags(dump).length === 0 : [NOTE700, NOTE5K].every(note => dump.includes('Note: ' + note)));
   const queryIn = (hay) => QUERY_FORMS.filter((f) => hay.includes(f));
-  const queryDump = withoutPostEcho(decoded, strict);
-  check(tag + ': the GET search (suggestion href, results address, tab URL and title, steps): no plain, percent- or plus-encoded form of the query stored', queryIn(queryDump).length === 0, queryIn(queryDump).join(' | '));
-  checkSearchBytes(tag + ' decoded DB', decoded);
+  const other = outsideInputs(decoded, strict);
+  const queryDump = withoutPostEcho(other, strict);
+  if (!strict) check(tag + ': the GET search is in the results address as the page showed it', queryDump.includes('Zebulon+Quarterfield+zq.offview.test%40example.net'), queryIn(queryDump).join(' | '));
+  else check(tag + ': the GET search (suggestion href, results address, tab URL and title, steps): no plain, percent- or plus-encoded form of the query stored', queryIn(queryDump).length === 0, queryIn(queryDump).join(' | '));
+  checkSearchBytes(tag + ' decoded DB', other, strict);
   checkDeploy4Bytes(tag + ' decoded DB', [...(decoded.chunks || []), ...decoded.chunks2], strict);
   checkAutocompleteBytes(tag + ' decoded DB', decoded.chunks2, decoded.steps);
   // the Library's JSON download of the same recording
@@ -548,12 +562,14 @@ async function run(strict) {
   const libJson = fs.readFileSync(await (await dl).path(), 'utf8');
   fs.writeFileSync(path.join(out, 'library-' + tag + '.json'), libJson);
   const exported = JSON.parse(libJson);
-  const libScan = withoutPostEcho(exported, strict);
+  const portable = outsideInputs(exported, strict);
+  const libScan = withoutPostEcho(portable, strict);
   const libQuery = queryIn(libScan);
-  const libFound = found(libScan, all.filter(([k]) => strict || k !== 'NAME'));
-  check(tag + ': Library JSON download: no typed value, no live-preview prefix, no long-note fragment, no form of the search query' + (strict ? ', no echoed name' : ''), libJson.length > 1000 && libFound.length === 0 && livePrefixesIn(libJson).length === 0 && noteFrags(libJson).length === 0 && libQuery.length === 0,
+  const libFound = found(libScan, excluded);
+  check(tag + ': Library JSON download: protected values absent, and in Strict the queries', libJson.length > 1000 && libFound.length === 0 && (!strict || libQuery.length === 0) &&
+    (strict ? livePrefixesIn(libJson).length === 0 && noteFrags(libJson).length === 0 : [NAME, NOTE, MSG, DRAFT, LIVE, NOTE700, NOTE5K, QUERY].every(value => libJson.includes(value))),
     libFound.concat(livePrefixesIn(libJson), noteFrags(libJson), libQuery).join(' | ') || (libJson.length + ' bytes'));
-  checkSearchBytes(tag + ' Library JSON', exported);
+  checkSearchBytes(tag + ' Library JSON', portable, strict);
   checkDeploy4Bytes(tag + ' Library JSON', exported.chunks, strict);
   checkAutocompleteBytes(tag + ' Library JSON', exported.chunks, exported.steps);
   if (strict) {

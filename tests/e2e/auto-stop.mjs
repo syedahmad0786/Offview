@@ -1,4 +1,4 @@
-// Autopilot idle stop (regression slice 4): a recording started with autopilot.idleMinutes stops by itself after that
+// Autopilot idle stop: a recording started with autopilot.idleMinutes stops by itself after that
 // long with no activity in any of its tabs, or that long with no open tab left; never because the tab count touched
 // zero for a moment. Each recording has its own clock; the person's own recording never stops this way. The agent
 // commands take whole minutes, so the test starts the recordings through the worker's own API with a few seconds.
@@ -65,6 +65,7 @@ try {
   check('its record says it stopped for being idle, and it ended about one idle time after start', sB.stopReason === 'idle' && !!sB.endedAt && sB.endedAt - sB.startedAt >= IDLE_S * 1000 - 500 && sB.endedAt - sB.startedAt < IDLE_S * 1000 + 9000, { reason: sB.stopReason, ms: sB.endedAt - sB.startedAt });
   check('the autopilot settings are kept on the record', sB.autopilot?.idleMinutes > 0 && sB.autopilot.exportVideo === false && sB.autopilot.exportSop === false, sB.autopilot);
   const stoppedA = await until(async () => !(await live('task-a')), IDLE_S * 1000 + 10000);
+  await until(async () => (await session(A.sessionId)).stopReason, 5000); // the record is written after the recording left the list
   const sA = await session(A.sessionId);
   check('once its activity ends, the working recording stops too', stoppedA && sA.stopReason === 'idle', sA.stopReason);
   const st = (await control.evaluate(() => chrome.runtime.sendMessage({ cmd: 'stats' }))).state;

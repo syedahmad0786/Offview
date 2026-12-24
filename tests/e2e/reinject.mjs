@@ -170,7 +170,7 @@ try {
     args: ['--window-size=1920,1080', '--screen-info={0,0 1920x1080}', `--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
   });
   const worker = browser.serviceWorkers()[0] || await browser.waitForEvent('serviceworker', { timeout: 10000 });
-  origin = worker.url().replace(/\/sw\.js$/, '');
+  origin = new URL('/', worker.url()).href.slice(0, -1);
   control = await browser.newPage();
   await control.goto(origin + '/settings.html');
   await control.evaluate(() => chrome.storage.local.set({

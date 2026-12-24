@@ -18,9 +18,9 @@ function decode(data) {
   } catch { throw invalid; }
 }
 
-export function nativeStream({ db, lane, send, ended, touch }) {
+export function nativeStream({ db, lane, send, ended, touch, verify }) {
   const { sessionId, laneId, startedAt } = lane;
-  const row = { ...lane, state: 'live', bytes: 0, frames: 0, gops: 0, gaps: [] };
+  const row = { ...lane, state: 'live', bytes: 0, frames: 0, gops: 0, gaps: lane.gaps || [] };
   // What the helper saw of a covered window: covers are the times the window was fully behind other windows, still
   // the stretches inside them of LANE.stillMs or more with no change larger than LANE.smallChange. A browser stops
   // painting a covered window, so a still stretch with work logged in it is a frozen picture (core/window-coverage.js).
@@ -63,7 +63,7 @@ export function nativeStream({ db, lane, send, ended, touch }) {
       check(validTime(ts) && ts > lastTs && typeof key === 'boolean' && dimension(w) && dimension(h));
       check(typeof codec === 'string' && /^avc1\.[0-9a-f]{6}$/i.test(codec));
       check(row.gaps.at(-1)?.to !== null || (key && resumeAt != null && ts >= resumeAt));
-      check(key || (group.length && group.length < LANE.maxGopFrames && ts - group[0].ts < LANE.keyMs &&
+      check(key || (group.length && group.length < LANE.maxNativeGopFrames && ts - group[0].ts < LANE.keyMs &&
         codec === config.codec && w === config.w && h === config.h));
       check(m.changed === undefined || (Number.isSafeInteger(m.changed) && m.changed >= 0));
       pending = { ts, key, w, h, codec, parts, chunks: [], size: 0, changed: m.changed };
@@ -105,7 +105,7 @@ export function nativeStream({ db, lane, send, ended, touch }) {
     send({ op: 'ack', seq: m.seq });
   }
 
-  async function finish(reason, at = Date.now(), failure) {
+  async function finish(reason, at = Date.now(), failure, code) {
     finished = true;
     clearTimeout(timer);
     if (stopReason) reason = stopReason;
@@ -129,6 +129,7 @@ export function nativeStream({ db, lane, send, ended, touch }) {
       endReason: failure === gone ? 'recording deleted' : failure === saveFailed ? 'save failed' : reason,
       partial: !!failure || !row.frames || !['stopped', 'closed'].includes(reason),
       saveFailures: Number(failure === saveFailed),
+      ...(code && { endCode: code }),
       ...(failure === saveFailed ? { error: saveFailed.message } : {}),
     });
     if (live && failure !== gone) {
@@ -148,10 +149,16 @@ export function nativeStream({ db, lane, send, ended, touch }) {
   async function handle(m) {
     if (m.op === 'ended') {
       check((!pending || stopReason) && validTime(m.endedAt) && ['stopped', 'closed', 'unavailable', 'error'].includes(m.reason));
-      return finish(m.reason, m.endedAt);
+      return finish(m.reason, m.endedAt, undefined, typeof m.code === 'string' && /^[a-z_]{1,32}$/.test(m.code) ? m.code : undefined);
     }
     if (m.op === 'started') {
       check(!live && m.surface === 'window');
+      // the window the helper chose must still be the one asked for, or nothing of it is kept
+      const refused = verify ? await verify(m).catch(() => 'verify_failed') : null;
+      if (refused) {
+        try { send({ op: 'stop', endedAt: Date.now() }); } catch {}
+        return finish('unavailable', Date.now(), undefined, refused);
+      }
       row.foreground = lane.foreground;
       await commit(putLane(db, row));
       live = true;

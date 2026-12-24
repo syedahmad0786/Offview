@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { createBackupFolder, checkDir, checkFile, crc32, MAX_GET, backupDir } from '../agent/backup.mjs';
+import { checkOwnerOnly } from '../agent/winacl.mjs';
 import { crc32 as extensionCrc } from '../extension/core/safe-format.js';
 
 const DIR = 'r-' + 'a'.repeat(64);
@@ -46,7 +47,7 @@ test('only recording folder and file names are accepted', () => {
 
 test('every operation refuses a path built from anything else', () => {
   const root = tmp();
-  const f = createBackupFolder({ root: path.join(root, 'b'), win: false });
+  const f = createBackupFolder({ root: path.join(root, 'b') });
   const outside = path.join(root, 'outside.abx');
   fs.writeFileSync(outside, 'secret');
   for (const args of [{ dir: '..', file: 'outside.abx' }, { dir: DIR, file: '../../outside.abx' }, { dir: outside, file: 'm.abx' }, { dir: '../' + DIR, file: 'm.abx' }]) {
@@ -64,7 +65,7 @@ test('every operation refuses a path built from anything else', () => {
 
 test('a file put in chunks reads back byte for byte, private, with size and CRC-32 checked', () => {
   const root = path.join(tmp(), 'recording-backups');
-  const f = createBackupFolder({ root, win: false });
+  const f = createBackupFolder({ root });
   const bytes = crypto.randomBytes(3 * 1024 * 1024 + 12345);
   const r = putAll(f, DIR, 's-abc123.abx', bytes);
   assert.equal(r.ok, true);
@@ -74,9 +75,12 @@ test('a file put in chunks reads back byte for byte, private, with size and CRC-
   assert.ok(fs.readFileSync(file).equals(bytes));
   assert.ok(getAll(f, DIR, 's-abc123.abx').equals(bytes));
   assert.equal(fs.existsSync(file + '.part'), false);
-  assert.equal(fs.statSync(root).mode & 0o777, 0o700);
-  assert.equal(fs.statSync(path.join(root, DIR)).mode & 0o777, 0o700);
-  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  for (const [p, mode] of [[root, 0o700], [path.join(root, DIR), 0o700], [file, 0o600]]) {
+    if (process.platform === 'win32') {
+      const access = checkOwnerOnly(p);
+      assert.ok(access.ok, p + ': ' + access.detail);
+    } else assert.equal(fs.statSync(p).mode & 0o777, mode);
+  }
   assert.deepEqual(f.handle({ op: 'stat', args: { dir: DIR, file: 's-abc123.abx' } }).crc, extensionCrc(bytes));
   const l = f.handle({ op: 'list' });
   assert.deepEqual(l.dirs, [{ name: DIR, files: [{ name: 's-abc123.abx', size: bytes.length }] }]);
@@ -86,7 +90,7 @@ test('a file put in chunks reads back byte for byte, private, with size and CRC-
 
 test('a mismatched commit leaves nothing, and chunks must arrive in order', () => {
   const root = path.join(tmp(), 'b');
-  const f = createBackupFolder({ root, win: false });
+  const f = createBackupFolder({ root });
   const bytes = crypto.randomBytes(1000);
   f.handle({ op: 'put', args: { dir: DIR, file: 'm.abx', offset: 0, data: b64(bytes.subarray(0, 500)) } });
   assert.equal(f.handle({ op: 'put', args: { dir: DIR, file: 'm.abx', offset: 600, data: b64(bytes.subarray(600)) } }).ok, false, 'a gap is refused');
@@ -104,7 +108,7 @@ test('a mismatched commit leaves nothing, and chunks must arrive in order', () =
 
 test('a new put replaces an older file only once it is whole', () => {
   const root = path.join(tmp(), 'b');
-  const f = createBackupFolder({ root, win: false });
+  const f = createBackupFolder({ root });
   const a = crypto.randomBytes(5000), b = crypto.randomBytes(7000);
   putAll(f, DIR, 'm.abx', a);
   f.handle({ op: 'put', args: { dir: DIR, file: 'm.abx', offset: 0, data: b64(b.subarray(0, 100)) } });
@@ -116,7 +120,7 @@ test('a new put replaces an older file only once it is whole', () => {
 
 test('remove deletes one file or the whole recording folder', () => {
   const root = path.join(tmp(), 'b');
-  const f = createBackupFolder({ root, win: false });
+  const f = createBackupFolder({ root });
   putAll(f, DIR, 's-aaaaaa.abx', crypto.randomBytes(10));
   putAll(f, DIR, 's-bbbbbb.abx', crypto.randomBytes(10));
   putAll(f, DIR, 'm.abx', crypto.randomBytes(10));

@@ -22,6 +22,10 @@ export function redactHtml(text, opts = {}, cls = 'abx-mask') {
   return out + escapeHtml(s.slice(last));
 }
 
+// An agent's model is a name that a person's name can stand in (Claude Opus 5.6). Written like that it is not taken for
+// one, but a word the owner marked is hidden in it as everywhere.
+export const modelOpts = (label, opts = {}) => /^Claude(?: [A-Z][a-z]+)? \d+(?:\.\d+)*$/.test(label) ? { ...opts, names: false } : opts;
+
 // Plain text with placeholders, for attributes and anything else that is not HTML.
 export function redactPlain(text, opts = {}) {
   const s = text == null ? '' : String(text);

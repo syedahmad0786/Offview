@@ -1,5 +1,33 @@
 # <img src="../extension/icons/icon-48.png" width="32" alt=""> The director: one finished walkthrough from a multi-tab agent task
 
+Design reference for the director, first written 11 December 2026 and kept current with the shipped behaviour.
+
+An agent works in several tabs at once. A person watching the result wants one story: what was asked, what was done, in an order
+they can follow. The director turns the recorded lanes into that story without a person editing anything, explains every
+cut, and lets the agent that did the work (or the person, later) change the cut with one small document.
+
+- [What exists and what changes](#what-exists-and-what-changes) · [The default director](#the-default-director) · [Storyboard](#storyboard) · [Direction](#direction) · [From within the task](#from-within-the-task) · [Automatic zoom](#automatic-zoom) · [Studio: changing the cut](#studio-changing-the-cut) · [Edit with AI](#edit-with-ai) · [Tests](#tests) · [Other software](#other-software-used-and-not-used) · [Decisions](#decisions)
+
+## What exists and what changes
+
+| Exists ([AGENT-MEDIA.md](AGENT-MEDIA.md)) | Used as is | Changed |
+|---|---|---|
+| `timeline`: lanes, scenes, steps, notes, marks, gaps | Lane numbers, steps, notes, redaction, ownership | Adds `loads` (navigation to first drawn page) and `busy` (spans with steps, scrolling or typing) per lane |
+| Edit list (`offviewEdit: 1`), `compileEdit`, sidecar | The whole vocabulary: ordered clips with a lane, cards, title, captions, blur | Adds `camera: "auto" \| "off"` and `conversation: "panel" \| "off"`; a caption may name a `lane`; a saved version keeps `why` (one reason per clip) |
+| `frame`, `sheet`, `render`, `job` | Protected renderer, file delivery through the bridge, limits | `render` draws the automatic camera and the conversation panel |
+| Old director (`decideTab`: the lane with the highest activity score in a sliding window) | Studio's live stage and Studio's own export keep it for now | The walkthrough no longer uses it. `timeline.scenes` is unchanged for compatibility |
+| Studio > Edits dialog | Version list, Show, Preview pictures, Remove with Undo, Share with agents | Gains: pick another tab for a clip, restore a dropped part, choose the part to export, export the edit |
+| `stop&export=video,sop` (Studio render, browser download) | Unchanged | Adds `export=walkthrough`: default director, protected render, file path |
+
+Why the old director cannot tell the story: it scores activity in a 3 s window and shows whichever lane scores highest
+*at that recording time*. Two tabs working at once make it flip between them mid-action or ignore one of them, and it
+has no notion of a wait, so it sits on a loading page while another tab works. It never goes back in time, so
+simultaneous work is lost rather than shown in turn.
+
+New code: `extension/core/story.js` (pure, no DOM, no chrome: the director, the storyboard, the direction compiler),
+handlers in `extension/agent/media-router.js`, two commands in `extension/agent/media-protocol.js`, CLI/MCP/SDK entries,
+`walkthrough` in `extension/agent/auto-export.js`, the camera in `extension/media/host.js`, the dialog in `extension/viewer-edits.js`.
+
 ## The default director
 
 No model, no network, no randomness: the same recording gives the same cut. Input: the media timeline. Output: an
@@ -27,12 +55,14 @@ edit list, one reason per clip, and the list of dropped lanes with a reason each
    **No text is cut inside a word or a sentence.** A card's text that is longer than a card holds (400 characters) ends at the last whole sentence that fits, or, when that would keep less than half, after the last whole word with "…". The painter sets a long card smaller before it shortens anything, and wraps on whole words. The panel shows a long request in full while it has room (about 600 characters beside a short latest turn).
 6. **Notes and marks.** A note titled Task (or, without one, the person's first message) is the title card. A note titled Result is the closing card. Other titled notes are chapter cards before the first shot that starts at or after them. Untitled notes and marks are captions on the lane they name.
 7. **One thing at a time.** Every shot is one lane. No grid, no picture in picture, unless a direction asks (not offered in agent renders today).
-8. **Length.** `waits: "auto"` (default; the walkthrough): the one rule for waiting time, `core/waits.js` `playWaits`, first written for Studio's export in Offview#40. A wait is time in which no lane works: between two beats of the lane on screen, or before a cut to another lane. Where the page on screen changes in it (a page loading, a list filling) it plays fast-forward, about 8x, in at least 2 s and at most 6 s of video; before a cut, when the page on screen is still but the page the cut goes to changes (it is still loading), that page's wait plays instead; a wait where neither changes is cut; all waits together play in at most 1:30. Where the page changes comes from the timeline's `changing` spans (read from the recording's page changes when it is scanned; kept in the cached scan). Work in another lane during a wait is never waited through: the cut goes there (rule 2). Also `"cut"` (every wait is cut), `"fast"` (each wait on the shown lane plays in at most 1.5 s) and `"keep"` (waits play as recorded: nothing the shown lane recorded is left out). `cut: "walkthrough"` is `waits: "auto"`; `cut: "full"` is `waits: "keep"`.
+8. **Length.** `waits: "auto"` (default; the walkthrough): the one rule for waiting time, `core/waits.js` `playWaits`, first written for Studio's export. A wait is time in which no lane works: between two beats of the lane on screen, or before a cut to another lane (or to a tab that was only read). Only its stretches in which a page of the cut visibly changes play (each change with 0.5 s before and 1 s after, changes under 2.5 s apart joined, whichever lanes they are on, so tabs that change at the same time make one stretch; at most about 12 s of video per wait, joined more coarsely past that), fast-forward, about 8x, in at least 2 s and at most 6 s of video each; a stretch plays on one lane: the one that changes for most of it, the lane on screen first when equal, and never a lane that was closed or worked in it (the clip's `why.changed` lists every lane that changed when there was more than one); still time between them is cut; all waits together play in at most 1:30. A change is a mutation the page draws: nodes added, removed or retyped outside `display: none`, `visibility: hidden`, `hidden`, scripts and styles, and attribute changes on drawn nodes. A tab that was only read is shown where its page first changes after it was drawn, else at its first page. An Aside task's transcript cards are 1.2 to 1.9 s glances (two of one moment are one card), with the conversation panel beside every page clip. Where the page changes comes from the timeline's `changing` spans (read from the recording's page changes when it is scanned; kept in the cached scan). Work in another lane during a wait is never waited through: the cut goes there (rule 2). Also `"cut"` (every wait is cut), `"fast"` (each wait on the shown lane plays in at most 1.5 s) and `"keep"` (waits play as recorded: nothing the shown lane recorded is left out). `cut: "walkthrough"` is `waits: "auto"`; `cut: "full"` is `waits: "keep"`.
 9. **A recording longer than one video.** An edit holds at most 200 clips and cards and 30 minutes of output. When the default cut is over either limit, the walkthrough is the first beats that fit, the result carries `partial: { beats, of, toMs, next, last }` and a warning that names the range for the rest (`"range": { "from": "b181", "to": "b410" }`). Every beat keeps its id, so `storyboard` pages reach all of them. A direction that asks for more than the limits is refused with the limit named.
+10. **No longer than the recording** (`core/cut-budget.js`; at least 45 s, so that the words of a short one can be read). Tabs worked in at the same time come one after the other, so without this rule twelve busy tabs make two minutes into 24. When the cut is longer than the recording, the work that overlapped is shown by its shots: of every tab the last state, the first look, and then its actions with their results, spread over the whole time, as many as fit. Typing is shown as what stands there after it. When not every tab fits, the tabs that were worked in come first and one card names the others. The answer's `warnings` say how many moments are shown and which lanes are not. In a task with a conversation, some messages in a row also share a card, only as many as needed; the requests, the answers and the longest keep their own, and no message is lost. `waits: "keep"` and a direction with a `sequence` are not shortened. The Task video shows the tabs together.
+11. **Real video.** `offview export ID --as walkthrough` without blur shows the tabs' own video. The drawn film is made first; then Studio, hidden, plays the same cut with the real pictures, and its film takes the drawn one's place. Report and timing file belong to both, because clips and frames are the same. A clip in which the tab's video still stands on an old picture after its page has changed shows the rebuilt page, all of it (`core/film-video.js`), so that what a click did is seen and no clip changes between the two. The drawn film stays when Studio cannot make the other one, when the whole export would take more than four minutes or three times the drawn one (a short export always has two minutes; `agent/film-time.mjs` decides from the first pictures, after a minute at the latest), and with `--blurred`, `--presentation plain`, `--cut` or `--zoom`. The result says which one it is and how many shots are real.
 
 ### The reasons
 
-Every clip has `why: { code, text }`. Codes: `open` (first shot), `continue` (same lane, wait removed), `cutaway` (the lane before is waiting; says for what and how long), `return` (back to a lane that was waiting), `handoff` (the lane before has no work left), `meanwhile` (started while the shot before was running), `conversation`, `read` (a page that was opened and read), `meanwhile-card`, `chapter`, `closing`, `agent` (a direction asked for it), `person` (changed in Studio).
+Every clip has `why: { code, text }`, and a wait in which more than one tab changed also has `changed`, the lanes that did. Codes: `open` (first shot), `continue` (same lane, wait removed), `cutaway` (the lane before is waiting; says for what and how long), `return` (back to a lane that was waiting), `handoff` (the lane before has no work left), `meanwhile` (started while the shot before was running), `conversation`, `read` (a page that was opened and read), `meanwhile-card`, `chapter`, `closing`, `agent` (a direction asked for it), `person` (changed in Studio).
 Example: `{ "code": "cutaway", "text": "Lane 1 (mail.example.com) waits for a page from 0:12 to 0:19. Lane 2 (sheets.example.com) starts working at 0:13." }`. Dropped lanes: `{ "lane": 5, "reason": "copy", "text": "The same address is already shown in lane 1.", "restorable": true }`.
 The reasons are returned by `storyboard` and `direct`, stored with the saved edit version, shown in Studio's Edits dialog, and written to the sidecar as `director.why`.
 
@@ -97,7 +127,7 @@ Keep the browser driver responsive while waiting: for example, use asynchronous 
 
 **If the reply is lost**, do not repeat Stop or start another render. Check `offview status` with the same task key. For the latest stopped task, match `stopped.sessionId` and use `stopped.walkthrough.jobId` with `offview job JOB_ID --wait` and the same key. This receipt covers native media jobs, not a shared-screen browser download. It lasts only while the worker retains the job. An absent ID is not proof that no file will arrive: the job may still be starting, or its record may have expired. A second `direct` would ask for another render, not recover the first job.
 
-See [End a task with a finished walkthrough](AGENT-CONTROL.md#end-a-task-with-a-finished-walkthrough) and `agent/skills/offview-walkthrough/SKILL.md`. No storyboard or direction is needed for the original hand-back.
+See [End a task with a finished walkthrough](AGENT-CONTROL.md#end-a-task-with-a-finished-walkthrough). No storyboard or direction is needed for the original hand-back.
 
 **With and without the bridge.** With the bridge a completed job carries `video.path`, `sidecar.path` (including `director.why` and `director.dropped`) and `sop.path` for the written guide. Without it the media page hands the finished video to the browser as a download, the way Studio's own export does (a link with a download name; no new permission), and the result is still `ok` with `status: "done"`:
 
@@ -109,16 +139,16 @@ See [End a task with a finished walkthrough](AGENT-CONTROL.md#end-a-task-with-a-
 
 **Which steps are included?** An agent's own automatic walkthrough reports recorded steps and supplied notes even when the cut lacks corresponding footage. Custom directions and shared recordings keep the cut-specific guide: only the selected tabs and their steps inside clips or the loads leading into them. `render` keeps its ordinary guide.
 
-`no_bridge` is information in the result, never a failure. The guide comes back as text (up to 200,000 characters) because there is no folder to write it to; the reasons and the clip list are in the same result. The agent page waits for the job itself, so one address (`agent.html?cmd=direct&key=KEY`) ends with the download and the result. Nothing in this flow selects a tab or focuses a window (the media page is an offscreen document, or an inactive tab where `chrome.offscreen` is missing; regression measured that agent exports must never switch the person's tab). `render` keeps its rule: it writes files and needs the bridge.
+`no_bridge` is information in the result, never a failure. The guide comes back as text (up to 200,000 characters) because there is no folder to write it to; the reasons and the clip list are in the same result. The agent page waits for the job itself, so one address (`agent.html?cmd=direct&key=KEY`) ends with the download and the result. Nothing in this flow selects a tab or focuses a window (the media page is an offscreen document, or an inactive tab where `chrome.offscreen` is missing: measurements showed that agent exports must never switch the person's tab). `render` keeps its rule: it writes files and needs the bridge.
 
 ## Automatic zoom
 
-`"camera": "auto"` in an edit makes the renderer (`extension/media/host.js`) plan one camera per clip with `cameraPlan` (core/director.js: the same zoom factor, lead, hold, idle and safe-area constants as Studio) from the clicks recorded in the lane and their regions of interest (`core/media-camera.js`), and the painter shows that part of the page each frame.
+The walkthrough uses the same camera as Studio's export zoom. `"camera": "auto"` in an edit makes the renderer (`extension/media/host.js`) plan one camera per clip with `cameraPlan` (core/director.js: the same zoom factor, lead, hold, idle and safe-area constants as Studio) from the clicks recorded in the lane and their regions of interest (`core/media-camera.js`), and the painter shows that part of the page each frame.
 
 - Every clip starts on the whole page, so a cut never lands on a view caught halfway; the view eases to each click, holds, and returns after 3.5 s without one. Nothing is carried from one clip into the next.
 - A `zoom` rectangle the edit gives wins while it is active.
 - The camera only chooses which part of the already protected picture fills the page area. Covered text and blur boxes move with the page, so the camera shows nothing the whole page hides.
-- `direct --zoom false` gives `"camera": "off"`. The default director sets `auto`; an edit without the field renders as before. `frame` and `sheet` are unchanged.
+- `direct --zoom false` (the export thread's word) gives `"camera": "off"`. The default director sets `auto`; an edit without the field renders as before. `frame` and `sheet` are unchanged.
 - Limits: the camera follows clicks, not typing (a typed field has no recorded position without the page layout; it is almost always clicked first). The page picture is drawn at the recorded page's size, so at 1.6x it is enlarged by about a quarter on a 1280-wide page.
 
 ## One walkthrough
@@ -132,7 +162,7 @@ One recording has one walkthrough. `stop` with `export=walkthrough`, an agent's 
 - **The conversation.** The protected renderer draws the panel beside the page (`media/paint.js`); Studio's compositor draws its own conversation panel in the same place (`stage/chat-rail.js`). Both show the request and the latest turns; they are two painters, so the pixels differ.
 - **What differs.** The pictures are drawn by two renderers (the protected canvas renderer; Studio's compositor), so two files are not equal byte for byte: clips, order, cards and frame counts are. Studio's caption bar, click marks and export options (format 9:16, 30 fps) are Studio's. The protected text renderer, the last fallback for an agent's `video` when no page surface can be drawn, draws no cards, so its file is shorter by the cards.
 - **Lines that say the length.** The Export tab: `0:14 → 0:26 · Every action; 0:05 of waiting plays faster; 0:13 of title and note cards added`. An agent's `lengthNote` says the same in a sentence. The Edits dialog reads the same way: `1:29 → 0:28 · 0:14 of the recording shown · 5 clips · 3 cards`.
-- **A recording too long for one directed walkthrough** (over 200 clips and cards, or 30 minutes of video). The three surfaces differ here. `stop` with `export=walkthrough` and `direct` return the director's first part: the first beats that fit, with `partial` and a warning that names the `range` for the rest. Studio's Length Walkthrough and an agent's `video` with cut walkthrough (which Studio renders) give Studio's simple cut of the whole recording: every action, waits by the same rule, no director. Studio's length line then starts "This recording is too long for the directed walkthrough, so this is the simple cut: every action; …". When Offview cannot make the directed walkthrough for another reason (the recording cannot be drawn for agents, or the worker does not answer in 30 s) the line starts "The directed walkthrough could not be made for this recording, so this is the simple cut".
+- **A recording too long for one directed walkthrough** (over 200 clips and cards, or 30 minutes of video). The three surfaces differ here; this is a known gap. `stop` with `export=walkthrough` and `direct` return the director's first part: the first beats that fit, with `partial` and a warning that names the `range` for the rest. Studio's Length Walkthrough and an agent's `video` with cut walkthrough (which Studio renders) give Studio's simple cut of the whole recording: every action, waits by the same rule, no director. Studio's length line then starts "This recording is too long for the directed walkthrough, so this is the simple cut: every action; …". When Offview cannot make the directed walkthrough for another reason (the recording cannot be drawn for agents, or the worker does not answer in 30 s) the line starts "The directed walkthrough could not be made for this recording, so this is the simple cut".
 
 ## Studio: changing the cut
 
@@ -172,3 +202,35 @@ What the dialog cannot change: a hand-written edit list (`edit.save`) and a cut 
   ```
 
   `items` are in output order with no hole between them (the title card is not a segment of the edit and has no `why`). A clip names its site and its first action (the label of a track clip), its reason, the tabs a menu can offer, and the wait after it with `cut: true` when the video does not show it (the hatched gap, "idle 0:42"). `leftOut` is what one click restores. Compiled edit items carry `seg`, the segment of the edit they come from, which is how reasons stay on their clips.
+
+## Edit with AI
+
+Shipped. Studio > History > **Edit with AI** and the agent commands that change a cut are described in [AGENT-CONTROL.md](AGENT-CONTROL.md#edit-with-ai-in-studio). The director only supplies the storyboard and accepts a direction; it never calls a model itself.
+
+## Tests
+
+- **Unit** (`tests/story.test.js`): synthetic timelines for parallel work, loads, dead tabs, blank and failed pages, one tab, ten tabs, a conversation lane, notes; determinism (same input twice, and with lanes' steps shuffled in input order); every clip has a reason; every direction rule; storyboard size on a 10-tab, 400-step recording.
+- **Golden**: `threeTabs` in `tests/fixtures/story/timelines.mjs` (parallel work, a slow load, a read tab, a blank tab, a failed tab, a second copy) with its expected cut and reasons in `tests/story.test.js`; and the recording `storyFixture` in `tests/e2e/agent-media-lib.mjs`, whose cut is checked in Chromium against the rendered video. Either test fails on any change.
+- **Chromium** (`tests/e2e/director.mjs`, run alone): a five-tab recording (two working at once, a slow load, a read tab, a failed tab, a second copy). `storyboard` and `direct` over the CLI and MCP: the golden cut, the video file, that every clip of the video shows its own site and no other, the clip list with reasons, the guide, a direction that changes the cut. Then with no bridge installed, on the agent page: one address ends with exactly one browser download and an `ok` result that names it, with the offscreen document and with the inactive-tab fallback, and no tab is selected.
+- **One walkthrough** (`tests/walkthrough-plan.test.js`; in Chromium the live part of `tests/e2e/director.mjs`, `ONLY=live`): a real two-tab recording with a page that fills in for four seconds is stopped with `export=walkthrough`; an agent's `video` with cut walkthrough and Studio's Length Walkthrough are then made of the same recording. The three have the same clips and cards in the same order and the same number of frames; the wait plays fast in each; a Studio export with blur off has the person's own words in the same card for the same frames.
+
+## Other software used and not used
+
+Researched before building. No existing tool was found that orders concurrent browser tabs into one narrative video. Nothing is vendored and no code was copied; the director is about 500 lines of its own. Ideas taken:
+
+| Source | Licence | What the director takes (idea only) |
+|---|---|---|
+| Cutcast `cutEngine.ts` | MIT | The offline shape "decide, merge, enforce a minimum shot" and one stated reason per cut. |
+| Mindek et al. 2015 (ManyCams) | paper | Simultaneous work is a scheduling problem, not a camera choice: when the next beat started before the output time, say so ("rewind the time"). This is the Meanwhile card. |
+| PostHog session-replay segmenter | MIT | Per-lane active and inactive stretches, and "loading is not idle": a load is its own kind of wait. |
+| auto-editor margins | Unlicense | Asymmetric padding around activity (0.7 s before, 1.5 s after) and a minimum clip length. |
+| Kinocut, CUTROOM, CutAgent | Apache-2.0 / MIT | The direction format: operations on scene ids, a validator that rejects unknown ids and names the fix, and a dry run. |
+| OpenTimelineIO, Editly | Apache-2.0 / MIT | The edit list's ideas; no code. |
+
+Not used: a dynamic-programming shot optimiser (Galvane 2015). The research measured it at 152 ms for 10 lanes over 10 minutes, so it is affordable, but it assigns one lane per moment and cannot reorder time, which is what Meanwhile needs. The rules above are deterministic and explainable; the optimiser stays an option if real recordings show flicker.
+
+## Decisions
+
+1. **Tabs that were only read are in the story.** One 3 s shot each where it falls in time, reason `read`, at most 15 s in total, the rest listed as candidates. Dropped without a shot: tabs that never loaded, blank or failed pages, and a second copy of an address already shown. A note that names a tab keeps it. The agent's direction and Studio can drop or restore any of them.
+2. **Length uses the export dialog's words**: `cut: "walkthrough" | "full"` and `zoom: true | false`.
+3. **No bridge is not skipped.** The one call falls back by itself to a browser download and names the file; `no_bridge` is information, never a failure.

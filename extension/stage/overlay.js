@@ -59,8 +59,6 @@ export class Overlay {
     this.trailDots = [];
     for (let i = 0; i < TRAIL; i++) { const d = document.createElement('i'); this.trailEl.appendChild(d); this.trailDots.push(d); }
     this.ringEls = [];
-    this.trail = [];
-    this.lastTrailAt = 0;
     this.bubbleKey = null;
     this.typingKey = null;
   }
@@ -76,7 +74,7 @@ export class Overlay {
     return this.ringEls[i];
   }
 
-  // st: { cursor: {x,y}|null, unit, trail: bool, ripples: [{x,y,u}], bubble: {x,y,html,alpha,key}|null,
+  // st: { cursor: {x,y}|null, unit, trail: [{x,y}]|null, ripples: [{x,y,u}], bubble: {x,y,html,alpha,key}|null,
   //       typing: {x,y,w,h,text,key}|null, bounds: {w,h}, reduced: bool, now }
   render(st) {
     const u = st.unit || 1;
@@ -85,26 +83,17 @@ export class Overlay {
     if (st.cursor) {
       this.cursor.hidden = false;
       this.cursor.style.transform = `translate(${st.cursor.x - 3 * u}px, ${st.cursor.y - 2.5 * u}px) scale(${u})`;
-      if (st.trail && !st.reduced) {
-        if (st.now - this.lastTrailAt > 22) {
-          this.trail.unshift({ x: st.cursor.x, y: st.cursor.y });
-          if (this.trail.length > TRAIL) this.trail.length = TRAIL;
-          this.lastTrailAt = st.now;
-        }
-        for (let i = 0; i < TRAIL; i++) {
-          const p = this.trail[i], d = this.trailDots[i];
-          if (!p || Math.hypot(p.x - st.cursor.x, p.y - st.cursor.y) < 8 * u) { d.style.opacity = 0; continue; }
-          const k = 1 - i / TRAIL;
-          d.style.opacity = (0.35 * k).toFixed(3);
-          d.style.transform = `translate(${p.x}px, ${p.y}px) scale(${(0.45 + 0.55 * k) * u})`;
-        }
-      } else {
-        this.trail.length = 0;
-        for (const d of this.trailDots) d.style.opacity = 0;
+      // st.trail: the points the pointer passed just before, newest first (the stage samples them from the track)
+      const trail = Array.isArray(st.trail) && !st.reduced ? st.trail : [];
+      for (let i = 0; i < TRAIL; i++) {
+        const p = trail[i], d = this.trailDots[i];
+        if (!p || Math.hypot(p.x - st.cursor.x, p.y - st.cursor.y) < 8 * u) { d.style.opacity = 0; continue; }
+        const k = 1 - i / TRAIL;
+        d.style.opacity = (0.35 * k).toFixed(3);
+        d.style.transform = `translate(${p.x}px, ${p.y}px) scale(${(0.45 + 0.55 * k) * u})`;
       }
     } else {
       this.cursor.hidden = true;
-      this.trail.length = 0;
       for (const d of this.trailDots) d.style.opacity = 0;
     }
 
@@ -156,5 +145,5 @@ export class Overlay {
 
   }
 
-  reset() { this.trail.length = 0; }
+  reset() { for (const d of this.trailDots) d.style.opacity = 0; }
 }

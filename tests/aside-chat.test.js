@@ -17,6 +17,7 @@ import { encodeNative, nativeDecoder, mac } from '../agent/wire.mjs';
 import { importAside, asideRows, asideDest, sameDest, keptWindow, fromStudio } from '../extension/agent/aside-chat.js';
 import { validateRequest, BY_NAME, COMMANDS } from '../extension/agent/protocol.js';
 import { chatSameKey, writeChatRows } from '../extension/db.js';
+import { sameRecording } from '../extension/core/video-spool-files.js';
 import { toRequest } from '../agent/offview.mjs';
 import { toolList } from '../agent/mcp.mjs';
 import { Offview } from '../agent/client.mjs';
@@ -224,7 +225,7 @@ test('reader: mapping, caps, and a reply budgeted as the bridge sends it', async
     { at: 7, kind: 'input', body: '{not json' },
   ]);
   assert.deepEqual(msgs.map((m) => [m.at, m.role, m.kind, m.text.length > 100 ? m.text.length : m.text]), [
-    [1, 'agent', 'action', 'Used repl, click'], [3, 'agent', undefined, 4000], [4, 'agent', 'action', 'Used repl'],
+    [1, 'agent', 'action', 'Used repl, click'], [3, 'agent', undefined, 5000], [4, 'agent', 'action', 'Used repl'],
   ]);
   const file = path.join(tmp, 'quotes.sqlite');
   const db = new DatabaseSync(file);
@@ -435,6 +436,22 @@ test('Stop reconciles checkpoints with the final scrub, late say intent and newe
   assert.deepEqual(mem.rows.map(({ v }) => [v.text, v.intent || '']).sort(), [['•••', ''], ['Plan', 'plan'], ['Working', ''], ['More', ''], ['Done', '']].sort());
 });
 
+test('an export of a finished recording outlives added messages, and nothing else', async () => {
+  globalThis.IDBKeyRange ??= { only: (v) => v };
+  const row = (i, extra = {}) => ({ sessionId: 's1', ts: START + i, mid: String(i), kind: 'chat', role: 'agent', src: 'post', text: 'Line ' + i, ...extra });
+  const mem = memoryDb(new Map([['s1', { id: 's1', startedAt: START, endedAt: END, sourceRevision: 'one' }]]), [row(1, { src: 'import' })]);
+  const now = () => mem.sessions.get('s1');
+  await writeChatRows(mem, 's1', [row(2)]);
+  const two = now().sourceRevision;
+  await writeChatRows(mem, 's1', [row(3)]);
+  assert.deepEqual(now().earlierRevisions, ['one', two]);
+  assert.ok(['one', two, now().sourceRevision].every((r) => sameRecording(now(), r)));
+  assert.equal(sameRecording(now(), 'other'), false);
+  await writeChatRows(mem, 's1', [row(4, { src: 'import' })], { replace: true });
+  assert.equal(now().earlierRevisions, undefined);
+  assert.equal(sameRecording(now(), two), false);
+});
+
 test('live checkpoints and a closing reply roll the newest automatic rows, not the opening or manual messages', async () => {
   globalThis.IDBKeyRange ??= { only: (v) => v };
   const row = (i, extra = {}) => ({ sessionId: 's1', ts: START + i, mid: String(i), kind: 'chat', role: 'agent', src: 'aside', task: 1, text: 'Line ' + i, ...extra });
@@ -447,6 +464,7 @@ test('live checkpoints and a closing reply roll the newest automatic rows, not t
   assert.deepEqual([live.added, live.removed, live.duplicates, live.truncated], [2, 2, 1, true]);
   assert.deepEqual(ids(), [0, 1, 2, 3, 6, 7, 8]);
   assert.ok(mem.sessions.get('s1').chatRev);
+  assert.equal(mem.sessions.get('s1').chatTruncated, true);
   assert.equal(mem.sessions.get('s1').sourceRevision, undefined);
   assert.equal((await save([row(7), row(8)])).added, 0);
   assert.equal((await save([row(9, { task: undefined, src: 'post' })])).full, true);

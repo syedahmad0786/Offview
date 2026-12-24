@@ -149,7 +149,7 @@ try {
   const grab = await agent({ cmd: 'tabs.add', key: key(5), agent: 'aside', tabIds: tasks[6].a.tab.id });
   check('claiming a tab another task holds is refused for that tab', /owned/.test(JSON.stringify(grab)), JSON.stringify(grab).slice(0, 300));
   await say(tasks[6].a, 'SIX-PRIVATE-AFTER-REFUSAL-END');
-  // regression: the share flag alone is refused; the owner grants the other task by its public handle, then the share is allowed
+  // The share flag alone is refused; the owner grants the other task by its public handle, then the share is allowed
   const asked = await agent({ cmd: 'tabs.add', key: key(5), agent: 'aside', tabIds: tasks[6].b.tab.id, share: 'true' });
   check('sharing without the owner\'s grant is refused', /"owned"/.test(JSON.stringify(asked.result)), JSON.stringify(asked).slice(0, 300));
   const handle5 = (await agent({ cmd: 'status', key: key(5), agent: 'aside' })).result?.startedBy?.handle;

@@ -1,6 +1,6 @@
 // The baseline of an agent recording: the tabs that are open when it starts are the person's own. No scope rule
-// (no scope, group, window, URL pattern) ever takes one; only a claim of that exact tab by id does, and then the
-// tab is marked `preexisting`. Also: an agent recording with no tab ends itself after two minutes, every agent
+// (no scope, group, window, URL pattern) ever takes one, and an agent that names one by id is refused. One that is
+// held all the same (shared by another recording) is marked `preexisting`. Also: an agent recording with no tab ends itself after two minutes, every agent
 // recording has a maximum duration, and the idle clock hears only the recording's own tabs. The person's own
 // recording is unchanged. The two minutes and the minute of the maximum are shortened in a copy of the worker.
 // Usage: node tests/e2e/baseline.mjs
@@ -100,7 +100,7 @@ try {
   const own = await msg({ cmd: 'start', scope: { mode: 'window', windowId: mainWindow }, via: 'popup' });
   check('the person\'s own recording of a window starts with no baseline', own.recording === true && own.scope.mode === 'window' && !('baseline' in own.scope) && !own.autopilot, own);
 
-  // ---------- (a) the incident: the agent page in that group starts with a key, autopilot and no scope ----------
+  // ---------- (a) the agent page in that group starts with a key, autopilot and no scope ----------
   const t0 = Date.now();
   const start = await agent('cmd=start&key=incident&agent=aside&autopilot=' + encodeURIComponent(JSON.stringify({ idleMinutes: 10 })), groupId);
   const sid = start.result?.sessionId;
@@ -165,7 +165,7 @@ try {
   check('the person working in his own tabs does not keep the agent\'s recording alive: it stops idle on its own clock', sIdle.stopReason === 'idle' && sIdle.endedAt - lastOwnAt >= IDLE_S * 1000 - 1500 && sIdle.endedAt - lastOwnAt < IDLE_S * 1000 + 5000, { reason: sIdle.stopReason, ms: sIdle.endedAt && sIdle.endedAt - lastOwnAt });
   await task.page.close();
 
-  // ---------- regression: the idle clock starts with the first tab ----------
+  // ---------- The idle clock starts with the first tab ----------
   // A recording with a short idle stop and no tab yet is not idle: it waits for its first tab (up to the two
   // minutes), and the idle time is counted from that tab on.
   const WAIT_S = 2;
@@ -211,12 +211,15 @@ try {
   check('the group tabs that were open before are not tabs of the recording; the tab created in the group after the start is', same(rb.tabs, [fresh.tab.id]) && same(hb.result.tabs.map((t) => t.tabId), [fresh.tab.id]) && /TASK-NEW/.test(rb.text), { tabs: rb.tabs, health: hb.result?.tabs });
   check('an old tab moved into the group after the start does not join, nor does one that reloads or navigates', !rb.tabs.includes(outsider.tab.id) && !/PERSONAL|outsider|person-/.test(rb.text), rb.tabs);
 
-  // ---------- (c) a claim by id takes an old tab, and says so ----------
+  // ---------- (c) naming an old tab by id is refused; one that is held is marked ----------
   // (the first of the eight: it was reloaded above, so its document was never recorded before. A document that
   // was recorded once and changed while nothing recorded it loses later additions: an older recorder limit, not
   // part of this suite)
   const add = await agent('cmd=tabs.add&key=grp&agent=aside&tabIds=' + mine[0].tab.id);
-  check('tabs.add by id of a tab from before: added, marked preexisting', add.ok && add.result.tabs.length === 1 && add.result.tabs[0].outcome === 'added' && add.result.tabs[0].preexisting === true, add);
+  check('tabs.add by id of a tab from before is refused', add.ok && add.result.tabs.length === 1 && add.result.tabs[0].outcome === 'not_yours' && !('preexisting' in add.result.tabs[0]), add);
+  // a recording can still hold an old tab (shared by another one, or taken before this rule): the worker's own claim
+  const held = await sw((id) => globalThis.ABX.sessions.addTabs({ callerKey: 'grp', tabIds: [id] }), mine[0].tab.id);
+  check('the worker\'s own claim of a tab from before is marked preexisting', held.tabs.length === 1 && held.tabs[0].outcome === 'added' && held.tabs[0].preexisting === true, held);
   await work(mine[0], 'CLAIMED-BY-ID');
   await sleep(1200);
   const hc = await agent('cmd=health&key=grp&agent=aside');
@@ -229,7 +232,7 @@ try {
   check('the claimed tab is recorded from the claim on', same(rc.tabs, [fresh.tab.id, mine[0].tab.id]) && /CLAIMED-BY-ID/.test(rc.text), { tabs: rc.tabs, chunkTabs: rc.chunkTabs });
   const byUrl = await agent('cmd=tabs.add&key=grp&agent=aside&urls=localhost');
   const outcomes = (byUrl.result?.tabs || []).filter((t) => personal.includes(t.tabId) && t.tabId !== mine[0].tab.id).map((t) => t.outcome);
-  check('tabs.add by URL pattern takes none of the old tabs: each is answered preexisting', byUrl.ok && outcomes.length === 7 && outcomes.every((o) => o === 'preexisting'), byUrl);
+  check('tabs.add by URL pattern takes none of the old tabs: each is answered not_yours', byUrl.ok && outcomes.length === 7 && outcomes.every((o) => o === 'not_yours'), byUrl);
   await sleep(1200);
   check('and none of them became a tab of the recording', same((await stored(gid)).tabs, [fresh.tab.id, mine[0].tab.id]), (await stored(gid)).tabs);
 
@@ -281,16 +284,18 @@ try {
   const ru = await stored(uid);
   check('without a key too: the old group tabs stay out, the new one is recorded', same(ru.tabs, [fresh3.tab.id]) && /TASK-UNKEYED/.test(ru.text) && !/PERSONAL/.test(ru.text), ru.tabs);
   const addU = await agent('cmd=tabs.add&agent=aside&tabIds=' + mine[2].tab.id, groupId);
-  check('tabs.add by id of an old tab, no key: added, marked preexisting', addU.ok && addU.result.tabs[0].outcome === 'added' && addU.result.tabs[0].preexisting === true, addU);
+  check('tabs.add by id of an old tab, no key: refused too', addU.ok && addU.result.tabs[0].outcome === 'not_yours', addU);
+  const heldU = await sw((id) => globalThis.ABX.sessions.addTabs({ tabIds: [id] }), mine[2].tab.id);
+  check('held all the same, it is marked preexisting', heldU.tabs[0].outcome === 'added' && heldU.tabs[0].preexisting === true, heldU);
   const hu = await agent('cmd=health&agent=aside', groupId);
   check('its health marks that tab', hu.result.tabs.some((t) => t.tabId === mine[2].tab.id && t.preexisting === true) && hu.result.tabs.some((t) => t.tabId === fresh3.tab.id && !('preexisting' in t)), hu.result.tabs);
   await agent('cmd=stop&agent=aside', groupId);
   await sleep(1500);
-  // review of 89ab807: a stop by the agent says so for a recording without a key too
+  // A stop by the agent says so for a recording without a key too
   const afterU = await agent('cmd=status&agent=aside', groupId);
   check('an agent stop of the recording without a key is reported as stopped by the agent', (await stored(us.result.sessionId)).session.stopReason === 'agent' && afterU.result.stopped?.reason === 'agent' && afterU.result.stopped.sessionId === us.result.sessionId, afterU.result);
 
-  // ---------- regression, review of 452614e: the first tab of a recording without a key sets the stop alarm again ----------
+  // ---------- The first tab of a recording without a key sets the stop alarm again ----------
   // An already loaded tab claimed by id makes no tab event. The alarm of the start is for the two minutes (8 s here);
   // the idle stop that the claim starts comes sooner.
   const lateU = await open('/task-late-unkeyed');
@@ -305,7 +310,7 @@ try {
     { start: startU.recording, add: addLateU?.tabs, reason: sU.stopReason, sinceClaim: sU.endedAt && sU.endedAt - claimedU, ran: sU.endedAt && sU.endedAt - sU.startedAt });
   await lateU.page.close();
 
-  // ---------- review of 89ab807: the agent page a start comes from is the task's own tab, not an old one ----------
+  // ---------- the agent page a start comes from is the task's own tab, not an old one ----------
   // start from an agent page, then open from that same tab: it was not "open before the recording started"
   for (const [name, key] of [['with a key', '&sessionKey=own-tab'], ['without a key', '']]) {
     const page = await browser.newPage();

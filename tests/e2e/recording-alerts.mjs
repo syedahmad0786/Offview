@@ -4,6 +4,7 @@ import { rm } from 'node:fs/promises';
 import { mediaBrowser, pageUrl } from './agent-media-lib.mjs';
 import { poll } from './agent-video-browser.mjs';
 import { configureAgent } from '../../agent/install-agents.mjs';
+import { cliHeld, holdIn } from './held-tabs.mjs';
 
 const b = await mediaBrowser({ name: 'coverage', dumps: [], allowLoopback: true });
 const site = createServer((req, res) => {
@@ -29,9 +30,9 @@ try {
   const task = await open(url + 'work');
   const child = await open(url + 'delegated');
   await poll(() => ctl.evaluate(async ids => (await Promise.all(ids.map(id => chrome.tabs.get(id)))).every(t => t.status === 'complete'), [task, child]), 'work');
-  const start = await cli('start', '--tabs', String(task));
+  const start = await cliHeld(b, key, cli, task);
   assert.equal(start.tabs[0].outcome, 'added');
-  const separate = await b.cli('--session-key', 'separate', 'start', '--tabs', String(child));
+  const separate = await cliHeld(b, 'separate', (...args) => b.cli('--session-key', 'separate', ...args), child);
   assert.notEqual(start.sessionId, separate.sessionId);
   await b.cli('--session-key', 'separate', 'stop');
   assert.equal((await cli('status')).sessionId, start.sessionId);
@@ -49,7 +50,7 @@ try {
   console.log('PASS independently stopped child never covers or finishes its still-running parent');
   const fresh = await open(url + 'owned');
   await poll(() => ctl.evaluate(async id => (await chrome.tabs.get(id)).status === 'complete', fresh), 'fresh');
-  await cli('start', '--tabs', String(fresh));
+  await cliHeld(b, key, cli, fresh);
   const ready = await command(`health&check=pages&tabIds=${fresh}`);
   assert.ok(ready.ok);
   const hasReadiness = 'pageReady' in ready.result.tabs[0];
@@ -66,8 +67,9 @@ try {
   const [mcp] = await b.mcp([{ name: 'offview_health', arguments: { sessionKey: key, check: 'delegated', tabIds: [child] } }]);
   assert.match(JSON.parse(mcp.content[0].text).recordingAlert, /unverified/);
   assert.match((await command(`tabs.add&tabIds=999999999`)).text, /not added/);
-  const joined = await command(`tabs.add&tabIds=${child}`);
-  assert.equal(joined.result.tabs[0].outcome, 'added');
+  assert.match((await command(`tabs.add&tabIds=${child}`)).text, /not added/);
+  await holdIn(b.ctx, key, child);
+  const joined = await command('health&check=pages');
   checkReady(joined.result);
   const attached = await cli('health', '--check', 'delegated', '--tab-ids', String(child));
   checkReady(attached);
@@ -80,7 +82,7 @@ try {
   assert.equal(stopped.result.walkthrough.code, 'forbidden');
   assert.match(stopped.result.recordingAlert, /No video/);
   assert.match(stopped.title, /warning/i);
-  assert.match(configureAgent('aside', null, null), /visible assistant text[^.]*before the next substantive action/i);
+  assert.match(configureAgent('aside', null, null), /recordingAlert`: say in plain words what is missing/);
   console.log('PASS Stop succeeded without delivery; visible alert and installed skill contract');
 } finally {
   await b.close();

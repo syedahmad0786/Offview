@@ -118,6 +118,33 @@ try {
     assert.ok(data.frames.length <= 8, '60 paints must not produce a command stream');
     assert.ok(data.frames.slice(2, -1).every((frame, i) => frame.ts - data.frames[i + 1].ts >= 1000));
     await waitFor(async () => (await rig.catalog(id))?.file, 'recording sealed', 60000);
+    // a page that is busy when it is stopped, and paints before it hears of it: that picture is not in the recording
+    for (const quality of ['balanced', 'full']) {
+      await rig.control.evaluate(async q => { const { abxSettings } = await chrome.storage.local.get('abxSettings'); await chrome.storage.local.set({ abxSettings: { ...abxSettings, quality: q } }); }, quality);
+      const late = await rig.record('/chart');
+      await sleep(quality === 'full' ? 1500 : 7500); // in Balanced the page is idle by then
+      late.page.evaluate(() => { setTimeout(() => { const end = performance.now() + 1500; while (performance.now() < end); paint('red'); }, 0); }).catch(() => {});
+      await sleep(100);
+      await rig.send({ cmd: 'stop', openViewer: false });
+      await sleep(3000);
+      const pictures = (await ledger(late.id)).frames;
+      assert.ok(pictures.length && pictures.every(f => f.rgba.join() !== '255,0,0,255'), JSON.stringify(pictures));
+      await late.page.close();
+    }
+    // a page changes and repaints between Stop and hearing of it, at once: the change is left out, the picture is judged alone
+    const after = await rig.record('/chart');
+    await sleep(1500);
+    await after.page.evaluate(() => { let n = 0; window.t = setInterval(() => { refresh.textContent = 'change ' + (++n) + ' at ' + Date.now(); paint('rgb(' + (n % 200) + ',200,10)'); }, 1); });
+    await sleep(1500);
+    await rig.send({ cmd: 'stop', openViewer: false });
+    await sleep(3000);
+    const late2 = await rig.control.evaluate(async sid => {
+      const { openDB, loadSession } = await import('/db.js');
+      const db = await openDB();
+      try { const d = await loadSession(db, sid); return { end: d.session.endedAt, texts: JSON.stringify(d.chunks).match(/change \d+ at \d+/g) }; } finally { db.close(); }
+    }, after.id);
+    assert.ok(late2.texts.length > 10 && late2.texts.every(t => Number(t.split(' ').at(-1)) <= late2.end), 'a change made after Stop is recorded: ' + late2.texts.at(-1) + ', Stop ' + late2.end);
+    await after.page.close();
     const studio = await rig.browser.newPage();
     await studio.goto(new URL('/viewer.html?session=' + id, rig.worker.url()).href);
     await studio.waitForFunction(() => window.__abx?.model && window.__abx.stage && !document.body.classList.contains('loading-tabs'));

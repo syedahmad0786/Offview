@@ -28,7 +28,7 @@ export function mountShareControl(button, text, panel = false) {
     const active = state?.live?.length > 0;
     const status = native ? (helper.active ? 'Recording window video' : helper.failure ? 'Window capture interrupted' : 'Window video enabled')
       : on ? (active ? 'Recording ' + (state.apps ? 'shared windows' : name.toLowerCase()) : name + ' armed for this session')
-      : state?.picking ? 'Choose the Aside window' : 'Screen not armed';
+      : state?.picking ? 'Choose a window or screen' : 'Screen not armed';
     button.disabled = busy || (!on && !!state?.picking);
     button.textContent = native ? 'Turn off window video' : on ? 'Stop sharing' : 'Share for personal recordings';
     if (warning) warning.textContent = native
@@ -40,7 +40,7 @@ export function mountShareControl(button, text, panel = false) {
       button.hidden = !on;
       button.classList.toggle('hidden', !on);
     }
-    text.textContent = error || (panel || on ? status : status + '. Share the Aside window from the Offview panel.');
+    text.textContent = error || (panel || on ? status : status + '. Share a window from the Offview panel.');
   }
   button.addEventListener('click', async () => {
     if (busy) return;

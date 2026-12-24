@@ -7,6 +7,7 @@ import { blankMs, gapLabel, failedAt } from './lane-health.js';
 import { isMinorStep, stepText, upperBound } from './session.js';
 import { studioOnly } from './conversation.js';
 import { withoutScreens } from './screen-model.js';
+import { CLOSING_HOLD_MS } from './recording-end.js';
 
 const QUIET = new Set(['note', 'marker']);
 export const BUSY_LEAD_MS = 700, BUSY_TAIL_MS = 1500;
@@ -45,7 +46,8 @@ export function buildMediaTimeline(model, { empty = [], activity = null, changes
   };
   const lanes = tabs.map((t, i) => {
     const screen = t.kind === 'screen';
-    const failed = !!(t.errorOnly || t.loadError);
+    // a tab whose last page failed after others had loaded is left out only for that page's time
+    const failed = !!(t.errorOnly || t.loadError && !t.failed?.length);
     const flags = [];
     if (screen) flags.push('screen');
     if (t.emptyReplay) flags.push('blank');
@@ -62,6 +64,8 @@ export function buildMediaTimeline(model, { empty = [], activity = null, changes
       steps: model.steps.filter((s) => s.tabId === t.tabId && !isMinorStep(s) && !QUIET.has(s.kind)).length,
       idle: !!t.idle, viewable: !screen && !t.emptyReplay && !failed, inCut: acted.has(t.tabId) && !screen && !failed,
       blankMs: screen ? 0 : ms(blankMs(t, range)), flags,
+      // where a page that is shown otherwise had failed to load
+      ...(!failed && t.failed?.length && { failed: t.failed.map((s) => ({ fromMs: ms(s.t0 - start), toMs: ms(s.t1 - start) })) }),
     };
   });
   const cut = lanes.filter((l) => l.inCut).map((l) => l.tabId);
@@ -186,7 +190,7 @@ export function buildMediaTimeline(model, { empty = [], activity = null, changes
   const gestures = (activity || []).filter(a => laneOf.has(a.tabId)).map(a => ({ t: ms(a.ts - start), lane: laneOf.get(a.tabId) }));
   const last = model.browserEnd && tabs.find(t => t.tabId === model.browserEnd.tabId && !t.emptyReplay);
   return { start, end, durationMs: ms(end - start), scanned: !!activity, lanes, scenes, steps, notes, marks, gaps, conversation, loads, busy, gestures,
-    ...(last && { ending: { lane: laneOf.get(last.tabId), t: ms(model.browserEnd.ts - start), holdMs: BUSY_TAIL_MS } }), ...(changing ? { changing } : {}) };
+    ...(last && { ending: { lane: laneOf.get(last.tabId), t: ms(model.browserEnd.ts - start), holdMs: CLOSING_HOLD_MS } }), ...(changing ? { changing } : {}) };
 }
 
 // The same timeline as plain data an agent may read. R: text redactor (agent/redact.js); isPrivate(url): the
@@ -224,7 +228,7 @@ export function publicTimeline(tl, { R, isPrivate = () => false, text = stepText
     durationMs: tl.durationMs, scanned: tl.scanned,
     lanes: tl.lanes.map((l) => ({ lane: l.lane, kind: l.kind, site: sites.get(l.lane), fromMs: l.fromMs, toMs: l.toMs, ...(l.openToMs != null ? { openToMs: l.openToMs } : {}), firstPageMs: l.firstPageMs, steps: l.steps,
       ...(changes.has(l.lane) ? { sites: changes.get(l.lane) } : {}),
-      idle: l.idle, viewable: l.viewable, inCut: l.inCut, private: !!priv.get(l.lane), blankMs: l.blankMs, flags: l.flags, ...(l.copyOf ? { copyOf: l.copyOf } : {}), ...(l.kind === 'conversation' ? { messages: l.messages } : {}) })),
+      idle: l.idle, viewable: l.viewable, inCut: l.inCut, private: !!priv.get(l.lane), blankMs: l.blankMs, flags: l.flags, ...(l.failed ? { failed: l.failed } : {}), ...(l.copyOf ? { copyOf: l.copyOf } : {}), ...(l.kind === 'conversation' ? { messages: l.messages } : {}) })),
     scenes: tl.scenes.map((s) => ({ scene: s.scene, lane: s.lane, site: sceneSite(s), fromMs: s.fromMs, toMs: s.toMs, steps: s.steps })),
     steps: tl.steps.filter((x) => x.kind !== 'note' && x.kind !== 'marker').map((x, i) => ({ i, t: x.t, lane: x.lane, kind: x.kind, text: words(x) })),
     // (a note's headline as Studio reads it, session.js noteHeadline: its title, else its label)

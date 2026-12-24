@@ -1,3 +1,4 @@
+import { workerURL } from './worker-url.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import http from 'node:http';
@@ -37,7 +38,7 @@ const ctx = await chromium.launchPersistentContext('', {
     '--host-resolver-rules=MAP catalog.test 127.0.0.1, MAP shelf.test 127.0.0.1, MAP * ~NOTFOUND'],
 });
 try {
-  const isRecorder = w => w.url().endsWith('/sw.js');
+  const isRecorder = w => w.url() === workerURL;
   const sw = ctx.serviceWorkers().find(isRecorder) || await ctx.waitForEvent('serviceworker', isRecorder);
   const url = name => new URL(name, sw.url()).href;
   const control = await ctx.newPage();

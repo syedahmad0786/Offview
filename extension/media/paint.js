@@ -1,4 +1,5 @@
-// Painter for agent media: one 1280×720 composition for frames, contact sheets and edit renders. The page
+// Painter for agent media: one composition for frames, contact sheets and edit renders, laid out for 1280×720.
+// A video is the same composition on a larger canvas (FILM, 1920×1080): see context(). The page
 // itself is a verified picture from the frame source: the serialised page layout (scene.image, media/
 // snapshot-source.js) or the protected text-row image (core/protected-agent-layout.js); this file adds the header,
 // pointer, blur boxes, zoom, captions and cards. Nothing here reads recorded content.
@@ -8,6 +9,8 @@ import { actorName, actorId, speaker } from '../core/agent-lanes.js';
 import { changeNote, changePanels, changeStats, changeTitle } from '../core/code-changes.js';
 
 export const W = 1280, H = 720;
+// The size of a video. Its pictures are laid out like every other, in 1280×720 units, and drawn at this size.
+export const FILM = Object.freeze({ width: 1920, height: 1080 });
 export const AREA = Object.freeze({ x: 50, y: 115, w: 1180, h: 560 });
 // With the conversation panel: the page takes the room on the left, the panel the column on the right.
 export const AREA_BESIDE = Object.freeze({ x: 50, y: 115, w: 866, h: 560 });
@@ -40,6 +43,11 @@ export const clock = (ms) => {
 export function context(canvas) {
   const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
   if (!ctx) throw new Error('No 2D canvas is available.');
+  // A canvas larger than the layout (a video) gets the same picture drawn larger: text and the page are drawn at the
+  // canvas's own pixels, not enlarged afterwards.
+  const k = canvas.width > W ? canvas.width / W : 1;
+  ctx.setTransform?.(k, 0, 0, k, 0, 0);
+  if (k > 1) ctx.imageSmoothingQuality = 'high';
   return ctx;
 }
 
@@ -87,13 +95,38 @@ export function wrap(ctx, text, max, lines) {
   return Object.assign(kept, { cut: true });
 }
 
+// A card's text with a list in it: every item starts a line of its own, and its further lines stand under its words.
+// An item is written "• words" (core/aside-display.js listBullets), with the words before the first item as the
+// paragraph above the list. Text without an item is wrapped as before. -> lines, as wrap gives them, with
+// `indent` (px per line) when there is a list.
+export function wrapList(ctx, text, max, lines) {
+  const parts = String(text ?? '').split(/\s+(?=•\s)/).filter(Boolean);
+  const isItem = (part) => /^•\s/.test(part);
+  if (!parts.some(isItem)) return wrap(ctx, text, max, lines);
+  const hang = ctx.measureText('• ').width;
+  const out = [], indent = [];
+  const lay = (part, room, more = '') => wrap(ctx, part.replace(/^•\s+/, '') + more, max - (isItem(part) ? hang : 0), room);
+  const put = (part, got) => got.forEach((line, k) => { out.push(isItem(part) && k === 0 ? '• ' + line : line); indent.push(isItem(part) && k > 0 ? hang : 0); });
+  for (let i = 0; i < parts.length; i++) {
+    const room = lines - out.length, last = i === parts.length - 1;
+    const got = lay(parts[i], room);
+    if (got.cut || (!last && got.length >= room)) {
+      // no room for the parts after this one: it takes the rest of the text, and wrap ends it with its mark
+      put(parts[i], last ? got : lay(parts[i], room, ' ' + parts.slice(i + 1).join(' ')));
+      return Object.assign(out, { indent, cut: true });
+    }
+    put(parts[i], got);
+  }
+  return Object.assign(out, { indent });
+}
+
 // The largest of `sizes` ([{ size, lines, lead }]) at which the whole text fits its lines; the smallest when none
-// does (shortened by wrap). Sets the font. -> { lines, size, lead }
-function fit(ctx, weight, text, max, sizes) {
+// does (shortened by wrap). Sets the font. list: the text may hold a list (wrapList). -> { lines, size, lead }
+function fit(ctx, weight, text, max, sizes, list = false) {
   let best = null;
   for (const o of sizes) {
     font(ctx, weight, o.size);
-    best = { lines: wrap(ctx, text, max, o.lines), size: o.size, lead: o.lead };
+    best = { lines: (list ? wrapList : wrap)(ctx, text, max, o.lines), size: o.size, lead: o.lead };
     if (!best.lines.cut) break;
   }
   return best;
@@ -111,26 +144,38 @@ function ellipsis(ctx, text, max) {
 }
 
 const frameColors = { bg: film.paper, card: film.light, ink: film.matte, accent: film.action, warm: film.panel };
-function chrome(ctx, { site, time, lane }, colors = C) {
+// dy: the card is that much shorter at its top and at its bottom (a video whose pages are wider than the page area).
+// video ({ shape, name }): a picture of a video, for people. The head names the site and the time, not the lane's
+// number, and the task's name stands above the card where there is room for it.
+function chrome(ctx, { site, time, lane, coverage }, colors = C, dy = 0, video = null) {
   ctx.fillStyle = colors.bg;
   ctx.fillRect(0, 0, W, H);
+  if (video?.name && dy >= 40) {
+    font(ctx, 600, 20);
+    ctx.fillStyle = film.detail;
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'left';
+    ctx.fillText(ellipsis(ctx, video.name, 1200), 40, 38 + dy - 18);
+  }
   ctx.fillStyle = colors.card;
-  ctx.fillRect(40, 38, 1200, 644);
+  ctx.fillRect(40, 38 + dy, 1200, 644 - 2 * dy);
   ctx.fillStyle = colors.ink;
-  ctx.fillRect(40, 38, 1200, 74);
+  ctx.fillRect(40, 38 + dy, 1200, 74);
   ctx.fillStyle = colors.accent;
-  if (colors === frameColors) ctx.fillRect(68, 61, 5, 28);
-  else ctx.fillRect(60, 64, 18, 18);
+  if (colors === frameColors) ctx.fillRect(68, 61 + dy, 5, 28);
+  else ctx.fillRect(60, 64 + dy, 18, 18);
   ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'left';
   font(ctx, 600, 26);
   ctx.fillStyle = colors.card;
-  ctx.fillText(ellipsis(ctx, site || 'Protected page', 780), 96, 85);
+  // a picture without a site's name: "Protected page" only where the page was protected (a site set to blur all
+  // text, an excluded page); a moment that has no picture for another reason is no protected page
+  ctx.fillText(ellipsis(ctx, site || (coverage === 'omitted' ? 'Recorded site' : 'Protected page'), 780), 96, 85 + dy);
   if (colors === frameColors) font(ctx, 500, 20);
   else font(ctx, 400, 18);
   ctx.fillStyle = colors.warm;
   ctx.textAlign = 'right';
-  ctx.fillText([lane ? 'Lane ' + lane : '', time].filter(Boolean).join('  ·  '), 1216, 84);
+  ctx.fillText([lane && !video ? 'Lane ' + lane : '', time].filter(Boolean).join('  ·  '), 1216, 84 + dy);
   ctx.textAlign = 'left';
 }
 
@@ -169,22 +214,34 @@ export function rebase(rect, width, height, area) {
   return [(to.x + (rect[0] * W - from.x) * k) / W, (to.y + (rect[1] * H - from.y) * k) / H, rect[2] * k, rect[3] * k];
 }
 
+// A video's pages are often wider than the page area (a browser window of 1280×632 beside the conversation), which
+// left a white band under every page. filmInset is how much shorter the card is drawn at its top and at its bottom so
+// that such a page fills it. shape: the pages' width by their height. One value serves a whole video, so the card
+// does not change size from picture to picture.
+export function filmInset(shape, beside) {
+  const area = beside ? AREA_BESIDE : AREA;
+  return shape > 0 ? Math.max(0, Math.floor((area.h - Math.min(area.h, area.w / shape)) / 2)) : 0;
+}
+
 // One frame. f: { coverage: 'page' | 'masked' | 'omitted', scene?, site, lane, time, reason? }. extras: { zoom,
-// blur: [[x, y, w, h]...], caption }. Returns { evidence } (true when verified page content was drawn).
+// blur: [[x, y, w, h]...], caption }, and for a picture of a video, video: { shape, name } (see filmInset and chrome). Returns
+// { evidence } (true when verified page content was drawn).
 // chat ({ ask, recent }, core/media-chat.js panelAt): the conversation panel is drawn beside the page, which takes
 // the room that is left; blur boxes and a zoom rectangle keep to the same part of the page.
-export async function paintFrame(canvas, f, { zoom = null, blur = [], caption = '', chat = null, plain = false, recorded = plain } = {}) {
+export async function paintFrame(canvas, f, { zoom = null, blur = [], caption = '', chat = null, plain = false, recorded = plain, video = null } = {}) {
   const ctx = context(canvas);
+  const dy = video && !recorded ? filmInset(video.shape, !!chat) : 0;
   if (recorded && f.coverage === 'page') {
     ctx.fillStyle = '#161616';
     ctx.fillRect(0, 0, W, H);
-  } else chrome(ctx, f, frameColors);
-  const area = recorded ? { x: 0, y: 0, w: W, h: H - (caption ? 48 : 0) } : chat ? AREA_BESIDE : AREA;
+  } else chrome(ctx, f, frameColors, dy, video);
+  const whole = chat ? AREA_BESIDE : AREA;
+  const area = recorded ? { x: 0, y: 0, w: W, h: H - (caption ? 48 : 0) } : dy ? { x: whole.x, y: whole.y + dy, w: whole.w, h: whole.h - 2 * dy } : whole;
   let evidence = false;
   if (f.coverage === 'page' && (f.scene?.image || f.scene?.raster?.rows.length)) {
     const { scene } = f;
     const img = scene.image || await prepareProtectedLayout(scene);
-    if (chat || recorded) {
+    if (area !== AREA) {
       blur = blur.map((b) => rebase(b, scene.width, scene.height, area));
       if (Array.isArray(zoom)) zoom = rebase(zoom, scene.width, scene.height, area);
     }
@@ -232,14 +289,15 @@ export async function paintFrame(canvas, f, { zoom = null, blur = [], caption = 
       }
     }
     ctx.restore();
-    if (!plain && scene.scrolling) {
+    // "Scrolling" and "Zoom 1.5×" tell an agent what it is looking at; in a video for people the picture shows both
+    if (!plain && !video && scene.scrolling) {
       font(ctx, 500, 15);
       ctx.fillStyle = C.press;
       ctx.textAlign = 'right';
       ctx.fillText('Scrolling', area.x + area.w - 14, 668);
       ctx.textAlign = 'left';
     }
-    if (scale > 1) {
+    if (scale > 1 && !video) {
       font(ctx, 500, 15);
       ctx.fillStyle = C.soft;
       ctx.fillText('Zoom ' + (Math.round(scale * 10) / 10) + '×', 60, 668);
@@ -249,14 +307,14 @@ export async function paintFrame(canvas, f, { zoom = null, blur = [], caption = 
     const masked = f.coverage === 'masked';
     font(ctx, 640, chat ? 26 : 32);
     ctx.fillStyle = film.ink;
-    const loading = plain && f.omission === 'loading';
-    ctx.fillText(masked ? 'Page content is protected' : loading ? 'Partial video · Page loading' : 'Not shown: this moment could not be drawn safely', 86, 300);
+    const loading = f.omission === 'loading';
+    ctx.fillText(masked ? 'Page content is protected' : loading ? (plain ? 'Partial video · Page loading' : 'The next page is still loading') : 'No picture for this moment', 86, 300);
     ctx.fillStyle = film.detail;
     font(ctx, 400, 21);
-    const why = masked ? 'This site is set to blur all text. Steps and timing are in the timeline.' : (f.reason || 'The recorded page could not be verified for a protected picture.');
+    const why = masked ? 'This site is set to blur all text. Steps and timing are in the timeline.' : (f.reason || (loading && !plain ? 'The recording has no picture of it yet.' : 'Offview could not check this page for a blurred picture, so it is left out here.'));
     wrap(ctx, why, area.w - 100, 4).forEach((line, i) => ctx.fillText(line, 86, 344 + i * 30));
   }
-  if (chat) paintPanel(ctx, chat);
+  if (chat) paintPanel(ctx, chat, dy);
   if (caption) paintCaption(ctx, caption, area);
   seal(ctx, plain);
   return { evidence };
@@ -317,7 +375,7 @@ function taskLines(ctx, message, width, terminal) {
   const lines = [[]];
   let x = 0, max = 0;
   const next = () => { lines.push([]); x = 0; };
-  for (const span of asideSpans(message)) {
+  for (const span of asideSpans(message, { across: true })) {
     const face = terminal || span.style === 'code' ? '16px ui-monospace, monospace' : `${span.style === 'strong' ? 600 : 400} 19px system-ui, sans-serif`;
     ctx.font = face;
     const put = text => {
@@ -498,20 +556,21 @@ export function paintTask(canvas, chat = [], t, through) {
   };
 }
 
-function paintPanel(ctx, { ask, recent }) {
+function paintPanel(ctx, { ask, recent }, dy = 0) {
+  const top0 = PANEL.y + dy, height = PANEL.h - 2 * dy;
   ctx.fillStyle = film.raised;
   ctx.beginPath();
-  ctx.roundRect(PANEL.x, PANEL.y, PANEL.w, PANEL.h, 12);
+  ctx.roundRect(PANEL.x, top0, PANEL.w, height, 12);
   ctx.fill();
   ctx.fillStyle = film.accent;
-  ctx.fillRect(PANEL.x + 16, PANEL.y + 14, 4, 14);
+  ctx.fillRect(PANEL.x + 16, top0 + 14, 4, 14);
   ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'left';
   font(ctx, 620, 12);
   ctx.fillStyle = film.ink;
-  ctx.fillText('CONVERSATION', PANEL.x + 30, PANEL.y + 25);
-  let y = PANEL.y + 38;
-  const bottom = PANEL.y + PANEL.h - 12;
+  ctx.fillText('CONVERSATION', PANEL.x + 30, top0 + 25);
+  let y = top0 + 38;
+  const bottom = top0 + height - 12;
   if (!ask && !recent.length) {
     font(ctx, 400, 13);
     ctx.fillText('The conversation starts here.', PANEL.x + 14, y + 16);
@@ -547,7 +606,7 @@ export function paintCard(canvas, { role = 'chapter', title = '', text = '' }) {
   const big = role === 'title' ? 52 : 44;
   const head = fit(ctx, 650, title, 1040, [{ size: big, lines: 2, lead: 62 }, { size: 38, lines: 3, lead: 48 }, { size: 30, lines: 4, lead: 40 }]);
   const room = (n, lead) => Math.max(1, Math.floor((640 - (300 + head.lines.length * head.lead)) / lead) - (n || 0));
-  const body = text ? fit(ctx, 400, text, 1040, [{ size: 26, lines: Math.min(6, room(0, 38)), lead: 38 }, { size: 22, lines: Math.min(9, room(0, 32)), lead: 32 }, { size: 19, lines: room(0, 28), lead: 28 }]) : null;
+  const body = text ? fit(ctx, 400, text, 1040, [{ size: 26, lines: Math.min(6, room(0, 38)), lead: 38 }, { size: 22, lines: Math.min(9, room(0, 32)), lead: 32 }, { size: 19, lines: room(0, 28), lead: 28 }], true) : null;
   const height = head.lines.length * head.lead + (body ? 20 + body.lines.length * body.lead : 0);
   const top = (H - height - 40) / 2;
   ctx.fillStyle = film.accent;
@@ -563,7 +622,7 @@ export function paintCard(canvas, { role = 'chapter', title = '', text = '' }) {
     font(ctx, 400, body.size);
     ctx.fillStyle = film.detail;
     const y1 = top + 40 + head.lines.length * head.lead + 20 + body.size;
-    body.lines.forEach((line, i) => ctx.fillText(line, 120, y1 + i * body.lead));
+    body.lines.forEach((line, i) => ctx.fillText(line, 120 + (body.lines.indent?.[i] || 0), y1 + i * body.lead));
   }
   seal(ctx);
 }

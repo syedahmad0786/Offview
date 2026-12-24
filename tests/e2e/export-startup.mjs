@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { workerURL } from './worker-url.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -7,10 +8,11 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
 import { HOUR, makeLongFixture } from '../../perf/long-fixture.mjs';
-import { ffprobe, lumaScan, root } from './export-lib.mjs';
+import { ffprobe, frontAfterInstall, lumaScan, root } from './export-lib.mjs';
 
 const startupLimit = 20_000;
 const fixture = makeLongFixture({ tabs: 10, hours: 2200 / HOUR, batchMs: 1000 });
+const longFixture = makeLongFixture({ tabs: 10, hours: 200_000 / HOUR, batchMs: 1000 }); // holds the two minutes that are hidden while they render
 const temp = await mkdtemp(path.join(os.tmpdir(), 'abx-export-startup-'));
 const ext = path.join(temp, 'extension');
 const popupFaults = { hidden: 'window-hidden', paint: 'window-paint-timeout', silent: 'window-load-timeout' };
@@ -446,8 +448,10 @@ try {
         args: ['--disable-extensions-except=' + ext, '--load-extension=' + ext, '--screen-info={0,0 1920x1080}'],
       });
       ctx.setDefaultTimeout(startupLimit);
+      // Covers Studio's own renderers (Save as, no WebCodecs); background exports are tests/e2e/background-export.mjs.
+      await ctx.addInitScript(() => { window.__abxExportInStudio = true; });
       await ctx.route(/^https?:/, route => route.abort());
-      const isOffview = worker => new URL(worker.url()).pathname === '/sw.js';
+      const isOffview = worker => worker.url() === workerURL;
       const worker = ctx.serviceWorkers().find(isOffview) || await ctx.waitForEvent('serviceworker', isOffview);
       const origin = new URL('/', worker.url()).href;
       const setup = await ctx.newPage();
@@ -457,7 +461,7 @@ try {
         const { openDB, importDump } = await import('/db.js');
         const db = await openDB();
         try { return await importDump(db, dump); } finally { db.close(); }
-      }, { dump: fixture, test });
+      }, { dump: test.midRender ? longFixture : fixture, test });
       await setup.close();
 
       const url = origin + 'viewer.html?session=' + encodeURIComponent(id);
@@ -465,6 +469,7 @@ try {
       viewer = await ctx.newPage();
       await viewer.goto(url);
       await viewer.waitForFunction(() => window.__abx?.stage && window.__abx.model?.tabs.length === 10);
+      if (!test.background) await frontAfterInstall(viewer); // behind the welcome tab Studio would export in the background, with no window at all
       const watchWindows = () => viewer.evaluate(async () => {
         window.__startupWindows = [];
         chrome.windows.onCreated.addListener(w => window.__startupWindows.push(w.id));
@@ -488,15 +493,19 @@ try {
         await viewer.locator('[data-go]').click();
         return { after, started };
       };
-      const waitResult = async (run, started, timeout) => {
-        try {
-          await viewer.waitForFunction(() => window.__abxLastExport?.status, null,
-            { timeout: Math.max(1, timeout - (performance.now() - started)), polling: 50 });
-          return viewer.evaluate(() => window.__abxLastExport);
-        } catch (error) {
-          const status = await viewer.locator('.xbar-status').allTextContents();
-          throw new Error(`${run}: did not settle; viewer=${JSON.stringify(status)}, attempts=${JSON.stringify(await reports(viewer, 'launch', run))}`, { cause: error });
+      // The export must end, or draw its first frame, within timeout. A slow machine may then take longer to draw the rest,
+      // as long as a new frame comes at least every ten seconds. A surface that must fail (inline) gets no such time.
+      const waitResult = async (run, started, timeout, drawing = true) => {
+        let status = [], frame = 0, until = started + timeout;
+        while (performance.now() < until) {
+          const last = await viewer.evaluate(() => window.__abxLastExport?.status && window.__abxLastExport);
+          if (last) return last;
+          status = await viewer.locator('.xbar-status').allTextContents();
+          const now = Number(/frame (\d+) of/.exec(status.join(' '))?.[1] || 0);
+          if (drawing && now > frame) { frame = now; until = Math.min(performance.now() + 10_000, started + 120_000); }
+          await delay(50);
         }
+        throw new Error(`${run}: did not settle; viewer=${JSON.stringify(status)}, attempts=${JSON.stringify(await reports(viewer, 'launch', run))}`);
       };
       if (test.background) {
         await prepare();
@@ -545,7 +554,7 @@ try {
         continue;
       }
       const { after, started } = await begin();
-      const result = await waitResult(test.name, started, test.inline ? startupLimit : 30_000);
+      const result = await waitResult(test.name, started, test.inline ? startupLimit : 30_000, !test.inline);
       const elapsed = performance.now() - started;
       const attempts = await reports(viewer, 'launch', test.name);
       assert.ok(attempts.length, 'first export must exercise native popup startup');

@@ -136,7 +136,7 @@ test('the storyboard and saved direction honor Hide conversation and redact type
   const board = await call('media.storyboard');
   assert.ok(board.result.conversation.length);
   const res = await call('media.direct', { render: false, label: text,
-    direction: { offviewDirection: 1, title: { text }, sequence: [{ beat: 'b1', caption: 'mail sara.ahmed@northwind.test' }] } });
+    direction: { offviewDirection: 1, title: { text }, sequence: [{ beat: 'b1', caption: 'mail sara.ahmed@northwind.io' }] } });
   assert.equal(res.result?.saved, true);
   assert.ok(!/appointment schedule|sara\.ahmed|300 1234567/.test(JSON.stringify([board, saved, res])));
 });

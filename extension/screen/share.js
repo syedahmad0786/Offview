@@ -1,5 +1,10 @@
+import manifest from '../manifest.json' with { type: 'json' };
 import { getLanes, openScreenDB, updateLane } from './store.js';
 import { nextLaneId } from '../core/screen-lane.js';
+import { exportFrames, hostExportFrames } from '../core/export-frames.js';
+import { streaming, tabStreams } from './tab-stream.js';
+
+hostExportFrames();
 
 const db = openScreenDB();
 const apps = new Map();
@@ -10,7 +15,7 @@ const sources = () => [...apps.values(), ...(main ? [main] : [])];
 const active = () => sources().flatMap(src => [...src.sessions.values()]);
 const status = () => ({
   armed: main?.track.readyState === 'live', surface: main?.surface, picking: !!picking, apps: apps.size,
-  live: active().map(({ sessionId, laneId }) => ({ sessionId, laneId })),
+  live: [...active().map(({ sessionId, laneId }) => ({ sessionId, laneId })), ...tabStreams()],
 });
 const notify = () => request({ screenChanged: true });
 const serial = fn => {
@@ -127,7 +132,7 @@ async function pick(appId) {
     const surface = track?.getSettings().displaySurface;
     if (track?.readyState !== 'live' || (surface !== 'window' && (appId || surface !== 'monitor'))) {
       stream.getTracks().forEach(t => t.stop());
-      return { error: appId ? 'Choose the requested app window.' : 'Choose the Aside window or an entire screen, not a tab.' };
+      return { error: appId ? 'Choose the requested app window.' : 'Choose a window or an entire screen, not a tab.' };
     }
     return await serial(async () => {
       const grant = await request({ cmd: 'screen.granted', appId });
@@ -157,7 +162,7 @@ async function pick(appId) {
 
 async function control(m) {
   if (m.share === 'yield') {
-    if (picking || sources().length) return { released: false };
+    if (picking || sources().length || streaming() || exportFrames().length) return { released: false };
     closing = true;
     return { released: true };
   }
@@ -189,7 +194,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     if (m.appId ? !from('screen/app.html') : !from('popup.html')) return;
     pick(m.appId).then(reply);
   } else {
-    if (m.share === 'release' ? !(from('popup.html') || from('settings.html')) : sender.tab || (page && !from('sw.js'))) return;
+    if (m.share === 'release' ? !(from('popup.html') || from('settings.html')) : sender.tab || (page && !from(manifest.background.service_worker))) return;
     serial(() => control(m)).then(reply, () => reply({ error: 'Screen capture unavailable.' }));
   }
   return true;

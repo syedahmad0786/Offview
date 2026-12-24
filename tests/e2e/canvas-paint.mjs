@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createRig, sleep, waitFor } from './crash-safe-lib.mjs';
-import { finishExport } from './export-lib.mjs';
+import { ffprobe, finishBackgroundExport } from './export-lib.mjs';
 
 const rig = await createRig();
 const out = await fs.mkdtemp(path.join(os.tmpdir(), 'canvas-paint-'));
@@ -93,16 +93,16 @@ try {
   await studio.click('#insExport [data-kind=video]');
   await studio.click('#insExport [data-presentation=plain]');
   assert.ok(await studio.locator('#insExport [data-go]').isEnabled());
-  studio.once('download', d => { studio.__abxDownload = d; });
   await studio.click('#insExport [data-go]');
-  const { file, info } = await finishExport(studio, out, Date.now(), { timeoutMs: 90000 });
+  const { file, info } = await finishBackgroundExport(studio, rig.worker, out, { timeoutMs: 90000 });
   assert.equal(info?.status, 'done', info?.message);
+  const frames = ffprobe(file).nb_frames;
   const runs = pixels(file);
-  console.log({ frames: info.frames, runs });
+  console.log({ frames, runs });
   assert.equal(runs[0].state, '110000');
   assert.equal(runs.at(-1).state, '001110');
   assert.ok(runs.every(r => r.state.endsWith('0')));
-  assert.ok(info.frames - runs.at(-1).frame >= 10);
+  assert.ok(frames - runs.at(-1).frame >= 10);
   console.log('PASS: a tainted chart leaves the page intact; quiet 2D, WebGL and late paints survive restart, backward seek and Plain video');
 } finally {
   await rig.close();

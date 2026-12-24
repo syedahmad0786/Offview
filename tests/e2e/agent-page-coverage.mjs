@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { mediaBrowser, pageUrl } from './agent-media-lib.mjs';
 import { poll } from './agent-video-browser.mjs';
+import { holdIn } from './held-tabs.mjs';
 
 const b = await mediaBrowser({ name: 'page-coverage', dumps: [], bridge: false, allowLoopback: true, patch: async ext => {
   const file = join(ext, 'sw.js');
@@ -35,7 +36,8 @@ try {
   const task = await open('first');
   const other = await open('other');
   await b.ctx.target(base + 'first');
-  const { sessionId } = await call('start', { tabIds: [task], quality: 'full' });
+  const { sessionId } = await call('start', { quality: 'full' });
+  await holdIn(b.ctx, 'coverage', task);
   const saved = () => b.settings.evaluate(async id => {
     const { openDB, loadSession } = await import('/db.js');
     const db = await openDB();
@@ -88,7 +90,7 @@ try {
   assert.equal(status.pageGap.to, null);
   assert.deepEqual(health.gaps.find(g => g.reason === 'no_task_tabs'), { tabId: null, from: status.pageGap.from, to: null, reason: 'no_task_tabs' });
   console.log('PASS an intervening captured navigation ends the real gap; the last close warns without stopping');
-  assert.equal((await call('tabs.add', { tabIds: [other] })).tabs[0].outcome, 'added');
+  await holdIn(b.ctx, 'coverage', other);
   await poll(async () => (await saved()).full.length === 4, 'resumed capture');
   assert.equal((await call('status')).pageGap, undefined);
   assert.ok(!(await call('health')).problems.some(p => p.code === 'no_task_tabs'));

@@ -28,6 +28,8 @@ const ctx = await chromium.launchPersistentContext(path.join(profile, 'browser')
   channel: 'chromium', headless: true, viewport: null, acceptDownloads: true,
   args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--auto-accept-this-tab-capture', '--window-size=1920,1080', '--screen-info={0,0 1920x1080}'],
 });
+// Covers Studio's own renderers (Save as, no WebCodecs); background exports are tests/e2e/background-export.mjs.
+await ctx.addInitScript(() => { window.__abxExportInStudio = true; });
 const errors = [];
 const watch = (p, name) => p.on('pageerror', (e) => errors.push(`${name}: ${e.message}`));
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));

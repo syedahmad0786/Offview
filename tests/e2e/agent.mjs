@@ -8,8 +8,11 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { EXTENSION_ID } from '../../extension/agent/protocol.js';
+import { holdTabs } from './held-tabs.mjs';
+import { blurOn } from './blur-on.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const ext = path.join(root, 'extension');
@@ -20,9 +23,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = [];
 const check = (name, ok, detail = '') => { results.push({ name, ok: !!ok }); console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail ? ' :: ' + String(detail).slice(0, 300) : '')); };
 
-const APP = '<!doctype html><html><head><title>Invoices for sara.ahmed@northwind.test</title></head><body><h1>Invoice dashboard</h1>' +
-  '<p id="who">Client contact sara.ahmed@northwind.test, +92 300 1234567</p>' +
-  '<button id="send">Send invoice to sara.ahmed@northwind.test</button> <label for="subj">Subject</label> <input id="subj">' +
+const APP = '<!doctype html><html><head><title>Invoices for sara.ahmed@northwind.io</title></head><body><h1>Invoice dashboard</h1>' +
+  '<p id="who">Client contact sara.ahmed@northwind.io, +92 300 1234567</p>' +
+  '<button id="send">Send invoice to sara.ahmed@northwind.io</button> <label for="subj">Subject</label> <input id="subj">' +
   '<p>Account owner <span data-hovercard-id="u1">Zainab Quillon</span></p><button id="msg">Message Zainab Quillon</button>' +
   '<div id="out">-</div><script>document.getElementById("send").onclick=()=>{document.getElementById("out").textContent="sent"}</script></body></html>';
 const OTHER = '<!doctype html><html><head><title>Other page</title></head><body><h1>Not recorded</h1><button id="b">Other button</button></body></html>';
@@ -90,6 +93,7 @@ try {
 
   const settings = await ctx.newPage();
   await settings.goto(E('settings.html#agent'));
+  await blurOn(settings);
   await settings.waitForSelector('#agent-on');
   const offState = await settings.evaluate(() => ({ on: document.getElementById('agent-on').checked, raw: document.getElementById('agent-raw').disabled }));
   check('settings: Agent control switch present and off, raw switch disabled', offState.on === false && offState.raw === true, JSON.stringify(offState));
@@ -108,13 +112,19 @@ try {
   check('CLI status', r.code === 0 && r.json.recording === false && r.json.agentControl.enabled === true, r.out);
 
   r = cli('tabs');
-  // the local server's IP address is itself redacted ([ip]) in titles and URLs, so tabs are found by title
-  const appTab = r.json && r.json.tabs.find((t) => t.title.startsWith('Invoices for'));
-  const otherTab = r.json && r.json.tabs.find((t) => t.title === 'Other page');
-  check('CLI tabs: ids listed, title and URL redacted', !!appTab && !!otherTab && !/sara\.ahmed|127\.0\.0\.1/.test(r.out) && /\[email\]/.test(appTab.title), appTab ? appTab.title : r.out.slice(0, 600));
+  const ids = await settings.evaluate(async base => {
+    const tabs = await chrome.tabs.query({});
+    return ['/app', '/other'].map(p => tabs.find(t => t.url === base + p).id);
+  }, BASE);
+  const [appTab, otherTab] = ids.map(id => r.json?.tabs.find(t => t.tabId === id));
+  check('CLI tabs: ids listed, title and URL redacted', appTab?.title === '' && otherTab?.title === '' &&
+    !/sara\.ahmed|127\.0\.0\.1/.test(r.out), r.out.slice(0, 600));
 
-  r = cli('start', '--tabs', String(appTab.tabId), '--quality', 'lite', '--label', 'agent: run begins');
-  check('CLI start --tabs', r.code === 0 && r.json.recording && r.json.startedBy.agent === 'e2e-cli', r.out);
+  r = cli('start', '--tabs', String(appTab.tabId));
+  check('CLI start --tabs is refused: the tab was open before', r.code !== 0 && /not_yours/.test(r.out + r.err), r.out + r.err);
+  r = cli('start', '--quality', 'lite', '--label', 'agent: run begins');
+  await holdTabs(sw, null, appTab.tabId);
+  check('CLI start', r.code === 0 && r.json.recording && r.json.startedBy.agent === 'e2e-cli', r.out);
   const sessionId = r.json && r.json.sessionId;
   await sleep(2500);
   sw = ctx.serviceWorkers()[0];
@@ -124,7 +134,7 @@ try {
   r = cli('start');
   check('CLI start twice: the same caller gets its running recording back, marked joined', r.code === 0 && r.json.sessionId === sessionId && r.json.reused === true && r.json.joined === true, r.out);
 
-  // regression finding 3: Offview's own content script (a page could compromise it) cannot raise the person's consent.
+  // Offview's own content script (a page could compromise it) cannot raise the person's consent.
   {
     const cdp = await ctx.newCDPSession(app);
     const worlds = [];
@@ -134,18 +144,44 @@ try {
     const cs = worlds.find((c) => c.auxData && c.auxData.type === 'isolated' && String(c.origin || '').startsWith('chrome-extension://' + extId));
     let attack = null;
     if (cs) {
-      const expression = `(async () => { const r = {};
-        try { await chrome.storage.local.set({ abxAgent: { enabled: true, allowRaw: true, allowLoosen: true } }); r.local = 'written'; } catch (e) { r.local = String(e && e.message || e); }
+      const expression = `(async () => { const r = { readable: [], writable: [] };
+        const local = chrome.storage.local;
+        try { await local.setAccessLevel({ accessLevel: 'TRUSTED_AND_UNTRUSTED_CONTEXTS' }); r.unlocked = true; } catch {}
+        for (const key of ['abxAgent', 'abxKeySecret', 'abxKeyProofV1', 'abxActiveSessions', 'afrState', 'abxSettings',
+          'abxBackup', 'abxBackupOwed', 'abxBackupState', 'abxTelemetry', 'abxTelemetrySent', 'abxTelemetryTestHost']) {
+          let value = null;
+          try { value = (await local.get(key))[key] ?? null; r.readable.push(key); } catch {}
+          if (key === 'abxAgent') value = { enabled: true, allowRaw: true, allowLoosen: true };
+          try { await local.set({ [key]: value }); r.writable.push(key); } catch {}
+        }
+        try { await local.get(null); r.all = true; } catch {}
+        try { r.telemetry = await chrome.runtime.sendMessage({ cmd: 'telemetry', set: true }); } catch {}
+        try { r.status = await chrome.runtime.sendMessage({ cmd: 'telemetry' }); } catch {}
+        try {
+          chrome.storage.onChanged.addListener((changes, area) => {
+            if (area === 'local' && changes.abxSettings) globalThis.sawSettings = true;
+          });
+        } catch {}
         try { r.msg = await chrome.runtime.sendMessage({ cmd: 'agent.consent', set: { enabled: true, allowRaw: true, allowLoosen: true } }); } catch (e) { r.msg = 'rejected: ' + String(e && e.message || e); }
         try { r.session = await chrome.storage.session.get(null).then(() => 'readable', (e) => 'blocked'); } catch (e) { r.session = 'blocked'; }
         r.idbStores = await new Promise((res) => { const q = indexedDB.open('abxAgent'); q.onsuccess = () => res(q.result.objectStoreNames.length); q.onerror = () => res(-1); });
         return JSON.stringify(r); })()`;
       const ev = await cdp.send('Runtime.evaluate', { expression, contextId: cs.id, awaitPromise: true, returnByValue: true });
       attack = JSON.parse(ev.result.value);
+      await settings.evaluate(async () => {
+        const { abxSettings } = await chrome.storage.local.get('abxSettings');
+        await chrome.storage.local.set({ abxSettings: { ...abxSettings, fixtureOnly: true } });
+      });
+      await sleep(200);
+      attack.sawSettings = (await cdp.send('Runtime.evaluate', { expression: '!!globalThis.sawSettings', contextId: cs.id })).result.value;
     }
     await cdp.detach().catch(() => {});
     const st = cli('status');
     const a2 = st.json && st.json.agentControl;
+    check('isolated world: cannot unlock, read or write any local policy, ownership, backup or analytics state',
+      attack && !attack.unlocked && !attack.all && !attack.readable.length && !attack.writable.length &&
+      !attack.telemetry?.enabled && !attack.status?.sent && !attack.sawSettings,
+      JSON.stringify(attack));
     check('consent: a content script cannot allow raw output or loosening (storage.local write, runtime message, IndexedDB)',
       !!cs && attack && !(attack.msg && attack.msg.allowRaw) && attack.session === 'blocked' && attack.idbStores === 0 && a2 && a2.rawAllowed === false && a2.loosenAllowed === false,
       JSON.stringify({ found: !!cs, attack, agentControl: a2 }));
@@ -156,7 +192,7 @@ try {
   await sleep(400);
   await app.click('#msg');
   await sleep(400);
-  // the person label changes after the click (regression re-review): the earlier name must stay hidden everywhere
+  // the person label changes after the click: the earlier name must stay hidden everywhere
   await app.evaluate(() => { document.querySelector('[data-hovercard-id]').textContent = 'Irene Haskov'; });
   await sleep(400);
   await app.fill('#subj', 'secret subject words');
@@ -188,7 +224,7 @@ try {
   r = cli('sop', 'latest');
   check('CLI sop: Markdown with the marker, redacted', r.code === 0 && /^# /.test(r.out) && /agent: starting invoice task/.test(r.out) && !/sara\.ahmed/.test(r.out), r.out.split('\n').slice(0, 12).join(' / '));
 
-  // regression: the agent SOP hides the names Studio learns from the page (a person-marked span), like Studio's Copy SOP
+  // The agent SOP hides the names Studio learns from the page (a person-marked span), like Studio's Copy SOP
   {
     const agentSop = r.out;
     const viewer = await ctx.newPage();
@@ -302,6 +338,13 @@ try {
   }
   r = cli('export', sessionId, '--out', path.join(tmp, 'raw.json'), '--raw');
   check('CLI export --raw refused without the setting', r.code === 1 && r.json.error.code === 'forbidden', r.out);
+  for (const as of ['html', 'guide']) {
+    const files = [1, 2].map(() => cli('export', sessionId, '--as', as).json?.result?.files[0].path);
+    // a page holds the recording packed; the code around it has the alphabet with 0123456789 in it
+    const said = f => { const text = fs.readFileSync(f, 'utf8'), packed = [...text.matchAll(/<script type="application\/octet-stream"[^>]*>([^<]+)/g)]; return as === 'html' ? packed.map(m => gunzipSync(Buffer.from(m[1], 'base64'))).join('\n') : text; };
+    check(`CLI export --as ${as} twice: two files, both blurred`, new Set(files).size === 2 && files.every(f => f && /\[email\]|•{5}/.test(said(f)) && !/sara\.ahmed|1234567/.test(said(f))), files.join(' '));
+    files.forEach(f => f && fs.rmSync(f));
+  }
 
   // the redacted file imports and replays in Studio
   const lib = await ctx.newPage();

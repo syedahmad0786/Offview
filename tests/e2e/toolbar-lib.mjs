@@ -33,7 +33,7 @@ export async function toolbar(rig, { windowId = null, shots = process.argv[2] } 
     read,
     async click(text) {
       const point = await read(`(() => {
-        const button = [...document.querySelectorAll('#choice-list button')].find(b => (b.ariaLabel || b.textContent) === ${JSON.stringify(text)});
+        const button = [...document.querySelectorAll('#choice-list button, [data-upgrade-dismiss]')].find(b => (b.ariaLabel || b.textContent) === ${JSON.stringify(text)});
         if (!button) return null;
         const { x, y, width, height } = button.getBoundingClientRect();
         return { x: x + width / 2, y: y + height / 2 };

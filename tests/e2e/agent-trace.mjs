@@ -128,6 +128,7 @@ try {
   await open(dump);
   await page.click('#insTabTrace');
   await view('sources');
+  await page.click('#blur'); // Studio starts with blur off
   assert.doesNotMatch(await panel.innerHTML(), /pat@example/);
   await page.click('#blur');
   assert.match(await panel.innerText(), /pat@example/);

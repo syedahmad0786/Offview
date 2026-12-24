@@ -82,6 +82,7 @@ async function download() {
       try { return await m.importDump(db, dump); } finally { db.close(); }
     }, recording());
     await studio.goto(new URL('/viewer.html?session=' + id, worker.url()).href);
+    await studio.waitForFunction(() => window.__abx?.model && !document.body.classList.contains('loading-tabs')); // until then Studio ignores the click
     await studio.click('#export');
     await studio.click('#insExport [data-kind=handoff]');
     const pending = studio.waitForEvent('download');

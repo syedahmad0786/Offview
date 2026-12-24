@@ -3,8 +3,9 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { mediaBrowser } from './agent-media-lib.mjs';
+import { mediaBrowser, unclaimedTab } from './agent-media-lib.mjs';
 import { poll } from './agent-video-browser.mjs';
+import { cliHeld, holdIn } from './held-tabs.mjs';
 
 if (process.platform === 'win32') process.exit(0);
 const server = http.createServer((req, res) => {
@@ -17,23 +18,25 @@ const server = http.createServer((req, res) => {
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const b = await mediaBrowser({ name: 'parcel-tabs', dumps: [], hosts: ['parcels.test'] });
 const call = (...args) => b.cli('--session-key', 'parcel-tabs', ...args);
-const open = async route => {
+const open = async (route, followed = false) => {
   const page = await b.ctx.page(`http://parcels.test:${server.address().port}/${route}`);
   const title = await poll(() => page.evaluate(() => document.querySelector('h1')?.textContent), route);
-  const { tabId } = (await call('tabs')).tabs.find(t => t.title === title);
+  // a page of a followed site opened during the recording belongs to the task, so its title is listed
+  const tabId = followed ? await poll(async () => (await call('tabs')).tabs.find(t => t.title === title)?.tabId, 'followed tab')
+    : await unclaimedTab(b.settings, page, title, call);
   return { page, tabId };
 };
 try {
   const batch = await open('batch'), parcel = await open('parcel');
-  const start = await call('start', '--tabs', batch.tabId, '--follow', 'parcels.test');
+  const start = await cliHeld(b, 'parcel-tabs', call, batch.tabId, '--follow', 'parcels.test');
   await wait(350);
-  const added = await call('add-tabs', parcel.tabId);
+  const added = await holdIn(b.ctx, 'parcel-tabs', parcel.tabId);
   for (const claim of [start.tabs[0], added.tabs[0]]) {
     assert.equal(claim.outcome, 'added');
     assert.equal(claim.preexisting, true);
   }
   await wait(950);
-  const rates = await open('rates');
+  const rates = await open('rates', true);
   await wait(3300);
   await rates.page.evaluate(() => document.querySelector('a').click());
   await poll(() => rates.page.evaluate(() => document.title === 'Summary'), 'summary');

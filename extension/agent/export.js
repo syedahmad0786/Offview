@@ -1,4 +1,4 @@
-import { studioOnly } from '../core/conversation.js';
+import { protectedStep, studioOnly } from '../core/conversation.js';
 
 // Closed, versioned projection of a recording for the redacted agent export (recording.export without raw).
 // It rebuilds a new session file from an allow-list: every field it emits is one it knows how to sanitise, and
@@ -8,7 +8,7 @@ import { studioOnly } from '../core/conversation.js';
 //     numeric/keyword attributes, and CSS rebuilt from safe declarations only (no strings, url(), content,
 //     escapes, attribute selectors or at-rules other than @media/@supports);
 //   - every page text, comment and textarea content masked with bullets ('•', whitespace kept);
-//   - pointer, scroll, viewport, click and input timing (input text is masked at capture already, and masked again);
+//   - pointer, scroll, viewport, click and input timing (input text masked here);
 //   - steps as generic actions ("Clicked an item", "Went to <host>"); agent markers through the detectors;
 //   - tab and session metadata as numbers, origins and host names.
 // Dropped: link and image addresses (src, href, srcset, data URLs), titles, alt/aria/placeholder/value/data-*
@@ -350,6 +350,9 @@ const INPUT_TYPES = new Set(['text', 'password', 'email', 'tel', 'url', 'number'
 const XMLNS = new Set(['http://www.w3.org/2000/svg', 'http://www.w3.org/1999/xlink', 'http://www.w3.org/1999/xhtml', 'http://www.w3.org/1998/Math/MathML']);
 const KNOWN_ATTRS = new Set([...NUMERIC, ...BOOLEAN, ...ARIA_BOOL, 'class', 'id', 'style', '_csstext', 'type', 'role', 'dir', 'lang', 'rel', 'media', 'charset',
   'xmlns', 'xmlns:xlink', 'fill', 'stroke', 'color', 'stop-color', 'rr_mediastate']);
+// <meta name="color-scheme">: the words a page may use to say which colour schemes it allows. No other metadata passes.
+const SCHEME_WORDS = new Set(['normal', 'light', 'dark', 'only']);
+const schemeWords = (content) => String(content ?? '').toLowerCase().split(/[\s,]+/).filter(w => SCHEME_WORDS.has(w)).join(' ') || 'normal';
 const SAFE_PAINT = /^(none|currentcolor|transparent|inherit|#[0-9a-f]{3,8}|(rgb|rgba|hsl|hsla)\([\d\s.,%/]+\)|[a-z]{3,20})$/i;
 
 function projectAttrs(attrs, { H, css, scopedStyles, layoutAttrs }, mutation = false) {
@@ -413,6 +416,10 @@ function projectNodeOnly(node, policy, parentTag) {
       }
       const tag = /^[a-z][a-z0-9-]{0,60}$/i.test(String(node.tagName || '')) ? tagOf(node.tagName, H) : 'div';
       const el = { type: 2, id: node.id, tagName: tag, attributes: projectAttrs(node.attributes, policy), childNodes: tag === 'script' ? [] : kids(node, policy, tag) };
+      if (String(node.tagName || '').toLowerCase() === 'meta' && String(node.attributes?.name || '').trim().toLowerCase() === 'color-scheme') {
+        Object.assign(el.attributes, { name: 'color-scheme', content: schemeWords(node.attributes.content) });
+        policy.schemeMetas?.add(node.id); // a later change of its content passes too, checked the same way
+      }
       if (node.isSVG === true) el.isSVG = true;
       if (node.needBlock === true) el.needBlock = true;
       if (node.isShadowHost === true) el.isShadowHost = true;
@@ -443,7 +450,11 @@ function projectIncremental(d, policy) {
     case 0: return {
       source: 0,
       texts: (d.texts || []).filter((t) => t && Number.isInteger(t.id)).map((t) => ({ id: t.id, value: t.value == null ? null : text(String(t.value), t.id) })),
-      attributes: (d.attributes || []).filter((a) => a && Number.isInteger(a.id)).map((a) => ({ id: a.id, attributes: projectAttrs(a.attributes, policy, true) })),
+      attributes: (d.attributes || []).filter((a) => a && Number.isInteger(a.id)).map((a) => {
+        const attributes = projectAttrs(a.attributes, policy, true);
+        if (policy.schemeMetas?.has(a.id) && a.attributes && 'content' in a.attributes) attributes.content = a.attributes.content === null ? null : schemeWords(a.attributes.content);
+        return { id: a.id, attributes };
+      }),
       removes: (d.removes || []).filter((r) => r && Number.isInteger(r.id)).map((r) => ({ parentId: int(r.parentId), id: r.id, ...(r.isShadow === true ? { isShadow: true } : {}) })),
       adds: (d.adds || []).filter((a) => a && a.node).map((a) => {
         const node = projectNode(a.node, policy);
@@ -460,7 +471,7 @@ function projectIncremental(d, policy) {
 }
 export function projectEvents(events, H, text = maskText, { pageUrl = originOf, scopedStyles = false, videoFlex = false } = {}) {
   const flexLinks = videoFlex ? new Map() : null, layoutAttrs = videoFlex ? [] : null;
-  const policy = { H, text, scopedStyles, layoutAttrs, css: value => projectCss(value, H, scopedStyles, flexLinks) };
+  const policy = { H, text, scopedStyles, layoutAttrs, schemeMetas: new Set(), css: value => projectCss(value, H, scopedStyles, flexLinks) };
   const out = [];
   for (const e of Array.isArray(events) ? events : []) {
     if (!e || typeof e !== 'object') continue;
@@ -474,6 +485,7 @@ export function projectEvents(events, H, text = maskText, { pageUrl = originOf, 
     else if (e.type === 5) {
       if (d.tag === 'abx-roi' && d.payload) { const p = d.payload; data = { tag: 'abx-roi', payload: { x: num(p.x), y: num(p.y), w: num(p.w), h: num(p.h), grow: bool(p.grow) } }; }
       else if (d.tag === 'abx-tick') data = { tag: 'abx-tick', payload: { wake: bool(d.payload && d.payload.wake) } };
+      else if (d.tag === 'abx-scheme') data = { tag: 'abx-scheme', payload: { dark: bool(d.payload && d.payload.dark) } };
     }
     if (data) out.push({ type: e.type, data, timestamp });
   }
@@ -532,6 +544,7 @@ export function projectDump(dump, { R, salt = String(Math.random()) } = {}) {
     ...(EARLY[t.uncapturedReason] ? { uncapturedReason: t.uncapturedReason, ...(Number.isFinite(t.closedAt) ? { closedAt: t.closedAt } : {}) } : {}),
   }));
   const steps = (Array.isArray(dump.steps) ? dump.steps : []).filter((st) => st && !studioOnly(st) && STEP_KINDS.has(st.kind) && (Number.isInteger(st.tabId) || ((st.kind === 'note' || st.kind === 'chat') && st.tabId == null))).map((st) => {
+    st = protectedStep(st);
     if (st.kind === 'note') {
       const title = text(st.target || st.label);
       return { sessionId: session.id, tabId: Number.isInteger(st.tabId) ? st.tabId : null, ts: num(st.ts), kind: 'note', verb: 'Note', target: title, context: '', label: ('Note ' + title).trim(), text: text(st.text), url: '', title };

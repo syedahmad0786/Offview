@@ -323,7 +323,10 @@ test('recordMessages: text and the tools of the same event, each at its time; no
   assert.deepEqual(recordMessages(ev('input', { message: { role: 'system-message', content: 'x' } }), 1, 1), []);
   assert.deepEqual(recordMessages({ kind: 'input', body: '{bad' }, 1, 1), []);
   assert.deepEqual(recordMessages(ev('turnStart', { message: { role: 'user', content: 'x' } }), 1, 1), []);
-  assert.equal(recordMessages(ev('input', user('y'.repeat(5000))), 1, 1)[0].text.length, 4000);
+  assert.equal(recordMessages(ev('input', user('y'.repeat(100001))), 1, 1)[0].text.length, 100000);
+  const exact = '  code\r\n\n\n\tline  \n';
+  assert.equal(recordMessages(ev('input', user(exact)), 1, 1)[0].text, exact);
+  assert.equal(detailMessages(ev('message', asst([text(exact)])), 1, 1)[0].text, exact);
 });
 
 const turnStart = (id) => ({ kind: 'turnStart', turnId: id });
@@ -412,6 +415,64 @@ test('tail: the turn ends at turnEnd only, or at a new turn or the person\'s nex
   assert.deepEqual(await get('taskNOTURNS1'), { ok: true, messages: [], done: true }, 'no turnStart before Stop: fail closed');
   assert.deepEqual(await get('taskUNKNOWN1'), { ok: true, messages: [], done: true }, 'unknown markers are not a turn');
   assert.deepEqual(await get('taskODDINPUT'), { ok: true, messages: [{ role: 'agent', text: 'Before', at: TO + 10, kind: 'result', task: 1 }], done: true }, 'an input of unknown shape ends the tail');
+});
+
+// What the person asked while the task worked, and Aside answers in a turn of its own after the one that ran at Stop.
+const asks = (words, requestId, mode = 'followUp') => ({ ...user(words), requestId, mode });
+const begins = (turnId, requestId, inputSeq) => ({ kind: 'turnStart', turnId, requestId, ...(inputSeq && { inputSeq }) });
+const QUESTION = [
+  [FROM - 1, 'input', asks('PRE-ROLL compare the pages', 'r1', 'prompt')],
+  [FROM - 1, 'turnStart', begins('t1', 'r1', 1)],
+  [FROM + 1000, 'input', asks('Which page came first?', 'r2')],
+  [TO + 3000, 'message', asst([text('Result: both pages compared')])],
+  [TO + 3010, 'turnEnd', turnEnd('t1')],
+];
+const ANSWER = [
+  [TO + 3030, 'turnStart', begins('t2', 'r2', 3)],
+  [TO + 3100, 'input', { ...lifecycle, mode: 'notice', requestId: 'r3', quiet: true }],
+  [TO + 7600, 'message', asst([thinking, text('The tide page came first')])],
+  [TO + 12000, 'message', asst([text('Anything else?')])],
+  [TO + 12010, 'turnEnd', turnEnd('t2')],
+];
+const LATER = [
+  [TO + 13000, 'input', asks('NEXT-SECRET new work', 'r4', 'prompt')],
+  [TO + 13010, 'turnStart', begins('t3', 'r4', 11)],
+  [TO + 14000, 'message', asst([text('NEXT-SECRET reply')])],
+];
+const RESULT = { role: 'agent', text: 'Result: both pages compared', at: TO + 3000, kind: 'result', task: 1 };
+const ANSWERS = [{ role: 'agent', text: 'The tide page came first', at: TO + 7600, task: 1 }, { role: 'agent', text: 'Anything else?', at: TO + 12000, task: 1 }];
+
+test('tail: the turn that answers what the person asked before Stop belongs to it; no later request does', async () => {
+  const file = path.join(tmp, 'tail-question.sqlite');
+  const at = (rows, n, change) => rows.map((r, i) => i === n ? change(r) : r);
+  const before = QUESTION.slice(0, 3), work = [[TO + 4000, 'turnStart', begins('t9', 'r9', 6)], [TO + 5000, 'message', asst([text('NEXT-SECRET reply')])], [TO + 6000, 'turnEnd', turnEnd('t9')]];
+  tailDb(file, {
+    taskANSWERED: [...QUESTION, ...ANSWER, ...LATER],
+    taskNOTURN01: QUESTION,
+    taskUNRELATE: [...QUESTION, ...work],
+    taskAFTERSTP: [...at(QUESTION, 2, () => [FROM + 1000, 'message', asst([text('IN-WINDOW')])]), [TO + 3020, 'input', asks('NEXT-SECRET after Stop', 'r9')], [TO + 3030, 'turnStart', begins('t9', 'r9', 6)], [TO + 5000, 'message', asst([text('NEXT-SECRET reply')])]],
+    taskSTEERED1: [...at(QUESTION, 2, ([t, k]) => [t, k, asks('Also the tide', 'r2', 'steer')]), ...work],
+    taskBYREQID1: [...QUESTION, ...at(ANSWER, 0, ([t, k]) => [t, k, begins('t2', 'r2')]), ...LATER],
+    taskNOTSAID1: [...QUESTION, ...at(ANSWER, 0, ([t, k]) => [t, k, turnStart('t2')])],
+    taskTWOASKS1: [...before, [FROM + 2000, 'input', asks('And the second?', 'r5')], ...QUESTION.slice(3),
+      ...ANSWER, [TO + 12020, 'turnStart', begins('t5', 'r5', 4)], [TO + 15000, 'message', asst([text('The domains page')])], [TO + 15010, 'turnEnd', turnEnd('t5')], [TO + 15020, 'turnStart', turnStart('t6')], [TO + 15030, 'message', asst([text('NEXT-SECRET')])]],
+  });
+  const spy = spying(), rec = createAsideRecorder({ dbPath: file, sqlite: spy.sqlite });
+  const get = (session, ms = 60000, o = {}) => rec.run({ from: FROM, to: TO, session, tailTo: TO + ms, ...o });
+  assert.deepEqual(await get('taskANSWERED'), { ok: true, messages: [RESULT, ...ANSWERS], done: true });
+  assert.ok(!spy.bodies.some(b => b === 'taskANSWERED#3' || b === 'taskANSWERED#11'), 'neither question is read, only which turn it began');
+  assert.deepEqual((await get('taskANSWERED', 60000, { detail: true })).messages.map(m => [m.text, m.kind]),
+    [[RESULT.text, 'result'], ['THINKING-SECRET', 'thinking'], [ANSWERS[0].text, undefined], [ANSWERS[1].text, undefined]], 'the result of the task stays its result');
+  assert.deepEqual(await get('taskANSWERED', 2000), { ok: true, messages: [], done: false });
+  assert.deepEqual(await get('taskANSWERED', 8000), { ok: true, messages: [RESULT, ANSWERS[0]], done: false, closedAt: TO + 3010 }, 'the answer is on its way');
+  assert.deepEqual(await get('taskNOTURN01', 12000), { ok: true, messages: [RESULT], done: false, closedAt: TO + 3010 });
+  assert.deepEqual(await get('taskNOTURN01', 14000), { ok: true, messages: [RESULT], done: true }, 'no turn came: the end');
+  for (const task of ['taskUNRELATE', 'taskAFTERSTP', 'taskSTEERED1', 'taskNOTSAID1']) {
+    assert.deepEqual(await get(task), { ok: true, messages: [RESULT], done: true }, task);
+  }
+  assert.deepEqual((await get('taskBYREQID1')).messages, [RESULT, ...ANSWERS], 'an Aside that names only the request');
+  assert.deepEqual((await get('taskTWOASKS1')).messages.map(m => m.text), [RESULT.text, ...ANSWERS.map(m => m.text), 'The domains page']);
+  assert.equal((await get('taskTWOASKS1')).done, true);
 });
 
 test('tail: hard cap at Stop + 180 s, tool spread clipped to the limit, a newly arriving reply is read on the next ask', async () => {
@@ -711,7 +772,7 @@ test('detailMessages: content order, shown summaries only, allowlisted titles, p
   const ev = (kind, body) => ({ kind, body: JSON.stringify(body) });
   const ms = detailMessages(ev('message', asst([shown('  why\r\nthis  '), hidden, redactedBlock, text('a'), text('b'), repl('  Open\n the\tpage  '), repl(''), repl('x'.repeat(300)), typed, todos, ask, call('bad name;rm'), { type: 'toolCall', name: 'write_todos', arguments: { todos: 'ARGS-SECRET' } }, { type: 'toolCall', name: 'ask_user', arguments: {} }])), 100, 2, 190);
   assert.deepEqual(ms.map((m) => [m.kind ?? '', m.text.length > 60 ? m.text.length : m.text, m.at]), [
-    ['thinking', 'why\nthis', 100], ['', 'a\nb', 100], ['action', 'Open the page', 100], ['action', 'Used repl', 111], ['action', 200, 122],
+    ['thinking', '  why\r\nthis  ', 100], ['', 'a\nb', 100], ['action', 'Open the page', 100], ['action', 'Used repl', 111], ['action', 200, 122],
     ['action', 'Used type', 133], ['checklist', '- Open the invoices page\n- File three invoices', 145], ['question', 'Which month?\nJanuary or February', 156],
     ['action', 'Used ask_user', 178],
   ]);

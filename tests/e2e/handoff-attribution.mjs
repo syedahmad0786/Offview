@@ -63,6 +63,7 @@ async function download() {
     }, recording());
     async function save(target) {
       await studio.goto(new URL('/viewer.html?session=' + id, worker.url()).href);
+      await studio.waitForFunction(() => window.__abx?.model && !document.body.classList.contains('loading-tabs')); // until then Studio ignores the click
       await studio.click('#export');
       await studio.click('#insExport [data-kind=handoff]');
       const pending = studio.waitForEvent('download');
@@ -84,7 +85,8 @@ function visible() {
   const el = id => document.getElementById(id);
   const frame = document.querySelector('#page iframe');
   return {
-    ms: Number(el('seek').value),
+    // the slider's own value is rounded to a whole millisecond; the bar beside it holds the exact time
+    ms: Math.round(parseFloat(el('seek').style.getPropertyValue('--progress')) * Number(el('seek').max) * 10) / 1000,
     title: frame?.getBoundingClientRect().width ? frame.contentDocument.querySelector('h1')?.innerText : null,
     caption: el('caption').hidden ? '' : el('caption').innerText,
     lane: el('lane').selectedOptions[0].text,

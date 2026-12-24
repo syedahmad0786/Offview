@@ -16,10 +16,10 @@
     'Aisha', 'Ben', 'Carmen', 'Dmitri', 'Esther', 'Fatima', 'Hugo', 'Ines', 'Jonas', 'Keiko', 'Lucas', 'Maya', 'Noah', 'Olga'];
   const LAST = ['Ahmed', 'Bennett', 'Castillo', 'Dubois', 'Evans', 'Fischer', 'Garcia', 'Hassan', 'Ivanova', 'Jensen', 'Khan',
     'Lopez', 'Morrison', 'Nakamura', 'Okafor', 'Patel', 'Qureshi', 'Rossi', 'Schmidt', 'Tanaka', 'Usman', 'Varga', 'Wright',
-    'Xu', 'Yilmaz', 'Zimmerman', 'Mirello', 'Costa', 'Novak', 'Silva'];
+    'Xu', 'Yilmaz', 'Zimmerman', 'Bernard', 'Costa', 'Novak', 'Silva'];
   const COMPANY = ['Northwind Labs', 'Acme Robotics', 'Bluefin Health', 'Copperleaf Realty', 'Driftwood Media', 'Evergreen Dental',
     'Foxglove Studio', 'Granite Logistics', 'Harbor Legal', 'Ironbark Fitness', 'Juniper Foods', 'Kestrel Analytics'];
-  const DOMAINS = ['one.test', 'two.test', 'three.test', 'four.test', 'five.test', 'six.test', 'seven.test'];
+  const DOMAINS = ['gmail.com', 'outlook.com', 'yahoo.com', 'proton.me', 'northwind.io', 'acme.dev', 'bluefin.health'];
   const WORDS = ('quarterly report invoice meeting agenda follow up proposal contract renewal onboarding launch campaign budget ' +
     'review draft feedback schedule call demo pricing update shipment order refund ticket support account access password ' +
     'reminder webinar newsletter offer discount team offsite hiring candidate interview payroll tax filing deadline project ' +

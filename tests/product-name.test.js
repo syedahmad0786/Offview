@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { sourceFiles } from './source-files.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,12 +26,13 @@ const fixtures = new Map([
 function unexpected(file, line) {
   if (!line.toLowerCase().includes(old)) return false;
   if (file === 'docs/COMPATIBILITY.md') return line.split('`').some((text, i) => i % 2 === 0 && text.toLowerCase().includes(old));
+  if (file === 'README.md' && line === `npx --yes "git+https://github.com/syedahmad0786/agent-${old}.git#main" install`) return false;
   for (const value of fixtures.get(file) || []) line = line.replaceAll(value, '');
   return line.toLowerCase().includes(old);
 }
 
 test('product name: no undecided or unrenamed old name in any tracked path or file', () => {
-  const files = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
+  const files = sourceFiles(root);
   const hits = [];
   for (const file of files) {
     if (file !== shim && file.toLowerCase().includes(old)) hits.push(file);

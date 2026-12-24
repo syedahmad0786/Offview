@@ -28,6 +28,7 @@
     <a href="#storage" data-sec="storage">Storage</a>
     <a href="#keyboard" data-sec="keyboard">Keyboard</a>
     <a href="#agent" data-sec="agent">Agent control</a>
+    <a href="#cloud" aria-haspopup="dialog" id="cloud-settings">Offview Cloud</a>
     <a href="#usage" data-sec="usage">Usage data</a>
     <a href="#about" data-sec="about">About</a>
   </nav>
@@ -47,9 +48,31 @@
     <section id="about" class="st-sec" aria-labelledby="h-about"></section>
   </main>
 </div>
+<dialog id="cloud" aria-labelledby="h-cloud">
+  <template>
+    <header><h2 id="h-cloud">Offview Cloud</h2><button class="btn btn-ghost" id="cloud-close">Close</button></header>
+    <div class="st-block">
+      <div class="txt">
+        <b id="cloud-state">Local only</b>
+        <span>Pair with the Worker on your own Cloudflare account (<code>offview cloud setup</code> creates it) to upload finished videos from Studio, the CLI or your agents. Render in cloud sends an original only after you approve its listed contents. Offview runs no cloud service. Nothing uploads automatically. Deleting one copy keeps the other.</span>
+      </div>
+      <form id="cloud-pair" hidden autocomplete="off">
+        <label>Worker endpoint<input class="input" type="url" placeholder="Paste the HTTPS address" id="cloud-endpoint" spellcheck="false" required></label>
+        <label>One-time code<input class="input" type="password" id="cloud-code" autocomplete="off" placeholder="32 characters" required></label>
+        <button class="btn btn-primary">Pair device</button>
+      </form>
+      <div id="cloud-actions" hidden>
+        <button class="btn btn-primary" id="cloud-open">Open private library</button>
+        <button class="btn" id="cloud-disconnect">Disconnect device</button>
+      </div>
+      <p id="cloud-status" role="status"></p>
+    </div>
+  </template>
+</dialog>
 <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 <script type="module" src="settings.js"></script>
 <script type="module" src="settings-telemetry.js"></script>
+<script type="module" src="settings-cloud.js"></script>
 <script type="module" src="settings-filter.js"></script>
 </body>
 </html>

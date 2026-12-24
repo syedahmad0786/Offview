@@ -4,3 +4,23 @@ node_modules
 
 perf/.heavy/
 perf/.scratch/
+
+# Local secrets and device state. Keys and pairing codes belong in your password manager, never in the repository.
+.env
+.env.*
+.dev.vars*
+*.pem
+*.key
+cloud.json
+
+# Recordings, exports and backups made while testing: they hold typed text and page content.
+*.mp4
+*.mov
+*.offview
+offview-*.zip
+recordings/
+exports/
+backups/
+
+# Release output (scripts/release/build.mjs)
+dist/

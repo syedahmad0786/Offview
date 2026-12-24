@@ -67,7 +67,7 @@ export function plainRange(model) {
   const { session, tabs } = model;
   const first = tabs.length > 1 ? Math.min(...tabs.map(firstPage)) : tabs[0]?.spans?.[0]?.firstFull ?? tabs[0]?.start;
   const from = Math.max(model.start, session.trim?.from ?? 0, first);
-  const stop = Math.min(session.endedAt, session.trim?.to ?? Infinity);
+  const stop = Math.min(Math.max(session.endedAt, model.heldTo ?? 0), session.trim?.to ?? Infinity);
   const to = Math.min(stop, Math.max(...tabs.map(t => t.closedAt || stop)));
   return { from, to };
 }
@@ -194,8 +194,15 @@ export function plainClips(pages, steps, end, fps, gestures = []) {
   for (const s of work) if (s.kind === 'click') sample(s.lane, s.t);
   for (const p of pages) for (const t of p.snapshots || []) sample(p.lane, t);
   for (const g of gestures) sample(g.lane, g.t);
+  closingSample(clips.at(-1), byLane.get(clips.at(-1).lane), end, fps);
   deferLoadingCuts(clips, work, byLane, fps, at);
   return clips;
+}
+
+// A page's last change can fall after the last frame's own time (the end of a recording is one): that frame shows it.
+export function closingSample(clip, page, end, fps) {
+  const k = clip.frames - 1, last = Math.min(page.toMs ?? 0, end);
+  if (clip.to === end && (page.openToMs || end) >= end && last > sourceTime(clip, k, fps)) (clip.samples ||= {})[k] = last;
 }
 
 function studioClips(model, range, fps) {
@@ -212,9 +219,11 @@ function studioClips(model, range, fps) {
     };
     for (const s of model.steps) if (s.tabId === tab.tabId && s.kind === 'click') click(s.ts);
     for (const c of tab.clicks || []) click(c.ts);
-    return [{ lane: tab.tabId, from, to, frames, outFrame: 0, samples }];
+    const clip = { lane: tab.tabId, from, to, frames, outFrame: 0, samples };
+    closingSample(clip, { toMs: tab.end, openToMs: tab.closedAt }, to, fps);
+    return [clip];
   }
-  const pages = model.tabs.map(t => ({ lane: t.tabId, firstPageMs: Math.max(range.from, firstPage(t)), openToMs: t.closedAt || range.to,
+  const pages = model.tabs.map(t => ({ lane: t.tabId, firstPageMs: Math.max(range.from, firstPage(t)), openToMs: t.closedAt || range.to, toMs: t.end,
     flags: t.life?.length ? ['gaps'] : [],
     snapshots: t.events?.length ? t.events.filter(e => e.type === EV.FullSnapshot).map(e => e.timestamp) : t.spans?.map(p => p.firstFull) }));
   const steps = model.steps.map(s => ({ t: s.ts, lane: s.tabId, kind: s.kind }));
@@ -236,7 +245,7 @@ export function plainScenePlan(model, { range, fps }) {
 
 export function plainUnavailable(model) {
   if (model.tabs.some(t => t.kind === 'screen')) return 'Plain is for page recordings only. This recording includes screen or app footage.';
-  if (!model.tabs.length || model.tabs.some(t => t.emptyReplay || t.errorOnly || t.loadError) || model.uncaptured?.length ||
+  if (!model.tabs.length || model.tabs.some(t => t.emptyReplay || t.errorOnly || t.loadError) || model.uncaptured?.some(u => !u.reason?.startsWith('task_')) ||
       model.steps?.some(s => s.kind === 'excluded')) {
     return 'Plain needs a captured page in every tab. Check the recording in Studio.';
   }

@@ -5,6 +5,13 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { mediaBrowser, pageUrl } from './agent-media-lib.mjs';
 import { poll } from './agent-video-browser.mjs';
+import { startHeld } from './held-tabs.mjs';
+import { workerURL } from './worker-url.mjs';
+// a window filmed before is also asked for by the handle the synthetic helper reported for it
+const asked = ({ target: { hwnd, ...target } }) => {
+  assert.ok(hwnd === undefined || hwnd === '12345');
+  return target;
+};
 
 function fixtureBridge(screenCommand) {
   const log = [];
@@ -107,7 +114,7 @@ try {
   for (const args of [{}, { screen: 'off' }, { screen: 'off', workspace: true }]) {
     const start = await run('start', args);
     assert.equal(start.screen, 'off');
-    assert.equal(start.workspaceCoverage, args.workspace ? 'partial' : undefined);
+    assert.equal(start.workspaceCoverage, args.workspace ? 'pages' : undefined);
     assert.deepEqual((await send({ fixture: true, lateGrant: true })).sessions, []);
     assert.equal((await run('takeover', { app, share: true })).sharing, 'off');
     assert.equal((await run('takeover', { app })).sharing, 'off');
@@ -127,7 +134,7 @@ try {
   assert.ok(receipt.lastFrameAt > receipt.firstFrameAt);
   const starts = (await messages()).filter(m => m.op === 'start');
   assert.deepEqual(starts.map(m => m.target.kind), ['aside', 'app']);
-  assert.ok(starts.every(m => m.optIn === true && m.maxLong === 2560 && m.sessionId === sessionId));
+  assert.ok(starts.every(m => m.optIn === true && m.maxLong === 2880 && m.sessionId === sessionId));
   assert.equal(starts[1].target.name, app);
   await new Promise(r => setTimeout(r, 500));
   await run('takeover', { app, release: true });
@@ -235,15 +242,17 @@ try {
   await call('stop', request);
   assert.equal(await active(), 0);
   console.log('PASS explicit app retry after closure and unavailable helper target, no duplicate live stream');
-  async function background(args, expected) {
+  async function background(args, expected, waits = false) {
     const start = await call('start', { ...args, screen: 'window' });
     assert.equal(start.recording, true);
     assert.deepEqual(start.scope.tabIds, []);
     assert.equal(start.scope.windowId, args.windowId ?? null);
     assert.equal(await focused(), front);
     const requests = (await messages()).filter(m => m.op === 'start' && m.sessionId === start.sessionId);
-    assert.deepEqual(requests.map(m => m.target), expected == null ? [] : [{ kind: 'aside', bounds: await bounds(expected) }]);
-    if (expected == null) assert.equal(start.windowCapture.coverage, 'missing');
+    assert.deepEqual(requests.map(asked), expected == null ? [] : [{ kind: 'aside', bounds: await bounds(expected) }]);
+    if (expected == null && !waits) assert.equal(start.windowCapture.coverage, 'missing');
+    // a minimized window is never requested without a position: its lane waits for the restore
+    if (waits) assert.deepEqual([start.windowCapture.state, start.windowCapture.coverage, start.windowCapture.targetCode], ['waiting', 'partial', 'minimized']);
     if (expected != null) {
       const saved = async () => (await send({ cmd: 'screen.list', sessionId: start.sessionId })).lanes[0];
       const lane = await poll(saved, 'native browser lane');
@@ -277,6 +286,13 @@ try {
     .every(t => t.status === 'complete' && t.url.startsWith('http:')), [foreground, first, second]), 'task and foreground pages');
   await ctl.evaluate(id => chrome.windows.update(id, { focused: true }), front);
   await poll(async () => await focused() === front, 'unrelated foreground window');
+  // Agents cannot name open tabs any more; the worker still holds a window video to the tabs a recording began with.
+  const worker = await b.ctx.target(workerURL);
+  const named = async (agent, { sessionKey, screen, ...args }) => {
+    const callerTab = agent === call ? await ctl.evaluate(async windowId => (await chrome.tabs.query({ windowId })).find(t => t.url.includes('agent.html')), caller) : null;
+    await startHeld(worker, { callerKey: sessionKey, via: agent === call ? 'page' : 'message', screen, ...args, ...(callerTab && { callerTab }) });
+    return agent('status', sessionKey ? { sessionKey } : {});
+  };
   let sopId;
   for (const key of [{ sessionKey: 'isolated' }, {}]) {
     const before = (await messages()).filter(m => m.op === 'start').length;
@@ -302,10 +318,10 @@ try {
       [call, { scope: 'window' }, caller],
       [noCaller, { scope: 'window', windowId: caller }, caller],
     ]) {
-      const start = await agent('start', { ...key, ...scope, screen: 'window' });
+      const start = await (scope.tabIds ? named(agent, { ...key, ...scope, screen: 'window' }) : agent('start', { ...key, ...scope, screen: 'window' }));
       assert.deepEqual((await send({ fixture: true, lateGrant: true })).sessions, []);
       const requests = (await messages()).filter(m => m.op === 'start' && m.sessionId === start.sessionId);
-      assert.deepEqual(requests.map(m => m.target), expected == null ? [] : [{ kind: 'aside', bounds: await bounds(expected) }]);
+      assert.deepEqual(requests.map(asked), expected == null ? [] : [{ kind: 'aside', bounds: await bounds(expected) }]);
       if (scope.tabIds) {
         assert.deepEqual(new Set(start.scope.tabIds), new Set(scope.tabIds));
         assert.equal(start.scope.windowId, null);
@@ -332,13 +348,13 @@ try {
   const peer = await ctl.evaluate(url => chrome.windows.create({ url, focused: false, width: 650, height: 540 }),
     `http://127.0.0.1:${site.address().port}/peer`);
   const peerKey = { sessionKey: 'named-peer' };
-  const peerStart = await noCaller('start', { ...peerKey, screen: 'window', tabIds: [await selected(peer.id)] });
+  const peerStart = await named(noCaller, { ...peerKey, screen: 'window', tabIds: [await selected(peer.id)] });
   const savedLane = async sessionId => (await send({ cmd: 'screen.list', sessionId })).lanes[0];
   const select = id => ctl.evaluate(id => chrome.tabs.update(id, { active: true }), id);
   let interrupted;
   for (const key of [{ sessionKey: 'named-switch' }, {}]) {
     const peers = key.sessionKey ? 1 : 0;
-    const start = await call('start', { ...key, screen: 'window', tabIds: [first, second] });
+    const start = await named(call, { ...key, screen: 'window', tabIds: [first, second] });
     interrupted = start.sessionId;
     await poll(async () => (await savedLane(interrupted))?.frames === 2, 'both named tabs covered');
     assert.equal(await active(), peers + 1);
@@ -395,7 +411,7 @@ try {
   await ctl.evaluate(id => chrome.windows.remove(id), popup);
   await ctl.evaluate(id => chrome.windows.update(id, { state: 'minimized' }), caller);
   await poll(() => ctl.evaluate(async id => (await chrome.windows.get(id)).state === 'minimized', caller), 'minimized caller');
-  await background({ sessionKey: 'minimized' }, null);
+  await background({ sessionKey: 'minimized' }, null, true);
   assert.equal((await send({ cmd: 'screen.native' })).failure, true);
   console.log('PASS background agent window: keyed, unkeyed, explicit scope, missing, minimized with another window, no focus change or tab claims');
   const studio = await b.ctx.page(pageUrl(`viewer.html?session=${sopId}`));

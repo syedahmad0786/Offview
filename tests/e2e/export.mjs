@@ -25,6 +25,7 @@ const { server, base } = await serve(session);
 const { ctx } = await launch();
 const errors = [];
 const p = await openViewer(ctx, base, errors);
+await p.click('#blur'); // Studio starts with blur off
 const limits = (o) => p.evaluate(async (o) => { const m = await import(location.origin + '/extension/viewer-export.js'); Object.assign(m.LIMITS, o); return { ...m.LIMITS }; }, o);
 const DEFAULT_LIMITS = await limits({});
 const restored = async (tag) => {
@@ -73,7 +74,7 @@ async function video(o, tag) {
   return { res, pr, l };
 }
 
-// Round 3: the export runs in a small window of its own; the viewer's window is never resized, moved or put in
+// The export runs in a small window of its own; the viewer's window is never resized, moved or put in
 // full screen, and stays usable (a step click seeks it) while the export runs.
 {
   const win = () => p.evaluate(() => ({ x: screenX, y: screenY, w: outerWidth, h: outerHeight, iw: innerWidth, ih: innerHeight, fs: !!document.fullscreenElement }));
@@ -229,7 +230,7 @@ await video({ format: '9x16', speed: 2, range: { from: 0, to: 0.5 } }, 'video 9:
 
 // A share prompt that never answers: the export gives up with a clear message.
 {
-  await limits({ promptMs: 500, permissionMs: 2500 });
+  await limits({ promptMs: 500, permissionMs: 2500, watchdogMs: 1200 });
   await p.evaluate(() => {
     window.__abxTestPatch = (w) => {
       w.navigator.mediaDevices.getDisplayMedia = () => {
@@ -248,7 +249,7 @@ await video({ format: '9x16', speed: 2, range: { from: 0, to: 0.5 } }, 'video 9:
     retry: document.querySelector('#xwRetry')?.hidden === false, pending: window.__abxTestPromptPending,
   })) : {};
   const hostEnded = await p.evaluate(() => !window.__abx.exportHost && !window.__abx.exporting);
-  // round 3: the prompt belongs to the export window, so the message names that window (was "the Offview tab")
+  // The prompt belongs to the export window, so the message names that window (was "the Offview tab")
   check('share prompt that never resolves: gives up with a clear message and Retry, nothing saved',
     x.status === 'failed' && x.reason === 'permission' && pending && retry && hostEnded && !x.diag?.track &&
     !res.file && !p.__abxDownload && !popupDownload && !x.delivery &&

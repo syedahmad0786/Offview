@@ -6,6 +6,7 @@ import http from 'node:http';
 import { setTimeout as wait } from 'node:timers/promises';
 import { mediaBrowser } from './agent-media-lib.mjs';
 import { poll } from './agent-video-browser.mjs';
+import { cliHeld } from './held-tabs.mjs';
 
 if (process.platform === 'win32') process.exit(0);
 const server = http.createServer((req, res) => {
@@ -47,7 +48,7 @@ try {
     else await b.settings.activate();
     await poll(() => page.evaluate(hidden => document.hidden === hidden, !visible), 'agenda visibility');
     const cli = (...args) => b.cli('--session-key', mode, ...args, { timeout: 120000 });
-    assert.equal((await cli('start', '--tabs', tab)).recording, true);
+    assert.equal((await cliHeld(b, mode, cli, tab)).recording, true);
     await wait(1100);
     await page.evaluate(y => document.querySelector('main').scrollTop = y, columns ? 589 : 750);
     await wait(1100);

@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "offview-cloud",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-19",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "r2_buckets": [{ "binding": "VIDEOS", "bucket_name": "offview-videos" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "offview-index", "database_id": "00000000-0000-0000-0000-000000000000" }],
+  "triggers": { "crons": ["45 * * * *"] },
+  "vars": { "RENDER_INSTANCE": "standard-4", "RENDER_TIMEOUT_MS": "5400000" },
+  "durable_objects": { "bindings": [{ "name": "RENDERER", "class_name": "RenderJob" }] },
+  "migrations": [{ "tag": "render-v1", "new_sqlite_classes": ["RenderJob"] }],
+  "containers": [{
+    "class_name": "RenderJob",
+    "scheduling_policy": "durable_object",
+    "observability": { "logs": { "enabled": false } },
+    "images": { "base": { "dockerfile": "./render/Dockerfile", "build_context": ".." } }
+  }]
+}

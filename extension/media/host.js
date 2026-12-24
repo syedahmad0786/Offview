@@ -4,6 +4,9 @@
 // the protected frame source (media/source.js: the page layout, or text rows where that cannot run); see
 // docs/AGENT-MEDIA.md for limits and privacy rules.
 import '../shared/privacy.js';
+import '../shared/words.js';
+import '../shared/given-names.js';
+import '../shared/place-names.js';
 import '../shared/detect.js';
 import { openDB, get, getAllBySession, loadReplayIndex, loadReplayWindow, replayEventChunks } from '../db.js';
 import { buildReplayOverview, buildReplayStage, EV } from '../core/session.js';
@@ -13,15 +16,18 @@ import { capturedPictures, exportPrivacyIssue, pageOnlyVideo } from '../core/exp
 import { projectVideoChunks } from '../handoff/model.js';
 import { buildMediaTimeline, pageOnlyModel } from '../core/media-timeline.js';
 import { plainRange, plainUnavailable } from '../core/plain-video.js';
+import { asSaid } from '../core/agent-parts.js';
+import { agentAmounts, handHidden, handWords, uncovered } from '../core/studio-page.js';
 import { openMediaDB, getScan, putScan } from '../core/media-db.js';
-import { openVideoSpool, openAvcSpool, detachVideoOutput } from '../core/video-spool.js';
+import { EncoderError, canvasFrame, openVideoSpool, openAvcSpool, detachVideoOutput } from '../core/video-spool.js';
 import { clipActions, clipCamera } from '../core/media-camera.js';
 import { videoSpoolOwner, withVideoSpoolOwner } from '../core/video-spool-files.js';
 import { openProtectedSource, deadline } from './source.js';
 import { landingFrame, pageBlock, protectedPlainPlan, redirectedLoad } from './page-time.js';
-import { W, H, clock, paintFrame, paintCard, paintTask, sheetLayout, paintSheetBase, paintTile } from './paint.js';
+import { W, H, FILM, clock, paintFrame, paintCard, paintTask, sheetLayout, paintSheetBase, paintTile } from './paint.js';
 import { asideFrame, hidePaths } from '../core/aside-display.js';
 import { sourceTime } from '../core/edit-list.js';
+import { HOLD_MS } from '../core/tab-video.js';
 import { hasRecordedTask } from '../core/recorded-order.js';
 import { panelAt, panelKey } from '../core/media-chat.js';
 
@@ -52,7 +58,7 @@ let opened = null;
 async function scanRecording(db, mdb, session, model, signal, plain) {
   const cached = await getScan(mdb, session.id).catch(() => null);
   // (a scan kept from before page changes were read has none: it is read again)
-  if (cached?.revision === session.sourceRevision && Array.isArray(cached.changes) && Array.isArray(cached.snapshots) &&
+  if (cached?.revision === session.sourceRevision && cached.end === session.endedAt && Array.isArray(cached.changes) && Array.isArray(cached.snapshots) &&
       (!plain || Array.isArray(cached.plainActivity))) return cached;
   const tabIds = new Set(model.tabs.filter((t) => t.kind !== 'screen').map((t) => t.tabId));
   let layout = session.chunkLayoutRevision;
@@ -71,7 +77,7 @@ async function scanRecording(db, mdb, session, model, signal, plain) {
     const current = await get(db, 'sessions', session.id);
     if (current?.sourceRevision !== session.sourceRevision) break;
     if (current.chunkLayoutRevision === layout) {
-      const scan = { sessionId: session.id, revision: session.sourceRevision, activity: [...buckets.values()], changes: [...changes.values()], snapshots,
+      const scan = { sessionId: session.id, revision: session.sourceRevision, end: session.endedAt, activity: [...buckets.values()], changes: [...changes.values()], snapshots,
         empty: [...evidence].filter(([, e]) => verifiedEmptyLane(e)).map(([id]) => id) };
       if (detail) scan.plainActivity = [...detail.values()];
       await putScan(mdb, scan).catch(() => {});
@@ -84,7 +90,8 @@ async function scanRecording(db, mdb, session, model, signal, plain) {
 
 async function open(job, signal) {
   const pageOnly = job.pageOnly === true && (job.kind === 'timeline' || job.kind === 'render');
-  const key = JSON.stringify([job.sessionId, job.revision, job.privacy, pageOnly, !!job.plain]);
+  const ownerRender = job.kind === 'render' && job.ownerRender === true;
+  const key = JSON.stringify([job.sessionId, job.revision, job.privacy, pageOnly, !!job.plain, ownerRender]);
   if (opened?.key === key) return opened;
   opened?.close();
   opened = null;
@@ -96,16 +103,18 @@ async function open(job, signal) {
     const session = await get(db, 'sessions', job.sessionId);
     if (!session || session.discardedAt) throw new MediaError('not_found', 'The recording is no longer available.');
     if (!session.endedAt || !session.sourceRevision || session.sourceRevision !== job.revision) throw new MediaError('conflict', 'The recording changed or has not finished saving. Try again shortly.', { saving: true });
-    if (capturedPictures(session) && !(pageOnly && pageOnlyVideo(session))) throw new MediaError('forbidden', 'A recording made with canvas capture cannot be drawn for agents.', 'The person can export it from Studio.');
+    if (capturedPictures(session) && !((pageOnly || ownerRender) && pageOnlyVideo(session))) throw new MediaError('forbidden', 'A recording made with canvas capture cannot be drawn for agents.', 'The person can export it from Studio.');
     const index = await loadReplayIndex(db, session) || { session, pages: [], start: session.startedAt, end: session.endedAt };
     const [tabs, steps] = await Promise.all(['tabs', 'steps'].map((store) => getAllBySession(db, store, session.id)));
     const screens = await import('../screen/store.js').then(async (m) => m.getLanes(await m.openScreenDB(), session.id)).catch(e => { if (job.plain) throw e; return []; });
-    const overview = buildReplayOverview(index, tabs, steps, { screens });
+    const covered = job.privacy.covered !== false;
+    const said = covered ? { session: index.session, steps } : asSaid({ session: index.session, steps });
+    const overview = buildReplayOverview({ ...index, session: said.session }, tabs, said.steps, { screens, hold: !!job.plain });
     if (job.plain) {
       const reason = plainUnavailable(overview);
       if (reason) throw new MediaError('unavailable', reason);
     }
-    const model = pageOnly ? pageOnlyModel(overview) : overview;
+    const model = pageOnly || ownerRender ? pageOnlyModel(overview) : overview;
     if (job.plain) model.end = plainRange(overview).to;
     if (!index.pages.length && !hasRecordedTask(model.chat)) throw new MediaError('conflict', 'This recording has no replay index (an older or imported recording), so it cannot be drawn for agents.');
     const texts = [], urls = [];
@@ -117,12 +126,13 @@ async function open(job, signal) {
     for (const s of model.steps) if (s.url || s.title) texts.push(s.url, s.title);
     const typedKey = session.typed?.h?.length ? await get(db, 'abxEchoKeys', session.id) : null;
     const b = job.privacy.settings.blur || {};
-    const blur = { amounts: !!b.amounts, names: b.names !== false, terms: b.terms || [], knownNames: job.privacy.knownNames || [],
+    let blur = { amounts: agentAmounts(job.privacy.settings, session), names: b.names !== false, terms: [...(b.terms || []), ...handWords(session)], knownNames: job.privacy.knownNames || [],
       self: [...new Set([...(job.privacy.self || []), ...(D.selfIdentifiers ? D.selfIdentifiers(texts) : [])])],
       site: D.siteWords ? D.siteWords(urls.filter(Boolean)) : new Set(), typed: typedKey ? { key: typedKey, h: new Set(session.typed.h) } : null };
     const issue = exportPrivacyIssue(session, blur);
-    if (issue) throw new MediaError('forbidden', issue.message);
-    const settings = { ...job.privacy.settings, replayOffline: true, privateSuggested: true };
+    if (issue && covered) throw new MediaError('forbidden', issue.message);
+    if (!covered) blur = uncovered(blur, handHidden(job.privacy.settings, session).overrides);
+    const settings = { ...job.privacy.settings, replayOffline: true, privateSuggested: covered };
     const mdb = await openMediaDB();
     let scan;
     try { scan = await scanRecording(db, mdb, session, model, signal, job.plain); } finally { mdb.close(); }
@@ -134,7 +144,8 @@ async function open(job, signal) {
       return pageOnly ? { ...data, chunks: projectVideoChunks(data.chunks, true) } : data;
     };
     let fallback = null;
-    source = await openProtectedSource({ model, settings, blur, read, signal, onFallback: (reason) => { fallback = reason; } });
+    source = await openProtectedSource({ model, settings, blur, read, signal, ownerRender, onFallback: (reason) => { fallback = reason; } });
+    if (ownerRender && source.kind !== 'page-layout') throw new MediaError('unavailable', 'The saved page layout could not be rendered. No video was made.');
     if (job.plain && source.kind !== 'page-layout') throw new MediaError('unavailable', 'Plain needs protected page layout. No video was made.');
     opened = { key, session, model, timeline, source, close, fallback, read, settings, plainActivity: scan.plainActivity };
     return opened;
@@ -227,10 +238,13 @@ async function sheet(job, signal) {
 }
 
 // ---------- render ----------
-async function codec(fps, signal) {
-  const base = { width: W, height: H, bitrate: 2_000_000, bitrateMode: 'variable', framerate: fps, latencyMode: 'quality', avc: { format: 'avc' } };
-  for (const name of ['avc1.640028', 'avc1.4d0028', 'avc1.42e028']) {
-    const cfg = { ...base, codec: name };
+// A video is 1920×1080 (paint.js FILM), with the bit rate in step with its size: 2 Mbit/s was set for 1280×720.
+const filmBitrate = (size) => Math.round(2_000_000 * size.width * size.height / (W * H));
+async function codec(fps, signal, size = FILM, software = false) {
+  const base = { width: size.width, height: size.height, bitrate: filmBitrate(size), bitrateMode: 'variable', framerate: fps, latencyMode: 'quality', avc: { format: 'avc' } };
+  const which = software ? [{ hardwareAcceleration: 'prefer-software' }, {}] : [{}];
+  for (const more of which) for (const name of ['avc1.640028', 'avc1.4d0028', 'avc1.42e028']) {
+    const cfg = { ...base, ...more, codec: name };
     if ((await deadline(globalThis.VideoEncoder.isConfigSupported(cfg), signal, 5000, 'The video encoder did not answer.')).supported) return cfg;
   }
   throw new MediaError('export_failed', 'This browser has no H.264 encoder for the protected video.');
@@ -273,7 +287,21 @@ async function cameraFor(o, lane, item, signal, lastFrame) {
   return camera?.moves ? camera : null;
 }
 
+// The computer's encoder can fail in the middle: then the same video once more, with the browser's own.
 async function render(job, signal, port) {
+  try { return await renderWith(job, signal, port, false); }
+  catch (e) {
+    if (signal.aborted || !(e instanceof EncoderError)) throw e;
+    console.warn('media: another encoder', e.message);
+    try { return await renderWith(job, signal, port, true); }
+    catch (again) {
+      if (signal.aborted || !(again instanceof EncoderError)) throw again;
+      throw new MediaError('export_failed', again.message);
+    }
+  }
+}
+
+async function renderWith(job, signal, port, software) {
   const started = performance.now();
   const o = await open(job, signal);
   const p = job.params, fps = p.fps === 30 ? 30 : 15;
@@ -283,23 +311,32 @@ async function render(job, signal, port) {
   if (!total || (!clipFrames && !taskCards)) throw new MediaError('bad_request', 'The edit has nothing to render.');
   if (!globalThis.VideoEncoder || !globalThis.VideoFrame) throw new MediaError('export_failed', 'This browser has no video encoder for the protected video.');
   const estimate = await navigator.storage?.estimate?.().catch(() => null);
-  const need = Math.ceil(total / fps) * 250_000 * 2 + 16 * 1024 * 1024;
+  // A plain walkthrough is the page alone, as it was recorded, and keeps 1280×720.
+  const size = job.plain ? { width: W, height: H } : FILM;
+  const film = new OffscreenCanvas(size.width, size.height);
+  const need = Math.ceil(total / fps) * (filmBitrate(size) / 8) * 2 + 16 * 1024 * 1024;
   if (estimate?.quota && estimate.quota - (estimate.usage || 0) < need) throw new MediaError('conflict', 'Not enough free browser storage to render this video.', 'Free some disk space or delete old recordings.');
-  const cfg = await codec(fps, signal);
+  const cfg = await codec(fps, signal, size, software);
   const owner = await videoSpoolOwner(o.session.id, o.session);
+  // the shape of the recording's pages, from the first one that is drawn: the card keeps one size through the video
+  let shape = 0;
+  // the task's name, as the opening card has it: it stands above the card of every page picture
+  const name = p.items.find((item) => item.kind === 'card' && item.role === 'title')?.title || '';
   let spool = null, sink = null, paused = false, lastReport = 0;
   const pace = pacer(signal, (on) => { paused = on; port.postMessage({ type: 'progress', id: job.id, frac: i / total, frames: i, paused }); });
   const ids = new WeakMap();
   let nextId = 1, i = 0, omittedFrames = 0, maskedFrames = 0, previous = null, cameraClips = 0;
+  let shownAt = null, shownSite = null; // the moment and site of the page's picture that is on screen, null for anything else
+  const lastSite = new Map(); // lane -> the site its last drawn page was named by
   const omitted = [], held = [], obscured = new Map();
   const omissionCounts = job.pageOnly === true ? {} : null;
   const outMs = (frame) => Math.round(frame * 1000 / fps);
   try {
     spool = await openVideoSpool(null, total, { owner });
-    sink = openAvcSpool({ spool, cfg, canvas, fps, encodeMs: 8000, finishMs: 30000,
-      wait: async (promise, ms, finish) => {
+    sink = openAvcSpool({ spool, cfg, canvas: film, fps, ...(software && { frameOf: canvasFrame }), encodeMs: 8000, finishMs: 30000,
+      wait: async (promise, ms) => {
         try { await deadline(promise, signal, ms, 'The video encoder stopped responding.'); return true; }
-        catch (e) { if (!signal.aborted && !finish && e?.name === 'TimeoutError') return false; throw e; }
+        catch (e) { if (!signal.aborted && e?.name === 'TimeoutError') return false; throw e; }
       } });
     const add = async (repeat) => {
       await sink.add(i++, repeat);
@@ -308,18 +345,21 @@ async function render(job, signal, port) {
       await pace.turn();
     };
     const task = p.items.some(item => item.asideAt != null || item.recorded);
+    // a walkthrough's transcript cards are glances: its page clips keep the conversation beside them (an export as
+    // recorded draws the transcript itself in place of a panel)
+    const panel = !p.items.some(item => item.recorded);
     const finalPage = p.finishWide && p.items.findLast(item => item.kind === 'clip' && o.timeline.lanes[item.lane - 1]?.kind === 'page');
     for (const item of p.items) {
       signal.throwIfAborted();
       if (item.kind === 'card') {
         let draw, through;
-        if (item.asideAt == null) paintCard(canvas, item);
-        previous = null;
+        if (item.asideAt == null) paintCard(film, item);
+        previous = shownAt = null;
         for (let k = 0; k < item.frames; k++) {
           const reveal = item.asideAt == null ? null : asideFrame(item, k, fps);
           if (reveal && (!draw || through !== reveal.through)) {
             through = reveal.through;
-            draw = paintTask(canvas, p.chat, item.asideAt, through);
+            draw = paintTask(film, p.chat, item.asideAt, through);
           }
           const changed = draw ? draw(reveal.progress) : k === 0;
           await add(!changed);
@@ -331,9 +371,10 @@ async function render(job, signal, port) {
       const camera = p.camera === 'auto' && lane ? await cameraFor(o, lane, item, signal, lastFrame).catch((e) => { if (signal.aborted) throw e; return null; }) : null;
       if (camera) cameraClips++;
       let verified = false, missingUntil = 0;
+      const known = new Map(); // moments already looked at that have no picture
       for (let k = 0; k < item.frames; k++) {
         let t = sourceTime(item, k, fps);
-        let frame = lane ? await frameFor(o, t, item.lane, signal) : { coverage: 'omitted', site: '' };
+        let frame = known.get(k) || (lane ? await frameFor(o, t, item.lane, signal) : { coverage: 'omitted', site: '' });
         if (verified && frame.loading) {
           const ctx = { item, fps, k, lane, tab: o.model.tabs[item.lane - 1], start: o.model.start, blur: p.blur };
           const end = landingFrame(ctx);
@@ -348,6 +389,28 @@ async function render(job, signal, port) {
             }
           } else if (job.plain) missingUntil = redirectedLoad(o, ctx, omittedFrames) ?? 0;
         }
+        // The last checked picture stays while the next is not there, for three seconds of the video at most. A longer
+        // wait is said from its first moment, and so is a scene in which no picture comes.
+        if (!job.plain && lane && shownAt != null && frame.coverage === 'omitted' && !known.has(k)) {
+          const last = held.at(-1), already = last?.outToMs === outMs(i) ? last.outToMs - last.outFromMs : 0;
+          const most = Math.min(item.frames, k + Math.ceil((HOLD_MS - already) * fps / 1000));
+          let end = k, landing = null;
+          for (known.set(end++, frame); end < most; end++) {
+            const next = await frameFor(o, sourceTime(item, end, fps), item.lane, signal);
+            if (next.coverage !== 'omitted') { landing = next; break; }
+            known.set(end, next);
+          }
+          const after = sourceTime(item, Math.min(end, item.frames - 1), fps);
+          const covers = p.blur?.some(b => (b.lane == null || b.lane === item.lane) && b.from != null && b.from > t && b.from <= after);
+          const ends = end === item.frames && k > 0 && (!frame.site || frame.site === shownSite);
+          if ((landing || ends) && !covers) {
+            held.push({ lane: item.lane, outFromMs: outMs(i), outToMs: outMs(i + end - k), srcMs: shownAt });
+            for (; k < end; k++) await add(true);
+            if (!landing) break;
+            t = after;
+            frame = landing;
+          }
+        }
         verified = frame.coverage === 'page';
         const missingLoad = job.plain && k < missingUntil && frame.loading && frame.omission === 'loading';
         if (job.plain && !verified && !missingLoad) throw new MediaError('export_failed', `Plain cannot show lane ${item.lane} at ${t} ms safely. No video was made.`,
@@ -358,7 +421,7 @@ async function render(job, signal, port) {
         const zoom = active(p.zoom, t, item.lane)[0]?.rect || camera?.at(o.model.start + t) || null;
         const blur = active(p.blur, t, item.lane).map((x) => x.rect);
         // the conversation as it stood at this moment of the recording, beside the page
-        const chat = !task && p.chat?.length ? panelAt(p.chat, t) : null;
+        const chat = panel && p.chat?.length ? panelAt(p.chat, t) : null;
         if (frame.coverage === 'omitted') {
           omittedFrames++;
           if (omissionCounts) {
@@ -379,10 +442,17 @@ async function render(job, signal, port) {
         if (job.walkthrough && verified && !zoom && !obscured.has(item.lane) && s?.obscured?.()) {
           obscured.set(item.lane, { lane: item.lane, outMs: out });
         }
+        // A moment without a picture is headed by the site this tab last showed in the video, which a picture has
+        // already named; a page that is protected keeps its own head.
+        if (verified && frame.site) lastSite.set(item.lane, frame.site);
+        else if (frame.coverage === 'omitted' && !frame.site && lastSite.has(item.lane)) frame = { ...frame, site: lastSite.get(item.lane) };
         const key = JSON.stringify([frame.coverage, frame.site, item.lane, s?.stamp != null ? 's' + s.stamp : raster ? ids.get(raster) : 0, clock(t), s?.point, s?.click, s?.scrolling, caption, zoom, blur, chat ? panelKey(chat) : 0]);
         const repeat = key === previous;
-        if (!repeat) await paintFrame(canvas, { ...frame, lane: item.lane, time: clock(t) }, { zoom, blur, caption, chat, recorded: item.recorded, plain: job.plain });
+        if (!shape && verified && s?.width > 0 && s?.height > 0) shape = s.width / s.height;
+        if (!repeat) await paintFrame(film, { ...frame, lane: item.lane, time: clock(t) }, { zoom, blur, caption, chat, recorded: item.recorded, plain: job.plain, video: { shape, name } });
         previous = key;
+        shownAt = verified ? t : null;
+        shownSite = frame.site;
         await add(repeat);
       }
     }
@@ -392,9 +462,9 @@ async function render(job, signal, port) {
     const file = p.download ? await saveToBrowser(blob, p.download, signal) : await deliver(port, job.id, 'video', blob, signal);
     await withVideoSpoolOwner(owner, 'shared', () => sink.releaseStaging()).catch(() => {});
     sink = spool = null;
-    return { file, frames: i, fps, width: W, height: H, durationMs: outMs(i), mime: 'video/mp4', omitted, omittedMs: outMs(omittedFrames), held,
+    return { file, frames: i, fps, width: size.width, height: size.height, durationMs: outMs(i), mime: 'video/mp4', omitted, omittedMs: outMs(omittedFrames), held,
       ...(obscured.size && { obscured: [...obscured.values()] }),
-      maskedFrames, ...(p.camera === 'auto' ? { camera: { clips: cameraClips } } : {}), ...(p.chat?.length ? { conversation: { panel: !task, messages: p.chat.length } } : {}), pausedMs: pace.pausedMs, renderMs: Math.round(performance.now() - started), reads: o.source.reads, ...drawnBy(o),
+      maskedFrames, ...(p.camera === 'auto' ? { camera: { clips: cameraClips } } : {}), ...(p.chat?.length ? { conversation: { panel, messages: p.chat.length } } : {}), pausedMs: pace.pausedMs, renderMs: Math.round(performance.now() - started), reads: o.source.reads, ...drawnBy(o),
       ...(o.source.stats ? { source: o.source.stats } : {}),
       heap: globalThis.performance?.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null };
   } finally {
@@ -458,7 +528,29 @@ async function timeline(job, signal) {
   return publicSteps({ ...tl, plainPlan: plan });
 }
 
-const KINDS = { timeline, frames, sheet, render };
+async function studioTimeline(job, signal) {
+  const db = await openDB();
+  try {
+    const session = await get(db, 'sessions', job.sessionId);
+    if (!session || session.discardedAt) throw new MediaError('not_found', 'The recording is no longer available.');
+    if (!session.endedAt || !session.sourceRevision || session.sourceRevision !== job.revision) throw new MediaError('conflict', 'The recording changed or has not finished saving.', { saving: true });
+    const key = session.typed?.h?.length ? await get(db, 'abxEchoKeys', session.id) : null;
+    const issue = exportPrivacyIssue(session, { typed: { key, h: session.typed?.h } });
+    if (issue) throw new MediaError('forbidden', issue.message);
+    const index = await loadReplayIndex(db, session) || { session, pages: [], start: session.startedAt, end: session.endedAt };
+    const [tabs, steps] = await Promise.all(['tabs', 'steps'].map(store => getAllBySession(db, store, session.id)));
+    const overview = buildReplayOverview(index, tabs, steps);
+    if (!index.pages.length && !hasRecordedTask(overview.chat)) throw new MediaError('unavailable', 'No replay index.', { noIndex: true });
+    const model = pageOnlyVideo(session) ? pageOnlyModel(overview) : overview;
+    const mdb = await openMediaDB();
+    try {
+      const scan = await scanRecording(db, mdb, session, model, signal, false);
+      return publicSteps(buildMediaTimeline(model, scan));
+    } finally { mdb.close(); }
+  } finally { db.close(); }
+}
+
+const KINDS = { timeline, studioTimeline, frames, sheet, render };
 
 // Steps cross the port as plain rows; the worker redacts them for the caller.
 function publicSteps(tl) {

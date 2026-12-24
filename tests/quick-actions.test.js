@@ -145,3 +145,13 @@ test('Studio asks the worker for the walkthrough without the lanes removed from 
     assert.equal(asked.length, 0, 'and the worker is not asked');
   } finally { globalThis.chrome = was; }
 });
+
+test('files cover amounts where the recording\'s video covers them, and addresses that a label cut off', () => {
+  const settings = { studioAmounts: true, blur: { enabled: true, amounts: false, names: true, terms: [] } }, D = globalThis.ABX.detect;
+  const amounts = (session, own = settings) => blurOptions(own, { session }).amounts;
+  assert.deepEqual([amounts({}), amounts({}, { ...settings, studioAmounts: false }), amounts({ pageBlur: { categories: { amounts: false } } }), amounts({ pageBlur: { categories: { amounts: true } } }, { ...settings, studioAmounts: false })], [true, false, false, true]);
+  const opts = blurOptions(settings, { session: {} });
+  assert.equal(D.placeholderText('Pay $4,820.00 now', opts), 'Pay [amount] now');
+  for (const cut of ['r.lindgren@exam…', 'r.lindgren@…', 'r.lindgren2@mail.example.c…']) assert.equal(D.placeholderText('Send to ' + cut, opts), 'Send to [email]');
+  assert.equal(D.placeholderText('Meet @ noon… or later', opts), 'Meet @ noon… or later');
+});

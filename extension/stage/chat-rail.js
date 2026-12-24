@@ -3,7 +3,8 @@
 // asked while watching the work it led to. It takes its own room in the composition (Stage.layoutExport) and never
 // covers the page. Text goes through the export's blur (o.textHtml). Model: model.chat (core/conversation.js).
 import { chatAt, studioOnly, asideDisclosure, taskLabel } from '../core/conversation.js';
-import { asideHtml, asideVideoLayout, workedFor } from '../core/aside-display.js';
+import { asideHtml, asideVideoLayout, saidHtml, workedFor } from '../core/aside-display.js';
+import { drawnChat } from '../core/chat-lane.js';
 import { changeNote, changePanels, changeStats, changeTitle } from '../core/code-changes.js';
 import { fmtTime } from '../core/format.js';
 import { actorId, actorName, speaker } from '../core/agent-lanes.js';
@@ -66,7 +67,7 @@ export class ChatRail {
       (m.role === 'person' ? 'You' : 'Agent') + (m.task ? ' · Task ' + m.task : '');
     const kind = KIND[m.intent] || '';
     return '<div class="cr-msg ' + m.role + (cls ? ' ' + cls : '') + '"><div class="cr-meta"><b>' + who + '</b>' + (kind ? '<span>' + kind + '</span>' : '') +
-      '<i>' + fmtTime(Math.max(0, m.ts - this.model.start)) + '</i></div><div class="cr-text">' + this.o.textHtml(m.text) + '</div></div>';
+      '<i>' + fmtTime(Math.max(0, m.ts - this.model.start)) + '</i></div><div class="cr-text">' + saidHtml(this.o.words?.(m) || m, t => this.o.textHtml(t)) + '</div></div>';
   }
 
   render(T) {
@@ -102,20 +103,26 @@ function changeHtml(change, text) {
   </div>`;
 }
 
+// The chat drawn from its messages, on the replay's clock: a page of its own between the work's pages, a tile in Grid,
+// a column beside the work, or a clean export's lane. Its first line says that it is drawn and from what.
 export class AsidePage extends ChatRail {
   constructor(layer, model, o) {
     super(layer, model, o);
     this.el.classList.add('aside-page');
     this.el.setAttribute('aria-label', taskLabel(model.chat));
-    this.el.querySelector('.cr-head').remove();
+    const head = this.el.querySelector('.cr-head'), drawn = drawnChat(model);
+    head.className = 'cr-drawn';
+    head.innerHTML = drawn ? `<b>${drawn.label}</b><span>${drawn.note}</span>` : '';
     this.ask.remove();
     this.el.hidden = true;
   }
 
-  place(x, y, w, h) {
-    const video = this.o.mode !== 'grid' && (this.o.layout === 'export' || this.o.frame) ? asideVideoLayout(w, h) : null;
+  // tile: a part of the picture (Grid, beside the work), where the words are set for its own size.
+  place(x, y, w, h, tile = false) {
+    this.el.classList.toggle('is-tile', tile);
+    const video = !tile && (this.o.layout === 'export' || this.o.frame) ? asideVideoLayout(w, h) : null;
     Object.assign(this.el.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px',
-      fontSize: (video?.size ?? Math.max(12, Math.min(w / 57, h / 36))) + 'px' });
+      fontSize: (video?.size ?? (tile ? Math.max(12, Math.min(w / 40, h / 24)) : Math.max(12, Math.min(w / 57, h / 36)))) + 'px' });
     this.feed.style.width = video ? video.width + 'px' : '';
     this.feed.style.paddingInline = video ? '0' : '';
     if (this.count) this.feed.scrollTop = this.feed.scrollHeight;
@@ -166,7 +173,7 @@ export class AsidePage extends ChatRail {
       const work = elapsed ? `<div class="aside-group">${elapsed} ﹀</div>` : '';
       const by = this.multi && speaker(m, prev);
       const head = by ? `<div class="aside-by">${by}</div>` : !this.multi && step && prev?.intent !== 'action' && chat[this.count + k + 1]?.intent === 'action' ? '<div class="aside-group">Ran actions ﹀</div>' : '';
-      const words = asideHtml(m, t => this.o.textHtml(t));
+      const words = asideHtml(this.o.words?.(m) || m, t => this.o.textHtml(t));
       const text = step && m.text === 'Error' ? '<span class="aside-error">Error</span>' :
         `<div class="aside-text">${step ? `<span class="aside-icon">${icon}</span>` : m.intent === 'command' ? '$ ' : ''}${words}</div>`;
       const body = studioOnly(m) ? `<details><summary>${asideDisclosure(m)}</summary>${text}</details>` : text;

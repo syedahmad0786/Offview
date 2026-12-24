@@ -1,18 +1,26 @@
 // Service-worker side of screen and app lanes: opens the capture window, writes lane steps (started, ended,
 // markers, left/back in the browser) into the session's step log, and answers the screen commands.
 // Installed from sw.js with installScreen(deps); deps = { getState, addStep, diag, summarize?, updateSession? }.
-import { openScreenDB, getLanes, allLanes, updateLane, trimSessionScreens } from './store.js';
+import { openScreenDB, dropTabPictures, getLanes, allLanes, updateLane, trimSessionScreens } from './store.js';
 import { MAX_SCREEN_MASKS, sanitizeBoxes } from '../core/screen-blur.js';
 import { pickMarkerLane, screenStep } from '../core/screen-steps.js';
 import { windowReceipt } from '../core/window-coverage.js';
-import { hasNative, hasNativeApp, nativeFocus, nativeState, startWindow, stopWindows } from './native-capture.js';
+import { CONTENT_MATCHES } from '../core/inject.js';
+import { owns } from '../core/session-membership.js';
+import { endPart, isTabVideo, startPart } from '../core/tab-video.js';
+import { delay } from './delay.js';
+import { GUARD_FILES, installPictures } from './tab-pictures.js';
+import { hasNative, hasNativeApp, heldWindow, windowChoice, nativeFocus, nativeState, startWindow, stopWindows } from './native-capture.js';
 
 const CAPTURE = 'capture.html';
 const SHARE = 'screen/share.html';
 const shared = async msg => {
   try { return await chrome.runtime.sendMessage(msg); } catch { return null; }
 };
-const sharedState = () => shared({ share: 'state' });
+// SILENT: the page is there and does not answer. (Without it, the answer is null or undefined at once.)
+const SHARED_MS = 2000, SILENT = Symbol('silent');
+const soon = (promise) => Promise.race([promise, delay(SHARED_MS, SILENT)]);
+const sharedState = () => soon(shared({ share: 'state' }));
 const appKey = id => 'screen-app:' + id;
 
 async function foreground() {
@@ -36,10 +44,11 @@ export async function startShare(state) {
   await shared({ share: 'start', ...session(state, await foreground()) });
 }
 
-export async function stopShare(sessionId, endedAt, handBack = false) {
-  await Promise.all([stopWindows(sessionId, endedAt, handBack), shared({ share: handBack ? 'return' : 'stop', sessionId, endedAt })]);
+// agent: only an app that the person gave the task can be recorded in the shared page. Without one nothing there is waited for.
+export async function stopShare(sessionId, endedAt, handBack = false, agent = false) {
   const key = appKey(sessionId);
-  const app = (await chrome.storage.session.get(key))[key];
+  const app = (await chrome.storage.session.get(key))[key], told = shared({ share: handBack ? 'return' : 'stop', sessionId, endedAt });
+  await Promise.all([stopWindows(sessionId, endedAt, handBack), agent && !app ? soon(told) : told]);
   if (app) {
     await chrome.storage.session.remove(key);
     if (app.tabId != null) {
@@ -89,8 +98,48 @@ async function grant(appId) {
   }
   return { error: 'The app request expired.' };
 }
+
+// ---------- tab video (agent/tab-video.mjs, screen/tab-stream.js) ----------
+const GUARD = { id: 'offview-pictures', js: GUARD_FILES };
+
+// Runs once an agent browser records, before the agent gets its address: every page from then on answers for itself
+// whether it may be pictured, and the shared offscreen page holds the encoders.
+async function openTabVideo(sessionId) {
+  const [guard] = await chrome.scripting.getRegisteredContentScripts({ ids: [GUARD.id] });
+  if (!guard) await chrome.scripting.registerContentScripts([{ ...GUARD, matches: ['<all_urls>'], allFrames: true, matchOriginAsFallback: true, runAt: 'document_start', persistAcrossSessions: false }]);
+  for (const tab of await chrome.tabs.query({ url: CONTENT_MATCHES })) {
+    chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: GUARD.js, injectImmediately: true }).catch(() => {});
+  }
+  return await openEncoder() && !!deps.active().find(s => s.sessionId === sessionId);
+}
+
+// The shared offscreen page that holds the encoders. false: another one is open, and Chrome allows only one.
+async function openEncoder() {
+  const existing = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] });
+  if (existing.length) return existing[0].documentUrl === chrome.runtime.getURL(SHARE);
+  await chrome.offscreen.createDocument({ url: SHARE, reasons: ['WORKERS'], justification: 'Encode the video of background tabs while an agent records them.' });
+  return true;
+}
+
+async function closeTabVideo() {
+  await chrome.scripting.unregisterContentScripts({ ids: [GUARD.id] }).catch(() => {});
+}
+
+// May pictures be taken on this address? Both the settings the recording started with and today's must allow it.
+async function pictureRule(url, tabId) {
+  const P = globalThis.ABX.privacy;
+  const film = pictures.of(tabId);
+  const state = deps.active().find(s => film ? s.sessionId === film && owns(s.scope, tabId) : s.keeper);
+  if (!state) return null;
+  const saved = (await chrome.storage.local.get(P.SETTINGS_KEY))[P.SETTINGS_KEY];
+  const all = [state.settings, saved].map(P.withDefaults);
+  if (all.some(s => P.excludedBy(url, s))) return { url, sessionId: state.sessionId, ok: false, reason: 'excluded' };
+  return all.some(s => P.strictFor(url, s)) ? { url, sessionId: state.sessionId, ok: false, reason: 'strict' } : { url, sessionId: state.sessionId, ok: true };
+}
+
+export let pictures = null;
 let deps = null, sdb = null, reconciling = null, opening = null;
-const screenDb = () => (sdb ||= openScreenDB().catch((e) => { sdb = null; throw e; }));
+const screenDb = () => (sdb ||= openScreenDB(() => { sdb = null; }).catch((e) => { sdb = null; throw e; }));
 
 async function captureContext() {
   const url = chrome.runtime.getURL(CAPTURE);
@@ -129,13 +178,15 @@ async function showCapture() {
 export async function laneSummary(sessionId, required = false) {
   try {
     const lanes = await getLanes(await screenDb(), sessionId);
-    return { screenBytes: lanes.reduce((a, l) => a + (l.bytes || 0), 0), screenLanes: lanes.map((l) => ({ laneId: l.laneId, label: l.label || '', surface: l.surface || '' })) };
+    return { screenBytes: lanes.reduce((a, l) => a + (l.bytes || 0), 0), ...(lanes.some(isTabVideo) && { tabVideo: true }),
+      screenLanes: lanes.filter(l => !isTabVideo(l)).map((l) => ({ laneId: l.laneId, label: l.label || '', surface: l.surface || '' })) };
   } catch (e) {
     if (required) throw e;
     return {};
   }
 }
 
+export const savedLanes = async (sessionId) => getLanes(await screenDb(), sessionId);
 export async function trimScreens(sessionId, range) {
   await reconcileLanes();
   const result = await trimSessionScreens(await screenDb(), sessionId, range);
@@ -143,8 +194,10 @@ export async function trimScreens(sessionId, range) {
   return result;
 }
 
+export async function trimTabVideo(sessionId, keptTabIds) { return dropTabPictures(await screenDb(), sessionId, keptTabIds); }
+
 export async function liveLanes(sessionId) {
-  try { return (await getLanes(await screenDb(), sessionId)).filter((l) => l.state === 'live'); } catch (e) { return []; }
+  try { return (await getLanes(await screenDb(), sessionId)).filter((l) => l.state === 'live' && !isTabVideo(l)); } catch (e) { return []; }
 }
 
 export async function windowCapture(sessionId, screen) {
@@ -155,7 +208,7 @@ export async function windowCapture(sessionId, screen) {
     const key = appKey(sessionId);
     const picking = !session.endedAt && session.appWindowRequests && (await chrome.storage.session.get(key))[key]?.token;
     const rows = lanes.some(l => l.covers?.length) ? await deps.getSteps(sessionId).catch(() => []) : [];
-    return windowReceipt(session, lanes, { browserPending: hasNative(sessionId), appPending: !!picking || hasNativeApp(sessionId), rows });
+    return windowReceipt(session, lanes, { browserPending: hasNative(sessionId), browserWaiting: heldWindow(sessionId), choice: windowChoice(sessionId), appPending: !!picking || hasNativeApp(sessionId), rows });
   } catch {
     return windowReceipt(request, null);
   }
@@ -171,19 +224,41 @@ async function laneStep(sessionId, laneId, kind, label, ts = Date.now(), extra =
   await deps.addStep(sessionId, Object.assign(screenStep(kind, laneId, label, ts), extra));
 }
 
+function target(id, code, patch) {
+  deps.diag?.('screen.target', { code: code || 'none', missed: patch.windowMissed || null });
+  return deps.updateSession(id, { ...patch, ...(code && { windowMissCode: code }) });
+}
+
 const nativeEvents = {
+  offerWindow: (...args) => deps.offerWindow(...args),
   touch: id => deps.touch(id),
-  unmatched: id => deps.updateSession(id, { windowTargetMismatch: true }),
-  missed: (id, windowMissed) => deps.updateSession(id, { windowMissed }),
+  // code: which targeting branch missed (core/window-coverage.js), never a title
+  unmatched: (id, code) => target(id, code, { windowTargetMismatch: true }),
+  missed: (id, windowMissed, code) => target(id, code, { windowMissed }),
+  waiting: (id, code) => target(id, code, {}),
   started: l => laneStep(l.sessionId, l.laneId, 'screen', l.label, l.startedAt, { surface: l.surface }),
   async ended(l, result) {
     if (result.endReason === 'scope lost' && !result.frames) await deps.updateSession(l.sessionId, { windowScopeLost: true });
     const windowMissed = { unavailable: 'window', error: 'helper', disconnected: 'helper' }[result.endReason];
-    if (windowMissed && !result.frames && l.source === 'session-share') await deps.updateSession(l.sessionId, { windowMissed });
+    if (windowMissed && !result.frames && l.source === 'session-share') await target(l.sessionId, l.boundsShared ? 'bounds_shared' : result.endCode || result.endReason, { windowMissed });
     await laneStep(l.sessionId, l.laneId, 'screen-end', l.label, result.endedAt, { reason: result.endReason });
     await updateLane(await screenDb(), l.sessionId, l.laneId, () => ({ endLogged: true }));
   },
 };
+
+// The page that writes a recording's video did not end it: each lane ends at its last picture, and says why.
+async function endTabVideo(sessionId, at, reason) {
+  const db = await screenDb();
+  for (const lane of await getLanes(db, sessionId)) {
+    if (!isTabVideo(lane) || lane.state !== 'live') continue;
+    await updateLane(db, sessionId, lane.laneId, (cur) => {
+      if (cur.state !== 'live') return;
+      const last = cur.lastFrameAt || cur.startedAt, open = cur.parts?.at(-1), gap = open?.to === null && open.kind === 'gap';
+      const parts = gap ? cur.parts : startPart(cur.parts || [], last, { kind: 'gap', reason });
+      return { state: 'ended', endReason: 'interrupted', endedAt: Math.max(at, last), endLogged: true, parts: endPart(parts, Math.max(at, last)) };
+    });
+  }
+}
 
 function reconcileLanes() {
   if (reconciling) return reconciling;
@@ -194,8 +269,9 @@ function reconcileLanes() {
     const lanes = (await allLanes(db)).filter((l) => l.state === 'live' || (l.state === 'ended' && l.endLogged === false));
     if (!lanes.length) return;
     const [capture, share] = await Promise.all([captureContext(), sharedState()]);
+    if (share === SILENT) return;                // what is live there cannot be told now
     for (const lane of lanes) {
-      if (lane.source === 'session-share' || lane.source === 'agent-app') {
+      if (lane.source === 'session-share' || lane.source === 'agent-app' || isTabVideo(lane)) {
         if (hasNative(lane.sessionId, lane.laneId)) continue;
         if (share?.live?.some(s => s.sessionId === lane.sessionId && s.laneId === lane.laneId)) continue;
       } else if (capture) continue;
@@ -204,7 +280,7 @@ function reconcileLanes() {
         if (cur.state === 'live') { end = { endedAt: cur.lastFrameAt || cur.startedAt, reason: 'interrupted' }; return { state: 'ended', endReason: 'interrupted', endedAt: end.endedAt, endLogged: true }; }
         if (cur.state === 'ended' && cur.endLogged === false) { end = { endedAt: cur.endedAt || cur.lastFrameAt || cur.startedAt, reason: cur.endReason || 'stopped' }; return { endLogged: true }; }
       });
-      if (result?.updated) await laneStep(lane.sessionId, lane.laneId, 'screen-end', lane.label, end.endedAt, { reason: end.reason });
+      if (result?.updated && !isTabVideo(lane)) await laneStep(lane.sessionId, lane.laneId, 'screen-end', lane.label, end.endedAt, { reason: end.reason });
     }
   })().finally(() => { reconciling = null; });
   return reconciling;
@@ -273,7 +349,7 @@ export async function screenCommand(msg, sender) {
       const st = await deps.getState();
       const id = msg.sessionId || (st && st.sessionId);
       if (!id) return { lanes: [] };
-      return { lanes: (await getLanes(await screenDb(), id)).map(({ act, decoderConfig, ...l }) => l) };
+      return { lanes: (await getLanes(await screenDb(), id)).filter(l => !isTabVideo(l)).map(({ act, decoderConfig, ...l }) => l) };
     }
     case 'session.screenBlur': {
       // manual blur boxes on screen lanes (core/screen-blur.js); replaces the stored list
@@ -281,8 +357,11 @@ export async function screenCommand(msg, sender) {
       if (!Array.isArray(msg.boxes) || msg.boxes.length > MAX_SCREEN_MASKS) return { error: 'Invalid screen mask list or too many masks.' };
       const boxes = sanitizeBoxes(msg.boxes);
       if (boxes.length !== msg.boxes.length) return { error: 'Invalid screen mask. No changes saved.' };
-      if (!await deps.updateSession(msg.id, { screenBlur: boxes })) return { error: 'Recording no longer exists.' };
-      return { ok: true, boxes };
+      const row = await deps.updateSession(msg.id, current => ({
+        screenBlur: boxes, ...(current.sourceRevision && { sourceRevision: crypto.randomUUID(), priorRevision: current.sourceRevision, earlierRevisions: undefined }),
+      }));
+      if (!row) return { error: 'Recording no longer exists.' };
+      return { ok: true, boxes, sourceRevision: row.sourceRevision, priorRevision: row.priorRevision };
     }
     case 'screen.stop': return chrome.runtime.sendMessage({ cmd: 'capture.stop', laneId: msg.laneId }).catch((e) => ({ error: String(e && e.message || e) }));
     case 'screen.event': {
@@ -314,6 +393,7 @@ export const SCREEN_CMDS = new Set(['screen.open', 'screen.mark', 'screen.list',
 
 export function installScreen(d) {
   deps = d;
+  pictures = installPictures({ allowed: deps.mayFilm, active: deps.active, aliasOf: deps.aliasOf, tell: deps.tellVideo, lost: deps.videoLost, away: deps.videoAway, openEncoder, endVideo: endTabVideo, log: (event, fields) => deps.diag(event, fields) });
   let focusQueue = Promise.resolve();
   const changed = () => {
     if (!deps.active().length) return;
@@ -327,7 +407,23 @@ export function installScreen(d) {
   chrome.windows?.onRemoved?.addListener(changed);
   chrome.windows?.onFocusChanged?.addListener(changed);
   chrome.windows?.onFocusChanged?.addListener(onFocus);
+  if (globalThis.ABX) globalThis.ABX.tabVideo = { open: openTabVideo, close: closeTabVideo };
+  chrome.runtime.onMessage?.addListener((msg, sender, reply) => {
+    if (!msg?.offviewPictures || sender.id !== chrome.runtime.id || !sender.tab) return;
+    if (msg.offviewPictures === 'acted') return void pictures.acted(sender.tab.id);
+    if (msg.offviewPictures === 'moved') return void pictures.moved(sender.tab.id);
+    if (msg.offviewPictures !== 'rule') return;
+    // Chrome names the address a page was loaded with, and for a new frame sometimes still about:blank. Offview's own
+    // script says where the page is now, which counts when it is on the site Chrome names (a sandboxed frame has none).
+    const site = /^https?:/.test(sender.origin) ? sender.origin : null;
+    const now = /^https?:/.test(msg.url) && (!site || new URL(msg.url).origin === site) ? msg.url : sender.url;
+    pictureRule(now, sender.tab.id).then(reply, () => reply(null));
+    return true;
+  });
   chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes[globalThis.ABX?.privacy?.SETTINGS_KEY] && deps.active().some(s => s.keeper || s.pictures)) {
+      chrome.tabs.query({}).then(tabs => { for (const t of tabs) chrome.tabs.sendMessage(t.id, { offviewPictures: 'rule' }).catch(() => {}); }).catch(() => {});
+    }
     if (area === 'local' && changes.afrState?.oldValue?.recording && !changes.afrState?.newValue?.recording) reconcileLanes().catch(() => {});
   });
   reconcileLanes().catch(() => {});

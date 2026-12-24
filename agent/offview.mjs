@@ -1,20 +1,24 @@
 #!/usr/bin/env node
 // offview: command-line control of the Offview extension for agents (Claude Code, Codex, scripts).
 // Prints JSON on stdout (the SOP prints Markdown). Exit codes: 0 ok, 1 command error, 2 usage error,
-// 3 Offview not reachable. Run "offview help" for the commands; docs/AGENT-CONTROL.md has the details.
-import { COMMANDS, BY_CLI, BY_NAME, checkValue, coerceArgs, describeCommands, PROTOCOL } from '../extension/agent/protocol.js';
+// 3 Offview not reachable. Run "offview help" for the commands, "offview help --advanced" for all of them.
+import './check-node.mjs';
+import { COMMANDS, BY_CLI, BY_NAME, checkValue, coerceArgs, coerceFlags, describeCommands, PROTOCOL } from '../extension/agent/protocol.js';
 import { Offview, OffviewError, telemetryForcedOff } from './client.mjs';
 import { doctor } from './doctor.mjs';
-import { isMain } from './paths.mjs';
-import { readFileSync } from 'node:fs';
+import { isMain, noScreen } from './paths.mjs';
+import { readFileSync, statSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 import { preparePrivateFile, requireHandoffFile, writePrivateFile } from './files.mjs';
 import { saveSkill } from './skill-file.mjs';
+import { CLEAN_PROMPT, cleanExport } from './clean-export.mjs';
+import { EIGHT_BY_NAME, HELP, commandHelp, explain, runCommand } from './commands.mjs';
 
 const USAGE = [
   'Usage: offview [--agent NAME] [--session-key KEY] <command> [arguments]',
   '',
   'Recording',
-  '  record "NAME" [--tabs ID,ID]         Start one named task. Claim only named pages and their descendants. No screen or auto-export.',
+  '  record "NAME"                       Start one named task. Then open your pages in new tabs and add them (add-tabs). No screen or auto-export.',
   '        [--workspace]                  Report partial coverage for a whole-workspace request. Does not enable screen capture.',
   '  coverage [ID] [--tabs ID,ID]         Verify page snapshots and report recordingAlert before continuing.',
   '  save ID                             Stop this task and confirm stored data without exporting.',
@@ -22,10 +26,11 @@ const USAGE = [
   '  status                              Is this caller recording?',
   '  health [ID] [--check pages|delegated] [--tab-ids ID,ID]  Check saved activity. Tell the person about recordingAlert before continuing.',
   '  tabs                                Open tabs with ids (titles and URLs redacted).',
-  '  start [--tabs ID,ID | --tab ID | --group ID | --window ID | --url PATTERN ... | --all] [--quality lite|balanced|full] [--strict] [--label TEXT]',
+  '  start [--group ID | --window ID | --url PATTERN ... | --all] [--quality lite|balanced|full] [--strict] [--label TEXT]',
   '        [--follow PATTERN,PATTERN] [--autopilot \'{"idleMinutes":15,"maxMinutes":480,"exportVideo":true,"exportSop":true}\']',
   '        [--screen off|window|app]     No live screen by default. Only on request: window for an approved task window; app for app-only takeover. Check status for frames.',
-  '                                      No scope: only tabs you claim (add-tabs by id). Open tabs are taken only by id;',
+  '                                      Only one Aside window and no other recording? --screen window films that whole window. Otherwise use offview tabs, then --screen window --window ID.',
+  '                                      No scope: only tabs you open afterwards and add (add-tabs). A tab that is already open is never taken;',
   '                                      --group, --window, --url and --all take tabs opened after the start.',
   '  mark "agent: starting invoice task" [--id ID] [--tab-id ID]',
   '  takeover "Calculator" [--release]   Request app recording, not control. Only add --share if the person agreed to choose that window.',
@@ -36,9 +41,9 @@ const USAGE = [
   '                                      ChatGPT export or "Speaker: text" lines. "-" reads standard input.',
   '  aside-import [ID]                    For a person: Offview opens its own window to pick an Aside task and import',
   '                                      its chat into the recording (default: latest). Nothing without your Import.',
-  '  add-tabs [TAB_ID,TAB_ID] [--url PATTERN ...] [--share] [--id ID]   Claim open tabs for this caller’s live recording.',
+  '  add-tabs [TAB_ID,TAB_ID] [--url PATTERN ...] [--share] [--id ID]   Add tabs you opened yourself after the start.',
   '  grant-tabs HANDLE [--tab-ids ID,ID] [--revoke]   Let the task with that handle (task-…, its status startedBy.handle) record this caller’s tabs too, or take it back.',
-  '  stop [ID] [--open] [--export video,sop|walkthrough] [--presentation plain|guided] [--cut walkthrough|full] [--zoom false]',
+  '  stop [ID] [--open] [--export none|video,sop|walkthrough] [--presentation plain|guided] [--cut walkthrough|full] [--zoom false]',
   '                                      --open shows the recording in Studio. --export walkthrough: check walkthrough.status for done, then video, sop (report) and sidecar (timings).',
   '',
   'Recordings (omitted ID selects the caller’s own recording; video-status requires an explicit ID)',
@@ -66,6 +71,11 @@ const USAGE = [
   '  edit-save [ID] --file EDIT.json [--label TEXT] [--dry-run]   Save an edit list as a new version (the recording never changes).',
   '  edit-list [ID]    edit-get [ID] --version N    edit-delete [ID] --version N',
   '  render [ID] [--edit VERSION] [--fps 15|30] [--sop false] [--wait]   MP4, sidecar JSON and SOP in the media folder. Starts a job.',
+  '  render ID [ID ...] --owner          Approve once in Offview for local page MP4s with saved canvas. No window video. Waits for files.',
+  '                                      video --owner is the same file export. Use exact IDs, without a session key.',
+  '  video ID [ID ...] --clean --per-lane [--fps 15|30]   Approve once in Offview: one raw MP4 per page tab and window lane,',
+  '                                      start to end at 1×, no overlays (page blur only; window lanes keep only X-box masks).',
+  '                                      One ZIP with index.json in the export folder. Waits for files.',
   '  storyboard [ID] [--sheets N] [--from MS] [--to MS] [--cut walkthrough|full]   The recording as a story: beats, waits, conversation, the proposed cut and why.',
   '  direct [ID] [--file DIRECTION.json] [--presentation plain|guided] [--cut walkthrough|full] [--zoom false] [--render false] [--dry-run] [--wait]',
   '                                      For a browser task use --presentation plain with direct or stop --export walkthrough: protected pages, full length, 1×, report separate. Guided keeps the edit options.',
@@ -82,10 +92,28 @@ const USAGE = [
   '  settings set KEY=VALUE ...          e.g. quality=lite strictPrivacy=true exclusions=bank.com,x.com',
   '  diagnostics [--out FILE]',
   '  File output refuses existing files unless --force is passed.',
-  '  telemetry [status|on|off|show]      Anonymous usage data sharing (off by default; the Settings > Usage data switch).',
+  '  telemetry [status|on|off|show]      Off by default. Only Offview Settings > Usage data can turn sharing on.',
   '                                      show prints the last payloads sent, verbatim. DO_NOT_TRACK=1 or OFFVIEW_TELEMETRY=0 forces it off.',
   '  doctor                              Check the install, the bridge and the connection.',
   '  schema                              Every command with its JSON schema.',
+  '  cloud setup [--render] [--pair|--no-pair] [--dry-run]',
+  '                                      Create or update Offview Cloud on your own Cloudflare account, using',
+  '                                      CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID from the environment only.',
+  '                                      Storage only by default; --render adds the renderer (Workers Paid, Docker, Wrangler).',
+  '  cloud pair [--replace]              Pair this computer with the Worker on that account (--replace: only a revoked pairing).',
+  '  cloud invite                        Show a single-use pairing code for another computer (private terminal).',
+  '  cloud teardown [--confirm CODE]     Show the plan and its code, then delete exactly that plan\'s Worker, renderer, videos and database.',
+  '  cloud ... --dir DIR                 Any cloud command: use the bridge folder DIR (as with install --dir).',
+  '  cloud list [PAGE]                   List private exports after pairing in Settings.',
+  '  cloud upload FILE.mp4 [--confirm HASH]  Review locally, then upload the MP4 and numeric timings from FILE.json.',
+  '  cloud link ID                       Five-minute MP4 and timing links for a cloud ID.',
+  '  cloud get ID --out FILE [--timing]  Save to a new .mp4 or, with --timing, .json file.',
+  '  cloud delete ID --confirm           Delete only the cloud copy.',
+  '  cloud render ID [--mode walkthrough|full] [--fps 15|30] [--confirm HASH]',
+  '                                      Review, then request approval in Offview to send the unblurred original',
+  '                                      (included pages and typed text) to your Worker. Default walkthrough 15.',
+  '  cloud render-status RENDER_ID       State, progress and finished cloud video IDs.',
+  '  cloud render-cancel RENDER_ID --confirm  Cancel a cloud render.',
   '  call COMMAND [JSON]                 Send any command, e.g. call recording.get \'{"id":"latest","steps":false}\'',
   '',
   'Global: --agent NAME (default $OFFVIEW_AGENT or "cli"), --raw (unredacted, needs the person\'s setting), --timeout SECONDS',
@@ -105,7 +133,7 @@ export function parse(argv) {
       k = camel(k);
       if (v === undefined) {
         const nx = argv[i + 1];
-        const takesValue = !['all', 'strict', 'workspace', 'raw', 'open', 'off', 'force', 'noSteps', 'help', 'json', 'wait', 'share', 'dryRun', 'replace'].includes(k) && !((k === 'window' || k === 'tab') && !(nx && /^\d+$/.test(nx)));
+        const takesValue = !['all', 'strict', 'workspace', 'raw', 'open', 'off', 'force', 'noSteps', 'help', 'json', 'wait', 'share', 'dryRun', 'replace', 'owner', 'clean', 'perLane', 'attach', 'connect', 'show', 'foreground', 'keepOpen', 'withVideo', 'blurred', 'unblurred', 'list', 'cancel', 'advanced', 'agentBrowser'].includes(k) && !((k === 'window' || k === 'tab') && !(nx && /^\d+$/.test(nx)));
         if (takesValue && nx !== undefined && !nx.startsWith('--')) { v = nx; i++; } else v = '';
       }
       if (k === 'url' || k === 'urls') (flags.urls = flags.urls || []).push(...v.split(',').filter(Boolean));
@@ -117,17 +145,61 @@ export function parse(argv) {
 
 // CLI words -> { cmd, args, client }. Throws a usage Error.
 export function toRequest(argv) {
+  return fromParsed(parse(argv));
+}
+
+// The eight commands' words -> { name, args, client }: their own options here, the shared ones as before.
+export function toCommand(argv) {
   const { flags, pos } = parse(argv);
-  const verb = pos.shift();
-  if (flags.editHandle !== undefined && (!['storyboard', 'direct', 'direction-schema'].includes(verb) || flags.sessionKey !== undefined)) throw new Error('Use --edit-handle only with storyboard, direction-schema or direct, without --session-key.');
+  const name = pos[0];
+  const command = EIGHT_BY_NAME.get(name);
+  const own = {};
+  for (const key of command.own) if (flags[key] !== undefined && key !== 'out') { own[key] = flags[key]; delete flags[key]; }
+  if (name === 'start' && pos.length > 1) own.name = pos.splice(1).join(' ').trim();
+  if (name === 'job' && pos.length > 1) own.jobId = pos.splice(1, 1)[0];
+  if (name === 'studio' && pos.length > 1 && !/^s\d{1,16}$/.test(pos[1])) own.file = pos.splice(1, 1)[0];
+  const shared = name === 'export' ? sharedExport(flags, pos) : fromParsed({ flags, pos: [name === 'studio' ? 'open' : name, ...pos.slice(1)] });
+  return { name, client: shared.client, args: { ...shared.args, ...coerceFlags(command.properties, own) } };
+}
+
+function sharedExport(flags, pos) {
+  if (pos.length > 2) throw new Error('Too many arguments for export');
+  const client = clientOptions(flags, true);
+  return { client, args: coerceArgs('recording.export', { ...flags, ...(pos[1] !== undefined && { id: pos[1] }), ...(client.out !== undefined && { out: client.out }) }) };
+}
+
+function clientOptions(flags, overwrite) {
   const client = { agent: flags.agent, out: flags.out, timeout: flags.timeout, dir: flags.dir };
   if (flags.sessionKey !== undefined) client.sessionKey = flags.sessionKey;
   for (const k of ['agent', 'sessionKey', 'out', 'timeout', 'dir']) delete flags[k];
-  if (client.out && client.out !== '-' && verb !== 'delete') {
+  if (client.out && client.out !== '-' && overwrite) {
     client.overwrite = flags.force === '' || flags.force === 'true';
     delete flags.force;
   }
+  return client;
+}
+
+function fromParsed({ flags, pos }) {
+  const verb = pos.shift();
+  if (flags.editHandle !== undefined && (!['storyboard', 'direct', 'direction-schema'].includes(verb) || flags.sessionKey !== undefined)) throw new Error('Use --edit-handle only with storyboard, direction-schema or direct, without --session-key.');
+  const client = clientOptions(flags, verb !== 'delete');
   if (!verb || verb === 'help' || flags.help !== undefined) return { help: true };
+  if (flags.clean !== undefined || flags.perLane !== undefined) {
+    if (verb !== 'video' || flags.clean !== '' || flags.perLane !== '' || client.sessionKey !== undefined || client.out !== undefined ||
+        Object.keys(flags).some(k => !['clean', 'perLane', 'owner', 'fps'].includes(k)) || (flags.owner !== undefined && flags.owner !== '') || !pos.length) {
+      throw new Error('Use offview video ID [ID ...] --clean --per-lane [--fps 15|30] without a session key.');
+    }
+    const fps = flags.fps === undefined ? undefined : Number(flags.fps);
+    if (fps !== undefined && fps !== 15 && fps !== 30) throw new Error('Use --fps 15 or --fps 30.');
+    return { ownerIds: pos, clean: true, ...(fps !== undefined && { fps }), client };
+  }
+  if (flags.owner !== undefined) {
+    if (!['render', 'video'].includes(verb) || client.sessionKey !== undefined || client.out !== undefined ||
+        Object.entries(flags).some(([k, v]) => !['owner', 'wait'].includes(k) || v !== '') || !pos.length) {
+      throw new Error('Use offview render ID [ID ...] --owner without a session key or edit options.');
+    }
+    return { ownerIds: pos, client };
+  }
   if (['record', 'coverage', 'save'].includes(verb)) {
     const allowed = verb === 'record' ? ['tabs', 'strict', 'quality', 'workspace'] : verb === 'coverage' ? ['tabs'] : [];
     if (client.out !== undefined || Object.keys(flags).some(k => !allowed.includes(k))) throw new Error('Unsupported option for ' + verb + '. Run: offview help');
@@ -165,6 +237,7 @@ export function toRequest(argv) {
   if (verb === 'call') {
     const cmd = pos.shift();
     if (!cmd) throw new Error('call needs a command name');
+    if (cmd.startsWith('owner.')) throw new Error('Use offview render ID --owner.');
     let args = {};
     if (pos[0]) { try { args = JSON.parse(pos[0]); } catch (e) { throw new Error('call: the arguments must be JSON'); } }
     return { cmd, args, client };
@@ -243,14 +316,15 @@ async function asideImport(id, opts) {
 }
 
 // offview telemetry status|on|off|show: the extension holds the one switch (Settings > Usage data); this command
-// reads and changes it over the bridge. The offview command and the MCP server send nothing themselves.
+// reads it or turns it off over the bridge. The offview command and the MCP server send nothing themselves.
 async function telemetry(sub, opts, env = process.env) {
   const forced = telemetryForcedOff(env);
   const docs = 'https://github.com/syedahmad0786/Offview/blob/main/docs/TELEMETRY.md';
   try {
     if (sub === 'on' && forced) throw new OffviewError('forbidden', forced + ' is set in this environment, so usage data sharing stays off here.', 'Unset it, or turn sharing on in Offview Settings > Usage data.');
+    if (sub === 'on') throw new OffviewError('forbidden', 'To share usage data, turn it on in Offview Settings > Usage data.');
     const offview = new Offview({ ...opts, client: 'cli', env });
-    const res = sub === 'on' || sub === 'off' ? await offview.call('telemetry.set', { enabled: sub === 'on' }) : await offview.call('telemetry.status');
+    const res = sub === 'off' ? await offview.call('telemetry.set', { enabled: false }) : await offview.call('telemetry.status');
     const { sent, ...state } = res;
     if (sub === 'show') { print({ sent: sent || [] }); return 0; }
     print({ ...state, ...(forced ? { forcedOffHere: forced } : {}), sentPayloads: (sent || []).length, docs });
@@ -264,7 +338,94 @@ async function telemetry(sub, opts, env = process.env) {
   }
 }
 
-export async function main(argv) {
+// One of the eight. Work in the agent's browser and the library ends here; for the person's browser the request
+// goes on to run() below, as the older commands do.
+async function eight(argv, parts) {
+  let r;
+  const refuse = (error, code) => {
+    const err = explain(error);
+    process.stderr.write('offview: ' + err.message + '\n  ' + err.hint + '\n');
+    print({ ok: false, error: err });
+    return code ?? (err.code === 'unavailable' ? 3 : 1);
+  };
+  try { r = toCommand(argv); } catch (e) {
+    return refuse(Object.assign(new OffviewError('usage', e.message), { hint: 'Run: offview help ' + parse(argv).pos[0] }), 2);
+  }
+  const opts = clientOpts(r.client);
+  const stopping = new AbortController();
+  const cancel = () => stopping.abort();
+  if (r.args.wait) process.once('SIGINT', cancel);
+  try {
+    const out = await runCommand(r.name, r.args, {
+      dir: opts.dir, agent: r.client.agent || process.env.OFFVIEW_AGENT, offview: new Offview({ ...opts, client: 'cli' }), parts,
+      signal: stopping.signal, timeoutMs: opts.timeoutMs, overwrite: r.client.overwrite, ready: print, notify: message => process.stderr.write('offview: ' + message + '\n'),
+    });
+    if (out.person) {
+      const { cmd, args, add, wait } = out.person;
+      return await run({ cmd, args, add: add || {}, client: { ...r.client, ...(wait && { wait }) } }, opts);
+    }
+    if (out.result) print(out.result);
+    return ['failed', 'cancelled'].includes(out.result?.state) && !r.args.cancel ? 1 : 0;
+  } catch (e) {
+    return refuse(e, stopping.signal.aborted ? 130 : undefined);
+  } finally { process.removeListener('SIGINT', cancel); }
+}
+
+function clientOpts(client) {
+  const opts = { agent: client.agent || process.env.OFFVIEW_AGENT || 'cli', sessionKey: client.sessionKey ?? process.env.OFFVIEW_SESSION_KEY };
+  if (client.dir) opts.dir = client.dir;
+  if (client.timeout || (client.wait && client.timeout !== undefined)) opts.timeoutMs = Number(client.timeout) * 1000;
+  return opts;
+}
+
+export async function main(argv, parts) {
+  if (argv.length === 1 && ['--version', '-v'].includes(argv[0])) {
+    process.stdout.write(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version + '\n');
+    return 0;
+  }
+  if (argv[0] === 'signin' || (['start', 'status', 'stop', 'export', 'studio'].includes(argv[0]) && argv.includes('--agent-browser'))) {
+    try {
+      const { parseArgs } = await import('node:util');
+      const { values, positionals } = parseArgs({
+        args: argv.slice(1), allowPositionals: true,
+        options: {
+          'agent-browser': { type: 'boolean' }, dir: { type: 'string' }, profile: { type: 'string' },
+          browser: { type: 'string' }, show: { type: 'boolean' }, foreground: { type: 'boolean' }, video: { type: 'string' },
+          'idle-timeout': { type: 'string' }, 'keep-open': { type: 'boolean' }, chat: { type: 'string' }, as: { type: 'string' }, out: { type: 'string' },
+        },
+      });
+      // Any of these can open a browser: status and stop do it to recover a recording that was cut short, so only they
+      // go on when nothing settles who is calling.
+      const { asideCaller, ASIDE_START } = await import('./aside-caller.mjs');
+      const aside = asideCaller({ agent: process.env.OFFVIEW_AGENT });
+      if (aside) throw new Error(ASIDE_START.message + ' ' + ASIDE_START.hint);
+      if (aside === null && !['status', 'stop'].includes(argv[0])) {
+        throw new Error('Offview cannot tell whether this command runs inside Aside, so it did not open a browser. In Aside, use the Offview Record This skill. Anywhere else, set OFFVIEW_AGENT to your agent’s name.');
+      }
+      if (argv[0] === 'signin' && noScreen()) {
+        throw Object.assign(new Error('Signing in needs a screen once, and this session has none.'), { hint: 'The person runs it in a desktop session on this computer, or in the desktop view of this cloud machine.' });
+      }
+      const { browserCommand } = await import('./keeper.mjs');
+      if (argv[0] !== 'signin' && !values['agent-browser']) throw new Error('Use --agent-browser before --.');
+      const flags = Object.fromEntries(Object.entries(values).map(([key, value]) => [camel(key), value]));
+      await browserCommand(argv[0], positionals, flags, print);
+      return 0;
+    } catch (e) {
+      const { hint } = argv[0] === 'signin' ? explain(e) : {};
+      print({ ok: false, error: { code: 'browser', message: e.message, ...(hint && { hint }) } });
+      return 1;
+    }
+  }
+  if (argv[0] === 'cloud') {
+    try {
+      const { cloudCli } = await import('./cloud-commands.mjs');
+      print(await cloudCli(argv.slice(1)));
+      return 0;
+    } catch (e) {
+      print({ ok: false, error: { code: e.code || 'usage', message: e.message } });
+      return 1;
+    }
+  }
   if (['install', 'uninstall'].includes(argv[0])) {
     try {
       const { setup } = await import('./setup.mjs');
@@ -275,26 +436,61 @@ export async function main(argv) {
       return 1;
     }
   }
+  const { flags, pos } = parse(argv);
+  if (!pos.length || pos[0] === 'help' || flags.help !== undefined) {
+    const topic = pos[0] === 'help' ? pos[1] : pos[0];
+    if (flags.advanced !== undefined) process.stdout.write(USAGE + '\n');
+    else process.stdout.write((EIGHT_BY_NAME.has(topic) ? commandHelp(topic) : topic ? USAGE : HELP) + '\n');
+    return 0;
+  }
+  if (EIGHT_BY_NAME.has(pos[0])) return eight(argv, parts);
   let r;
   try { r = toRequest(argv); } catch (e) {
     process.stderr.write('offview: ' + e.message + '\n');
     print({ ok: false, error: { code: 'usage', message: e.message } });
     return 2;
   }
-  if (r.help) { process.stdout.write(USAGE + '\n'); return 0; }
-  const opts = { agent: r.client.agent || process.env.OFFVIEW_AGENT || 'cli', sessionKey: r.client.sessionKey ?? process.env.OFFVIEW_SESSION_KEY };
-  if (r.client.dir) opts.dir = r.client.dir;
-  if (r.client.timeout || (r.client.wait && r.client.timeout !== undefined)) opts.timeoutMs = Number(r.client.timeout) * 1000;
+  const opts = clientOpts(r.client);
   if (r.doctor) { const d = await doctor(opts); print(d); return d.ok ? 0 : 1; }
   if (r.cmd === 'help') { print({ protocol: PROTOCOL, commands: describeCommands() }); return 0; }
   if (r.telemetry) return telemetry(r.telemetry, opts);
   if (r.asideImport) return asideImport(r.asideImport, opts);
+  return run(r, opts);
+}
+
+async function run(r, opts) {
   const offview = new Offview({ ...opts, client: 'cli' });
   const observer = r.client.wait ? new AbortController() : null;
   const stopWaiting = () => observer.abort();
   if (observer) process.once('SIGINT', stopWaiting);
   try {
     const out = r.client.out;
+    if (r.ownerIds && r.clean) {
+      if (opts.sessionKey) throw new OffviewError('bad_request', 'Unset OFFVIEW_SESSION_KEY before requesting a personal export.');
+      process.stderr.write(CLEAN_PROMPT);
+      const results = await cleanExport(offview, r.ownerIds, { fps: r.fps });
+      print(results.length === 1 ? results[0] : { results });
+      return results.every(x => x.status === 'done') ? 0 : 1;
+    }
+    if (r.ownerIds) {
+      if (opts.sessionKey) throw new OffviewError('bad_request', 'Unset OFFVIEW_SESSION_KEY before requesting a personal export.');
+      process.stderr.write('offview: Review the requested IDs in the Offview export tab within 90 seconds. Canvas pixels may contain unblurred text.\n');
+      const { batch } = await offview.call('owner.render', { ids: r.ownerIds });
+      for (;;) {
+        const { results, finished } = await offview.call('owner.status', { batch });
+        if (finished) {
+          for (const item of results) {
+            if (item.status === 'done' && [item.video, item.sidecar].some(file => statSync(file.path, { throwIfNoEntry: false })?.size !== file.bytes)) {
+              item.status = 'failed';
+              item.error = { code: 'unavailable', message: 'A file is missing or changed. Check the media folder size limit and try a smaller batch.' };
+            }
+          }
+          print(results.length === 1 ? results[0] : { results });
+          return results.every(x => x.status === 'done') ? 0 : 1;
+        }
+        await delay(1000);
+      }
+    }
     if (r.client.task && !opts.sessionKey) throw new OffviewError('bad_request', r.client.task + ' requires a unique --session-key or OFFVIEW_SESSION_KEY.');
     if (r.cmd === 'recording.skill' && out) throw new OffviewError('bad_request', 'Skills are saved in Offview exports. Use OFFVIEW_EXPORT_DIR to change the folder.');
     if ((r.cmd === 'video.export' || r.cmd === 'video.status') && out && out !== '-') throw new OffviewError('bad_request', 'Video downloads are handled by the browser; --out does not apply.');
@@ -330,10 +526,13 @@ export async function main(argv) {
       const text = JSON.stringify(res, null, 2);
       writePrivateFile(out, text, fileOptions);
       print({ file: out, bytes: Buffer.byteLength(text) });
-    } else print(res);
+    } else print(r.add ? { ...res, ...r.add } : res);
     return r.client.task === 'save' && res.saved !== true ? 1 : 0;
   } catch (e) {
-    const err = e instanceof OffviewError ? e.toJSON() : { code: 'internal', message: e.message };
+    const err = r.add ? explain(e) : e instanceof OffviewError ? e.toJSON() : { code: 'internal', message: e.message };
+    if (['media.render', 'video.export'].includes(r.cmd) && (err.code === 'not_found' || err.code === 'forbidden' && /canvas/i.test(err.message))) {
+      err.hint = 'Use the original task key. For a personal page export, run offview render ID --owner and approve it in Offview.';
+    }
     process.stderr.write('offview: ' + err.message + (err.hint ? '\n  ' + err.hint : '') + '\n');
     print({ ok: false, error: err });
     return observer?.signal.aborted ? 130 : err.code === 'unavailable' ? 3 : 1;

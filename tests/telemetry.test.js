@@ -10,10 +10,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  TOKEN, HOST, PATH, STATE_KEY, LOG_KEY, TEST_HOST_KEY, LOG_MAX, EVENTS, FIELDS, SURFACES, TABS, DURATIONS, EXPORT_KINDS, ERROR_CODES,
+  TOKEN, HOST, PATH, STATE_KEY, LOG_KEY, LOG_MAX, EVENTS, FIELDS, SURFACES, TABS, DURATIONS, EXPORT_KINDS, ERROR_CODES,
   fromDiag, buildEvent, eventProblem, payloadProblem, tabsBucket, durationBucket, errorCode, browserFamily, osFamily,
 } from '../extension/core/telemetry.js';
-import { createTelemetry, loopbackHost } from '../extension/core/telemetry-sender.js';
+import { createTelemetry } from '../extension/core/telemetry-sender.js';
 import { Offview, telemetryForcedOff } from '../agent/client.mjs';
 import { toRequest } from '../agent/offview.mjs';
 import { endpoint, ensureToken } from '../agent/paths.mjs';
@@ -250,12 +250,12 @@ test('sender: on: one batched POST of allow-listed events, no cookies or referre
 
 test('sender: twenty events go at once; the log keeps the last few payloads only', async () => {
   const h = harness();
-  await h.t.set(true, 'cli');
+  await h.t.set(true, 'panel');
   for (let i = 0; i < 19; i++) h.t.observe(START);
   await new Promise((r) => setTimeout(r, 5));
   assert.equal(h.fetches.length, 1, 'the 20th event (with analytics_enabled) sends the batch');
   assert.equal(h.fetches[0].body.batch.length, 20);
-  assert.equal(h.fetches[0].body.batch[0].properties.surface, 'cli');
+  assert.equal(h.fetches[0].body.batch[0].properties.surface, 'panel');
   for (let i = 0; i < LOG_MAX + 5; i++) { h.t.observe(STOP); await h.t.flush(); }
   assert.equal((await h.t.status()).sent.length, LOG_MAX);
 });
@@ -374,7 +374,7 @@ test('sender: an empty token keeps analytics inert even with the switch on', asy
 
 test('sender: while a do-not-track agent command runs, nothing it causes is counted', async () => {
   const h = harness();
-  await h.t.set(true, 'cli');
+  await h.t.set(true, 'panel');
   const release = h.t.hold();
   assert.equal(h.t.observe(START), false);
   release();
@@ -384,7 +384,7 @@ test('sender: while a do-not-track agent command runs, nothing it causes is coun
 
 test('sender: agent errors are sent at most once per caller kind and code every ten minutes', async () => {
   const h = harness();
-  await h.t.set(true, 'cli');
+  await h.t.set(true, 'panel');
   const err = (code, client = 'cli') => ({ type: 'agent.cmd', src: 'sw', cmd: 'video.status', via: 'native', client, ok: false, code });
   assert.equal(h.t.observe(err('conflict')), true);
   assert.equal(h.t.observe(err('conflict')), false);
@@ -394,24 +394,30 @@ test('sender: agent errors are sent at most once per caller kind and code every 
   assert.equal(h.t.observe(err('conflict')), true);
 });
 
-test('sender: only a loopback http address can replace the PostHog host (tests use a local stub)', async () => {
-  assert.equal(loopbackHost('http://127.0.0.1:4318'), 'http://127.0.0.1:4318');
-  assert.equal(loopbackHost('http://localhost:9'), 'http://localhost:9');
-  for (const bad of ['https://127.0.0.1:4318', 'http://evil.test:80', 'http://127.0.0.1.evil.test:80', 'http://127.0.0.1:4318/x', 'http://10.0.0.1:80', null, 3]) assert.equal(loopbackHost(bad), null, String(bad));
-  const h = harness({}, { [TEST_HOST_KEY]: 'http://evil.test:80' });
+test('sender: neither stored nor live preferences can redirect requests, even to loopback', async () => {
+  const h = harness({}, { abxTelemetryTestHost: 'http://127.0.0.1:4318' });
   await h.t.set(true, 'panel');
   await h.runTimers();
   assert.equal(h.fetches[0].url, HOST + PATH);
-  await h.storage.set({ [TEST_HOST_KEY]: 'http://127.0.0.1:4318' });
+  await h.storage.set({ abxTelemetryTestHost: 'http://localhost:4319' });
   h.t.observe(START);
   await h.runTimers();
-  assert.equal(h.fetches[1].url, 'http://127.0.0.1:4318' + PATH);
+  assert.equal(h.fetches[1].url, HOST + PATH);
+  assert.equal((await h.t.status()).host, HOST);
+});
+
+test('sender: only Settings may opt in', async () => {
+  const h = harness();
+  await assert.rejects(h.t.set(true, 'cli'), /Settings/);
+  await assert.rejects(h.t.set(true), /Settings/);
+  assert.equal((await h.t.status()).enabled, false);
+  assert.equal(h.fetches.length, 0);
 });
 
 test('sender: turning on twice keeps one install id and one analytics_enabled', async () => {
   const h = harness();
   await h.t.set(true, 'panel');
-  await h.t.set(true, 'cli');
+  await h.t.set(true, 'panel');
   await h.runTimers();
   assert.equal(h.fetches.length, 1);
   assert.deepEqual(h.fetches[0].body.batch.map((e) => e.event), ['analytics_enabled']);
@@ -476,17 +482,18 @@ test('cli: offview telemetry on|off|status|show over the bridge; on is refused u
   assert.equal(r.code, 0);
   assert.equal(JSON.parse(r.out).enabled, false);
   r = await run(['telemetry', 'on', '--dir', h.dir]);
-  assert.equal(r.code, 0);
-  assert.equal(JSON.parse(r.out).enabled, true);
-  assert.equal(JSON.parse(r.out).installId, ID);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /Settings > Usage data/);
+  assert.equal(state.enabled, false);
+  state = { ...state, enabled: true, installId: ID, changedFrom: 'panel', sent: [{ at: 1, url: HOST + PATH, status: 200, body: '{"api_key":"phc_x","batch":[]}' }] };
   r = await run(['telemetry', 'show', '--dir', h.dir]);
   assert.deepEqual(JSON.parse(r.out).sent.map((x) => x.body), ['{"api_key":"phc_x","batch":[]}'], 'show prints the bodies verbatim');
-  assert.deepEqual(h.seen.map((x) => [x.cmd, x.client, x.args?.enabled]), [['telemetry.status', 'cli', undefined], ['telemetry.set', 'cli', true], ['telemetry.status', 'cli', undefined]]);
+  assert.deepEqual(h.seen.map((x) => [x.cmd, x.client, x.args?.enabled]), [['telemetry.status', 'cli', undefined], ['telemetry.status', 'cli', undefined]]);
   const DNT = { DO_NOT_TRACK: '1' };
   r = await run(['telemetry', 'on', '--dir', h.dir], DNT);
   assert.equal(r.code, 1);
   assert.match(r.err, /DO_NOT_TRACK/);
-  assert.equal(h.seen.length, 3, 'nothing reached the browser');
+  assert.equal(h.seen.length, 2, 'nothing reached the browser');
   r = await run(['telemetry', 'status', '--dir', h.dir], DNT);
   assert.equal(JSON.parse(r.out).forcedOffHere, 'DO_NOT_TRACK');
   r = await run(['telemetry', 'off', '--dir', h.dir], DNT);
@@ -545,9 +552,12 @@ test('bridge: telemetry commands answer the offview command only; DO_NOT_TRACK h
   r = await ask(3, { cmd: 'telemetry.set', args: { enabled: 'yes' }, client: 'cli' });
   assert.equal(r.error.code, 'bad_request');
   r = await ask(4, { cmd: 'telemetry.set', args: { enabled: true }, client: 'cli' });
-  assert.equal(r.ok, true);
-  assert.equal(r.result.enabled, true);
-  assert.equal(r.result.changedFrom, 'cli');
+  assert.equal(r.ok, false);
+  assert.equal(r.error.code, 'forbidden');
+  assert.match(r.error.message, /Settings > Usage data/);
+  assert.equal((await h.t.status()).enabled, false);
+  assert.equal(h.store[STATE_KEY], undefined);
+  await h.t.set(true, 'panel');
   r = await ask(5, { cmd: 'telemetry.status', client: 'cli' });
   assert.equal(r.result.installId, ID);
   r = await ask(6, { cmd: 'status', client: 'cli', noTrack: true });
@@ -558,5 +568,9 @@ test('bridge: telemetry commands answer the offview command only; DO_NOT_TRACK h
   r = await ask(8, { cmd: 'telemetry.set', args: { enabled: false }, client: 'cli', noTrack: true });
   assert.equal(r.result.enabled, false, 'off is always allowed');
   assert.equal(r.result.installId, null);
+  await h.t.set(true, 'panel');
+  r = await ask(9, { cmd: 'telemetry.set', args: { enabled: false }, client: 'mcp' });
+  assert.deepEqual(r.result, { enabled: false }, 'opt-out does not grant access to the sent log');
+  assert.equal((await h.t.status()).enabled, false);
   await agent.onConsent({ set: { enabled: false } }, { id: 'ext', url: 'chrome-extension://ext/settings.html' });
 });

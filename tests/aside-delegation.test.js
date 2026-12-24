@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { delegatePage, delegationSummary, joinDelegate } from '../extension/agent/aside-delegation.js';
 import { normalizeMembership } from '../extension/core/session-membership.js';
+import { hideAccess } from '../extension/core/conversation.js';
+import { storedAgents } from '../extension/core/agent-parts.js';
 
 const state = () => ({
   sessionId: 'recording', startedBy: { callerKey: 'parent', agent: 'aside', via: 'page', screen: 'off' },
@@ -50,4 +52,20 @@ test('an issued handoff, claimed tab and stored first snapshot count separately'
   const pages = [{ tabId: 1, firstFull: 20 }, { tabId: 1, firstFull: 500 }, { tabId: 2, firstFull: null },
     { tabId: 3, firstFull: Infinity }, { tabId: 4, firstFull: 30 }];
   assert.deepEqual(delegationSummary(grants, pages), { issued: 3, claimed: 2, captured: 1, pending: 1, pages: 3, pendingPages: 2 });
+});
+
+test('the code of a handoff or an offer is hidden from a recording even when it is sent alone', async () => {
+  const s = { ...state(), delegations: [] };
+  const before = globalThis.chrome;
+  globalThis.chrome = { runtime: { getURL: page => 'chrome-extension://' + 'a'.repeat(32) + '/' + page } };
+  try {
+    const deps = { live: () => [s], sign: async text => text, edit: async (id, change) => Object.assign(s, change(s)) };
+    const ask = args => delegatePage({ agent: 'aside', cmd: 'delegate', args: { sessionKey: 'parent', ...args } }, sender, deps);
+    const { offer } = await ask({ pair: true }), { finishUrl } = await ask({});
+    for (const code of [offer, new URL(finishUrl).searchParams.get('join')]) {
+      assert.equal(hideAccess(code), '[private handoff]');
+      const [, helper] = storedAgents([{ id: 1 }, { id: 2, parentId: 1, title: code, inputs: [{ at: 6, text: code }] }]);
+      assert.ok(!JSON.stringify(helper).includes(code));
+    }
+  } finally { globalThis.chrome = before; }
 });

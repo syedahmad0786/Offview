@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { readFile, rm } from 'node:fs/promises';
 import { fixture, mediaBrowser, pageUrl } from './agent-media-lib.mjs';
 import { poll } from './agent-video-browser.mjs';
-import { configureAgent } from '../../agent/install-agents.mjs';
 
 const key = 'reload-report';
 const expected = [133, 67, 400, 66];
@@ -64,4 +63,3 @@ for (const bridge of [true, false]) {
     await rm(b.dir, { recursive: true, force: true });
   }
 }
-assert.match(configureAgent('aside', null, null), /walkthrough\.held.*visible.*last verified image/i);

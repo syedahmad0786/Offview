@@ -1,8 +1,12 @@
-// Replay-time privacy blur (REVIEW 8.2 layer A). One instance per replay iframe document.
+// Replay-time privacy blur. One instance per replay iframe document.
 // Text matches become live Ranges in a CSS Custom Highlight ('abx-blur'); whole elements (avatars,
 // name-autocomplete fields, inputs whose value matches, click-to-blur) get filter: blur(). The DOM is
 // never restructured and text is never touched, so the replayer's node mirror stays intact.
+import '../shared/words.js';
+import '../shared/given-names.js';
+import '../shared/place-names.js';
 import '../shared/detect.js';
+import { inlineContext, inlineText } from '../core/inline-text.js';
 import { accountDisplayNames, markedContact } from '../core/names.js';
 import { redactHtml } from '../ui/mask.js';
 
@@ -16,6 +20,10 @@ const INPUT_SWEEP_MS = 1000; // replayed input values change without DOM mutatio
 const PERSON_TEXT_MAX = 120; // a person-marked element with more text than this is a container, not a name
 const NAME_FIELD = '[itemprop~="name" i]';
 const PERSON_FIELDS = `${D.PERSON_SELECTORS},${NAME_FIELD}`;
+const NAV = {
+  parent: n => n.parentElement, sibling: (n, dir) => dir < 0 ? n.previousSibling : n.nextSibling,
+  tag: n => n.nodeType === 3 ? '#text' : n.nodeType === 1 ? n.nodeName.toLowerCase() : '', text: n => n.textContent,
+};
 const SIDES = ['previousSibling', 'nextSibling'];
 const SKIP = new Set(['STYLE', 'SCRIPT', 'NOSCRIPT', 'TEMPLATE', 'TITLE', 'TEXTAREA', 'HEAD']);
 const WATCHED_ATTRS = ['value', 'alt', 'email', 'name', 'data-name', 'data-hovercard-id', 'data-hovercard-owner-id',
@@ -31,15 +39,16 @@ const BLUR_CSS =
   `::highlight(${HL}){color:transparent;text-shadow:${TEXT_SHADOW};background-color:rgba(31,29,26,.06)}\n` +
   `[${ATTR}="text"],[${ATTR}="text"] *{${TEXT_LOOK}}\n` +
   `[${ATTR}]:not([${ATTR}="text"]){filter:blur(max(8px, .3em)) !important}\n` +
-  `${D.AVATAR_SELECTORS},${D.NAME_AUTOCOMPLETE_SELECTOR}{filter:blur(8px) !important}`;
+  `[data-abx-cover]{background-image:none !important}`;
+const LEGACY_CSS = `${D.AVATAR_SELECTORS},${D.NAME_AUTOCOMPLETE_SELECTOR}{filter:blur(8px) !important}`;
 const FILLER = /^[\s.,;:()<>[\]"'|\-–—•·]*$/;
-// Where a page names its signed-in account ("Google Account: Jane Doe (jane@x.test)", "Signed in as jane@x.test").
+// Where a page names its signed-in account ("Google Account: Jane Doe (jane@x.com)", "Signed in as jane@x.com").
 const ACCOUNT = /account|signed in|logged in|profile/i;
 // Export guard: while a freshly rebuilt document is still being scanned, the whole document is blurred,
 // so no unscanned frame reaches a video. Off by default (a seek in the viewer would flash); the export
 // pipeline turns it on with setGuard(true).
 const GUARD_CSS = `html{filter:blur(10px) !important}`;
-// "Blur all text on this site" (round 3): every text node, pseudo-element text, image, video, canvas, field and
+// "Blur all text on this site": every text node, pseudo-element text, image, video, canvas, field and
 // background image of the page. A stylesheet only: no scan, nothing to wait for, no DOM change. FULL_CSS is the
 // viewer's soft look; FULL_BARS_CSS (exports) leaves no glyph at all, only a flat bar through each line.
 const MEDIA_SEL = 'img,svg,video,canvas,picture,iframe,embed,object,input,textarea,select,[role="img"]';
@@ -60,7 +69,7 @@ const raf = (fn) => (typeof document !== 'undefined' && document.hidden) || type
 const shared = new WeakMap();
 function peers(set) {
   let s = shared.get(set);
-  if (!s) { s = { members: new Set(), timer: 0, version: 0 }; shared.set(set, s); }
+  if (!s) { s = { members: new Set(), places: new Set(), timer: 0, version: 0 }; shared.set(set, s); }
   return s;
 }
 
@@ -96,23 +105,23 @@ function sheetFor(doc, win, css) {
   }
 }
 
-// selfTerms: optional Set of the session's self identifiers (REVIEW 8.9), shared across tabs like knownNames;
+// selfTerms: optional Set of the session's self identifiers, shared across tabs like knownNames;
 // account emails this document shows are added to it. Never persisted.
 // full: blur all text and images of the page (private sites); fullCss: FULL_CSS (default) or FULL_BARS_CSS. The full
 // look is independent of `enabled` (an "unblurred" export still hides private sites unless asked not to).
-export function createBlur(doc, { opts = {}, knownNames = new Set(), selfTerms = null, blurNodes = null, enabled = true, guard = false, sliceMs = SLICE_MS, full = false, fullCss = FULL_CSS, onDirty, onAccount } = {}) {
+export function createBlur(doc, { opts = {}, knownNames = new Set(), selfTerms = null, blurNodes = null, enabled = true, guard = false, sliceMs = SLICE_MS, full = false, fullCss = FULL_CSS, onDirty, onAccount, onDetect, mediaId } = {}) {
   const win = doc.defaultView;
   if (!win) throw new Error('createBlur: document has no window');
   const hasHighlight = !!(win.CSS && win.CSS.highlights && win.Highlight);
   const hl = hasHighlight ? new win.Highlight() : null;
-  const main = sheetFor(doc, win, BLUR_CSS);
+  const main = sheetFor(doc, win, BLUR_CSS + (opts.pageBlur ? '' : LEGACY_CSS));
   const guardSheet = sheetFor(doc, win, GUARD_CSS);
   const fullSheet = sheetFor(doc, win, fullCss);
   let fullOn = !!full;
 
   let on = enabled !== false;
   let options = { ...opts };
-  const effOf = (o) => (selfTerms ? { ...o, knownNames, self: selfTerms } : { ...o, knownNames });
+  const effOf = (o) => ({ ...o, knownNames, ...(selfTerms && { self: selfTerms }), onDetect });
   let eff = effOf(options);
   const siteOf = (o) => (o.site instanceof Set ? o.site : new Set(o.site || []));
   let site = siteOf(options);
@@ -287,6 +296,7 @@ export function createBlur(doc, { opts = {}, knownNames = new Set(), selfTerms =
       if (id != null && manualIds.has(id) && el.getAttribute(ATTR) !== 'manual') { el.setAttribute(ATTR, 'manual'); manualEls.add(el); }
     }
     if (el.attributes.length) learnAccount(el);
+    if (eff.pageBlur) checkImage(el);
     if (tag === 'IMG') {
       if (eff.names !== false && el.matches(D.AVATAR_SELECTORS)) {
         learn(el.getAttribute('alt')); learn(el.getAttribute('title')); learn(el.getAttribute('aria-label'));
@@ -295,13 +305,18 @@ export function createBlur(doc, { opts = {}, knownNames = new Set(), selfTerms =
     }
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') { checkField(el); }
     if (eff.studioPage && eff.names !== false && tag === 'TD' && !el.childElementCount && el.cellIndex >= 0) {
-      const label = el.closest('table')?.tHead?.rows[0]?.cells[el.cellIndex]?.textContent.trim();
+      const label = headingRow(el.closest('table'), el.parentElement)?.cells[el.cellIndex]?.textContent.trim();
       const text = el.textContent.trim();
-      if (/^(?:(?:customer|contact|full|client) )?name$/i.test(label) && D.studioName(text)) person(el);
-      else if (/^(?:company|business|organization)(?: name)?$/i.test(label) && text && text.length <= 80 && /\p{L}/u.test(text)) mark(el, el);
+      if (label && D.heldPlace(text, eff, label)) unmark(el);
+      else if (label && D.labelledName(label, text) || /^(?:(?:customer|contact|full|client) )?name$/i.test(label) && D.studioName(text)) person(el);
+      else if (/^(?:company|business|organization)(?: name)?$/i.test(label) && text && text.length <= 80 && /\p{L}/u.test(text)) {
+        if (D.blurItem(eff, 'companies', text)) mark(el, el);
+        else unmark(el);
+      }
       else if (el.attributes.length && isPerson(el)) person(el);
       else if (marks.has(el)) unmark(el);
     } else if (el.attributes.length && isPerson(el)) person(el);
+    else if (personClass(el)) person(el);
     else if (tag === 'A') profileLink(el);
     else if (marks.has(el)) unmark(el);
   }
@@ -311,6 +326,58 @@ export function createBlur(doc, { opts = {}, knownNames = new Set(), selfTerms =
       if (node.nodeType === 8 || node.nodeName === 'BR' || (node.nodeType === 3 && !node.data.trim())) continue;
       return node;
     }
+  }
+
+  const classPerson = el => !!el?.getAttribute && D.PERSON_CLASS.test(el.getAttribute('class') || '');
+  // An element whose class names a person ("author", "assignee", "user-name") and whose own text is a name.
+  function personClass(el) {
+    const cls = el.getAttribute('class');
+    if (eff.names === false || !cls || el.childElementCount || !D.PERSON_CLASS.test(cls) || el.closest('button,select,[role="button"]')) return false;
+    const text = el.textContent.trim();
+    return text.length <= 60 && !!D.studioName(text);
+  }
+
+  // The row that names a table's columns: its thead's first row, else a first row made only of th cells.
+  function headingRow(table, row) {
+    if (!table) return null;
+    if (table.tHead?.rows[0]) return table.tHead.rows[0];
+    const first = table.rows[0];
+    return first && first !== row && first.cells.length && [...first.cells].every(c => c.nodeName === 'TH') ? first : null;
+  }
+
+  // a column heading (in a thead, scoped to its column, or in a table's first row), not a row header holding a value
+  function headerCell(el) {
+    if (el?.closest?.('thead')) return true;
+    const th = el?.closest?.('th');
+    if (!th || /^row/i.test(th.getAttribute('scope') || '')) return false;
+    const row = th.parentElement;
+    return /^col/i.test(th.getAttribute('scope') || '') || !row?.previousElementSibling && !row?.parentElement?.previousElementSibling;
+  }
+
+  // A name shown beside its label in another node: "Customer" then "Maria Okafor", <dt>/<dd>, or under a table header.
+  function labelledMatch(t, text) {
+    if (eff.names === false || !D.labelledName) return null;
+    const name = text.trim();
+    if (!name || name.length > 80 || headerCell(t.parentElement)) return null;
+    const labels = [];
+    const before = neighbor(t, 'previousSibling');
+    if (before) labels.push(before.textContent);
+    else {
+      const parent = t.parentElement;
+      const prior = parent && neighbor(parent, 'previousSibling');
+      if (prior) labels.push(prior.textContent);
+      const cell = parent?.closest?.('td,th');
+      if (cell && cell.cellIndex >= 0) labels.push(headingRow(cell.closest('table'), cell.parentElement)?.cells[cell.cellIndex]?.textContent || '');
+    }
+    for (const label of labels) {
+      const found = label && D.labelledName(label, name);
+      if (!found || !D.blurItem(eff, 'names', found)) continue;
+      learn(found);
+      if (D.heldPlace(found, eff, label)) continue;
+      const start = text.indexOf(found);
+      return start < 0 ? null : { start, end: start + found.length, kind: 'name' };
+    }
+    return null;
   }
 
   function isPerson(el) {
@@ -328,7 +395,7 @@ export function createBlur(doc, { opts = {}, knownNames = new Set(), selfTerms =
     if (eff.names === false || !href || !D.profileHandle(href)) { if (marks.get(el) === el) unmark(el); return; }
     const text = el.textContent || '';
     learn(text);
-    if (!text.trim() || text.length > PERSON_TEXT_MAX) unmark(el);
+    if (!text.trim() || text.length > PERSON_TEXT_MAX || !D.blurItem(eff, 'names', text)) unmark(el);
     else mark(el, el);
   }
 
@@ -350,7 +417,8 @@ export function createBlur(doc, { opts = {}, knownNames = new Set(), selfTerms =
       const aria = el.getAttribute('aria-label');
       if (aria && /^From:/i.test(aria)) learn(aria);
     }
-    if (!text.trim() || text.length > PERSON_TEXT_MAX || eff.studioPage && eff.names === false) unmark(el);
+    const place = eff.names !== false && D.heldPlace(text.trim(), eff) && !el.matches('[email],[data-hovercard-id],[data-hovercard-owner-id],[itemtype*="Person"] *,[aria-label^="From:"]') && !D.PERSON_CLASS.test(el.getAttribute('class') || '');
+    if (place || !text.trim() || text.length > PERSON_TEXT_MAX || eff.studioPage && eff.names === false || !D.blurItem(eff, 'names', text)) unmark(el);
     else mark(el, el);
   }
 
@@ -368,26 +436,66 @@ export function createBlur(doc, { opts = {}, knownNames = new Set(), selfTerms =
     if (el.getAttribute(ATTR) === 'text') el.removeAttribute(ATTR);
   }
 
-  function checkField(el) {
-    const type = (el.getAttribute('type') || '').toLowerCase();
-    if (type === 'password' || type === 'hidden') return;
-    const value = el.value != null ? String(el.value) : '';
-    if (el.matches(D.NAME_AUTOCOMPLETE_SELECTOR)) {
-      if (eff.names !== false && value && !/^\*+$/.test(value)) learn(value);
-      return; // blurred by the stylesheet
-    }
-    const hit = value.length > 0 && !/^\*+$/.test(value) && D.findSensitive(value, eff).length > 0;
+  function autoMask(el, hit) {
     if (hit && !el.hasAttribute(ATTR)) { el.setAttribute(ATTR, 'auto'); auto.add(el); }
     else if (!hit && auto.has(el)) { auto.delete(el); if (el.getAttribute(ATTR) === 'auto') el.removeAttribute(ATTR); }
+  }
+
+  function checkImage(el) {
+    const image = el.localName === 'img' || el.localName === 'svg';
+    const cover = el.hasAttribute('data-abx-cover');
+    if (!image && !cover && !el.hasAttribute('style') && !el.classList.length && !el.id) return;
+    if (cover) el.removeAttribute('data-abx-cover');
+    const src = image ? el.getAttribute('src') || '' : win.getComputedStyle(el).backgroundImage;
+    if (!image && !src.includes('url(')) {
+      if (auto.has(el) && !el.matches('input,textarea,select')) autoMask(el, false);
+      return;
+    }
+    const label = el.getAttribute('alt') || el.getAttribute('aria-label') || el.getAttribute('title') || '';
+    const logo = el.hasAttribute('data-abx-logo') || /logo/i.test(`${label} ${el.id} ${el.getAttribute('class')} ${src.slice(0, 256).split('data:')[0]}`) || src.includes('#abx-logo') ||
+      el.closest('header,nav,[role="banner"],[role="navigation"]');
+    const kind = logo ? 'logos' : 'images';
+    const id = mediaId?.(el) ?? nodeId(el);
+    const hint = el.id || (el.localName === 'svg' ? 'Graphic' : image ? 'Picture' : 'Background');
+    const hit = D.blurItem(eff, kind, `${id}:${label}`, label || `${hint} · ${String(id).split(':').at(-1)}`);
+    if (!image && (el.childElementCount || el.textContent.trim())) {
+      if (hit) el.setAttribute('data-abx-cover', '');
+    } else autoMask(el, hit);
+  }
+
+  function checkField(el) {
+    const type = (el.getAttribute('type') || '').toLowerCase();
+    if (type === 'password' || type === 'hidden') return autoMask(el, false);
+    const value = el.value != null ? String(el.value) : '';
+    const nameField = el.matches(D.NAME_AUTOCOMPLETE_SELECTOR);
+    if (nameField) {
+      if (eff.names !== false && value && !/^\*+$/.test(value)) learn(value);
+      if (!eff.pageBlur) return;
+    }
+    if (eff.pageBlur && value && !/^\*+$/.test(value)) {
+      const hint = `${el.getAttribute('autocomplete') || ''} ${el.name || ''} ${el.id} ${el.labels?.[0]?.textContent || ''}`;
+      const category = type === 'email' || /\be-?mail\b/i.test(hint) ? 'emails' :
+        type === 'tel' || /\b(?:phone|telephone|mobile|tel)\b/i.test(hint) ? 'phones' :
+        /\b(?:company|organization)\b/i.test(hint) ? 'companies' :
+        nameField || /\b(?:(?:full|contact|customer|first|last)[ _-]?name|custname)\b/i.test(hint) ? 'names' :
+        /\b(?:street-address|address-line[1-3]|street address)\b/i.test(hint) ? 'addresses' : null;
+      if (category && D.blurItem(eff, category, value)) return autoMask(el, true);
+    }
+    autoMask(el, value.length > 0 && !/^\*+$/.test(value) && D.findAll(value, eff).length > 0);
   }
 
   function scanText(t, progress) {
     const text = t.data;
     stats.texts++;
     if (!text || text.length < 2) { dropRanges(t); unmark(t); return; }
+    const around = !progress && text.length <= D.MAX_SCAN - 300 && eff.names !== false && D.mentionsPlace(text) ? inlineContext(t, NAV) : null;
+    if (around) seePlaces(around.lead + text + around.tail, false);
     let matches;
     if (text.length <= D.MAX_SCAN) {
-      matches = D.findSensitive(text, eff);
+      // "Mr. <b>Porto</b>" and "<span>Paris</span> Jackson": what stands around a place says which it is
+      matches = around && (around.lead || around.tail) ? D.findInContext(around, eff) : D.findSensitive(text, eff);
+      const split = D.runsOn(text, () => ({ lead: inlineText(t, -1, NAV), tail: inlineText(t, 1, NAV) }));
+      if (split) matches = D.withSplit(matches, split, eff);
     } else {
       // Page a long text node through 10 kB windows, one window per visit.
       const p = progress && progress.len === text.length ? progress : { offset: 0, matches: [], len: text.length };
@@ -396,9 +504,13 @@ export function createBlur(doc, { opts = {}, knownNames = new Set(), selfTerms =
       if (p.offset < text.length) { partial.set(t, p); return; }
       matches = p.matches;
     }
+    if (!matches.some(m => m.kind === 'name')) {
+      const named = labelledMatch(t, text);
+      if (named && !matches.some(m => m.start < named.end && m.end > named.start)) matches = [...matches, named].sort((a, b) => a.start - b.start);
+    }
     const signals = matches.some(m => m.contacts) ? matches.flatMap(m => m.contacts || m) : matches;
     if (eff.names !== false) {
-      for (const m of matches) if (m.kind === 'name' && !m.company) learn(text.slice(m.start, m.end));
+      for (const m of matches) if (m.kind === 'name' && !m.company && !m.word) learn(text.slice(m.start, m.end));
       if (signals.some(m => m.kind === 'email' || m.kind === 'phone')) {
         for (const node of [t, t.parentElement]) for (const side of SIDES) {
           const field = neighbor(node, side);
@@ -464,6 +576,7 @@ export function createBlur(doc, { opts = {}, knownNames = new Set(), selfTerms =
     for (const scope of scopes()) {
       for (const el of scope.querySelectorAll('[aria-label*="@"],[title*="@"]')) learnAccount(el);
       if (eff.names === false) continue;
+      for (const el of scope.querySelectorAll('title,h1')) seePlaces(el.textContent.trim(), true);
       for (const el of scope.querySelectorAll(PERSON_FIELDS)) {
         if (!isPerson(el)) continue;
         const text = personText(el);
@@ -477,6 +590,7 @@ export function createBlur(doc, { opts = {}, knownNames = new Set(), selfTerms =
   }
 
   function learnAccount(el) {
+    if (eff.names !== false) for (const label of [el.getAttribute('aria-label'), el.getAttribute('title'), el.getAttribute('alt')]) learn(D.avatarLabelName(label));
     for (const label of [el.getAttribute('aria-label'), el.getAttribute('title')]) {
       if (!label?.includes('@') || !ACCOUNT.test(label)) continue;
       if (selfTerms) learnSelf(label);
@@ -498,10 +612,27 @@ export function createBlur(doc, { opts = {}, knownNames = new Set(), selfTerms =
     knownNames.add(name);
     group.version++;
     const words = name.split(' ');
-    // "Zainab Malik" also hides "Hi Zainab," elsewhere; short words, common words and site words ("Job", "Gen",
-    // "Google") are never added on their own (round 3, over-blur).
-    if (words.length >= 2 && words.length <= 3) for (const w of words) if (D.isNameLike(w) && D.wordOk(w, site)) knownNames.add(w);
+    // "Zainab Malik" also hides "Hi Zainab," elsewhere, where the word is written as a name (detect.js nameWords); short
+    // words, common words and site words ("Job", "Gen", "Google") are never added on their own (over-blur).
+    if (words.length >= 2 && words.length <= 3 && !D.isPlaceName(name)) for (const w of words) if (D.isNameLike(w) && D.wordOk(w, site)) knownNames.add(w);
+    markPlaces();
     bump();
+  }
+
+  // The places this session's pages use as places (detect.js placesUsed); those that are also part of a learned name
+  // are kept with the names, so the word stays readable where it is the place.
+  function seePlaces(text, title) {
+    if (eff.names === false) return;
+    let added = false;
+    for (const p of D.placesUsed(text, title)) if (!group.places.has(p)) { group.places.add(p); added = true; }
+    if (added && markPlaces()) bump();
+  }
+  function markPlaces() {
+    const size = knownNames.size;
+    if (group.places.size) for (const mark of D.placeMarks(group.places, knownNames)) knownNames.add(mark);
+    if (knownNames.size === size) return false;
+    group.version++;
+    return true;
   }
 
   // Account emails the page names become session terms (their local part, see detect.selfTermsFromEmail).
@@ -535,7 +666,7 @@ export function createBlur(doc, { opts = {}, knownNames = new Set(), selfTerms =
       frame.addEventListener('load', () => { if (!detached) ensureChild(frame); });
     }
     if (!cd || !cd.defaultView) return;
-    const child = createBlur(cd, { opts: options, knownNames, selfTerms, blurNodes: null, enabled: on, guard, sliceMs, full: fullOn, fullCss, onDirty: invalidate, onAccount });
+    const child = createBlur(cd, { opts: options, knownNames, selfTerms, blurNodes: null, enabled: on, guard, sliceMs, full: fullOn, fullCss, onDirty: invalidate, onAccount, onDetect, mediaId });
     children.set(frame, child);
   }
 
@@ -596,7 +727,13 @@ export function createBlur(doc, { opts = {}, knownNames = new Set(), selfTerms =
     queueAll();
   }
 
+  // A replay lifts a class from the page's root and sets it again at every step. When the root's class ends as it
+  // began, nothing changed: the page keeps its marks and does not count as a new picture.
+  const rootOnly = (rec) => rec.type === 'attributes' && rec.attributeName === 'class' && rec.target === doc.documentElement;
   function onMutations(records) {
+    const first = records.find(rootOnly);
+    if (first && first.oldValue === doc.documentElement.getAttribute('class')) records = records.filter((rec) => !rootOnly(rec));
+    if (!records.length) return;
     invalidate();
     let rebuilt = false;
     for (const rec of records) {
@@ -621,11 +758,13 @@ export function createBlur(doc, { opts = {}, knownNames = new Set(), selfTerms =
         }
         // A person-marked element's text changed: re-check the nearest one.
         if (t.nodeType === 1 && t.closest) { const p = t.closest(PERSON_FIELDS); if (p) enqueue(p, false); }
+        if (t.nodeType === 1 && classPerson(t)) enqueue(t, false);
       } else if (rec.type === 'characterData') {
         enqueue(t, false);
         if (eff.studioPage && t.parentElement?.nodeName === 'TD') enqueue(t.parentElement, false);
         const p = t.parentElement && t.parentElement.closest(PERSON_FIELDS);
         if (p) enqueue(p, false);
+        if (classPerson(t.parentElement)) enqueue(t.parentElement, false);
       } else if (rec.type === 'attributes') {
         if (rec.attributeName === ATTR) continue;
         enqueue(t, false);
@@ -639,7 +778,7 @@ export function createBlur(doc, { opts = {}, knownNames = new Set(), selfTerms =
     if (pendingOwn()) schedule();
   }
 
-  const WATCH = { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: WATCHED_ATTRS };
+  const WATCH = { childList: true, subtree: true, characterData: true, attributes: true, attributeOldValue: true, attributeFilter: [...WATCHED_ATTRS, 'type', 'src', 'class', 'style', 'data-abx-logo'] };
   const mo = new MutationObserver(onMutations);
   mo.observe(doc, WATCH);
   // A shadow root attached to an element that is already in the document makes no mutation record: it is seen
@@ -647,10 +786,11 @@ export function createBlur(doc, { opts = {}, knownNames = new Set(), selfTerms =
   const onShadow = (root) => { if (root && root.ownerDocument === doc) ensureRoot(root); };
   shadowHooks(win).add(onShadow);
 
-  const sweep = setInterval(() => {
+  function checkFields() {
     if (detached || !doc.documentElement) return;
     for (const scope of scopes()) for (const el of scope.querySelectorAll('input,textarea,select')) checkField(el);
-  }, INPUT_SWEEP_MS);
+  }
+  const sweep = setInterval(checkFields, INPUT_SWEEP_MS);
 
   attachStyles();
   if (doc.documentElement) {
@@ -667,6 +807,12 @@ export function createBlur(doc, { opts = {}, knownNames = new Set(), selfTerms =
       for (const c of children.values()) p += c.pending;
       return p;
     },
+    // how much has been looked at so far: a scan that is slow still moves
+    get scanned() {
+      let n = stats.nodes;
+      for (const c of children.values()) n += c.scanned;
+      return n;
+    },
     get enabled() { return on; },
     get full() { return fullOn; },
     // For renderers that serialise the document instead of painting it: the marked spans of a text node, the
@@ -677,8 +823,10 @@ export function createBlur(doc, { opts = {}, knownNames = new Set(), selfTerms =
       return rs ? rs.map((r) => [r.startOffset, r.endOffset]) : null;
     },
     check(text) { return D.findSensitive(text, eff); },
+    field(el) { if (!detached && el?.matches?.('input,textarea,select')) checkField(el); },
     flush(budget = 50) {
       if (detached) return 0;
+      if (eff.pageBlur) checkFields();
       const until = now() + budget;
       for (;;) {
         if (me.version < group.version) me.rescanText();
@@ -705,6 +853,11 @@ export function createBlur(doc, { opts = {}, knownNames = new Set(), selfTerms =
       for (const c of children.values()) c.setEnabled(on);
     },
     setOptions(o) {
+      if (!!o.pageBlur !== !!options.pageBlur) {
+        const css = BLUR_CSS + (o.pageBlur ? '' : LEGACY_CSS);
+        if (main.sheet) main.sheet.replaceSync(css);
+        else main.el.textContent = css;
+      }
       options = { ...o };
       eff = effOf(options);
       site = siteOf(options);
@@ -753,6 +906,7 @@ export function createBlur(doc, { opts = {}, knownNames = new Set(), selfTerms =
       }
       roots.clear();
       for (const el of doc.querySelectorAll(`[${ATTR}]`)) el.removeAttribute(ATTR);
+      for (const el of doc.querySelectorAll('[data-abx-cover]')) el.removeAttribute('data-abx-cover');
       auto.clear(); manualEls.clear(); ranges.clear(); marks.clear(); queue.clear(); partial.clear(); job = null;
     },
   };

@@ -3,9 +3,10 @@
 // worker exports it by itself: exactly one protected MP4 download and a verified redacted SOP (on-demand delivery:
 // autoExport.sop is done with the SHA-256 of what recording.sop returns). A second worker start (service worker stopped)
 // does not export again, and a recording started without the option exports nothing.
-// regression: a start that never holds a tab ends as no_tabs at two minutes (not as idle at one) and exports nothing;
+// A start that never holds a tab ends as no_tabs at two minutes (not as idle at one) and exports nothing;
 // a one-tab recording nobody acted in is held for 3 s of video.
 // Usage: node tests/e2e/autopilot-export.mjs   (starts its own Xvfb + openbox)
+import { workerURL } from './worker-url.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { cp, mkdtemp, rm, stat } from 'node:fs/promises';
@@ -17,6 +18,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { ffprobe, root } from './export-lib.mjs';
 import { EXTENSION_ID } from '../../extension/agent/protocol.js';
 import { nativeBrowser, poll } from './agent-video-browser.mjs';
+import { holdIn } from './held-tabs.mjs';
 
 if (process.platform === 'win32') process.exit(0);
 const dir = await mkdtemp(path.join(os.tmpdir(), 'ov-autopilot-'));
@@ -37,7 +39,7 @@ try {
   const base = `http://127.0.0.1:${server.address().port}`;
   await cp(process.env.ABX_EXT || path.join(root, 'extension'), extension, { recursive: true });
   ctx = await nativeBrowser(path.join(dir, 'profile'), extension, dir, { allowLoopback: true });
-  await poll(async () => (await ctx.targets()).some((t) => t.url === pageUrl('sw.js')), 'extension service worker');
+  await poll(async () => (await ctx.targets()).some((t) => t.url === workerURL), 'extension service worker');
   let settings = await ctx.page(pageUrl('settings.html#agent'));
   await poll(() => settings.evaluate(() => !!document.querySelector('#agent-on')), 'agent consent toggle');
   await settings.evaluate(() => document.querySelector('label[for="agent-on"]').click());
@@ -55,15 +57,17 @@ try {
     await page.cdp.send('Page.close').catch(() => {});
     return res;
   };
-  // regression (browser regression): a start that never holds a tab, with a one-minute idle stop and both exports
+  // A start that never holds a tab, with a one-minute idle stop and both exports
   // asked for. It runs beside everything below on the real clocks and is read at the end.
   const startBare = await agent(`cmd=start&key=bare&agent=aside&autopilot=${encodeURIComponent(JSON.stringify({ idleMinutes: 1, exportVideo: true, exportSop: true }))}`);
   assert.equal(startBare.ok, true, JSON.stringify(startBare));
   const autopilot = encodeURIComponent(JSON.stringify({ exportVideo: true, exportSop: true }));
-  const startA = await agent(`cmd=start&key=auto-a&agent=aside&scope=tabs&tabIds=${ids.a}&autopilot=${autopilot}`);
+  const startA = await agent(`cmd=start&key=auto-a&agent=aside&autopilot=${autopilot}`);
   assert.equal(startA.ok, true, JSON.stringify(startA));
-  const startB = await agent(`cmd=start&key=plain-b&agent=aside&scope=tabs&tabIds=${ids.b}`);
+  await holdIn(ctx, 'auto-a', ids.a);
+  const startB = await agent(`cmd=start&key=plain-b&agent=aside`);
   assert.equal(startB.ok, true, JSON.stringify(startB));
+  await holdIn(ctx, 'plain-b', ids.b);
   const sid = { a: startA.result.sessionId, b: startB.result.sessionId };
   for (const k of ['a', 'b']) {
     await work[k].activate();
@@ -109,13 +113,14 @@ try {
 
   // a second worker start: stop the service worker (DevTools ServiceWorker.stopAllWorkers), wake it with a message,
   // let its start run resumeAutoExports, and wait past an alarm period
-  const before = await ctx.target(pageUrl('sw.js'));
+  const before = await ctx.target(workerURL);
   await before.evaluate(() => { globalThis.__abxFirstWorker = true; });
+  before.cdp.close();
   await settings.cdp.send('ServiceWorker.enable');
   await settings.cdp.send('ServiceWorker.stopAllWorkers');
   await poll(async () => !(await ctx.targets()).some((t) => t.id === before.id), 'first worker stopped', 15000);
   await poll(() => settings.evaluate(async () => (await chrome.runtime.sendMessage({ cmd: 'agent.consent' }))?.enabled === true), 'restarted service worker');
-  const worker = await ctx.target(pageUrl('sw.js'));
+  const worker = await ctx.target(workerURL);
   assert.equal(await worker.evaluate(() => globalThis.__abxFirstWorker === true), false, 'a new worker instance started');
   await delay(75000);
   assert.equal(ctx.downloadStarts.length, 1, 'no second download after the worker restarted');
@@ -124,13 +129,14 @@ try {
   assert.equal((await record(sid.b)).autoExport, null, 'the plain recording still exported nothing');
   log('worker restart: no second download, records unchanged; plain recording exported nothing');
 
-  // Live pass, 11 Dec: a one-tab recording nobody interacted with could not be exported at all (no tab counted as
+  // Seen live: a one-tab recording nobody interacted with could not be exported at all (no tab counted as
   // acted, so the default cut was empty and the failure blamed Studio). Its captured page is the video.
   const quiet = await ctx.page(base + '/c');
   await poll(() => quiet.evaluate(() => document.readyState === 'complete' && !!document.getElementById('go')), 'quiet page');
   const quietId = await tabId(base + '/c');
-  const startC = await agent(`cmd=start&key=quiet-c&agent=aside&scope=tabs&tabIds=${quietId}&autopilot=${encodeURIComponent(JSON.stringify({ exportVideo: true }))}`);
+  const startC = await agent(`cmd=start&key=quiet-c&agent=aside&autopilot=${encodeURIComponent(JSON.stringify({ exportVideo: true }))}`);
   assert.equal(startC.ok, true, JSON.stringify(startC));
+  await holdIn(ctx, 'quiet-c', quietId);
   await delay(4000);
   const stopC = await agent('cmd=stop&key=quiet-c&agent=aside');
   assert.equal(stopC.ok, true, JSON.stringify(stopC));
@@ -142,13 +148,14 @@ try {
   assert.equal(ffprobe(second.file).nb_frames, c.autoExport.video.frames);
   log(`untouched one-tab recording: video done, ${c.autoExport.video.frames} frames, ${c.autoExport.video.bytes} bytes`);
 
-  // regression: a one-tab recording of 12 s that nobody acted in (the page itself keeps changing, as a live page does).
+  // A one-tab recording of 12 s that nobody acted in (the page itself keeps changing, as a live page does).
   // Idle skipping kept only its first 1.5 s; the lane is now held for 3 s of video, and the other 9 s stay out.
   const read = await ctx.page(base + '/tick');
   await poll(() => read.evaluate(() => document.readyState === 'complete' && !!document.getElementById('go')), 'read page');
   const readId = await tabId(base + '/tick');
-  const startD = await agent(`cmd=start&key=read-d&agent=aside&scope=tabs&tabIds=${readId}&autopilot=${encodeURIComponent(JSON.stringify({ exportVideo: true }))}`);
+  const startD = await agent(`cmd=start&key=read-d&agent=aside&autopilot=${encodeURIComponent(JSON.stringify({ exportVideo: true }))}`);
   assert.equal(startD.ok, true, JSON.stringify(startD));
+  await holdIn(ctx, 'read-d', readId);
   await delay(12000);
   assert.equal((await agent('cmd=stop&key=read-d&agent=aside')).ok, true);
   const d = await poll(async () => { const r = await record(startD.result.sessionId); return ['done', 'failed', 'needs_person', 'skipped'].includes(r?.autoExport?.video?.state) && r; }, 'the read-only recording\'s video', 180000);
@@ -161,7 +168,7 @@ try {
   if (process.env.ABX_KEEP_VIDEO) await cp(third.file, process.env.ABX_KEEP_VIDEO);
   log(`read-only one-tab recording of ${Math.round((d.endedAt - d.startedAt) / 1000)} s: video ${d.autoExport.video.frames} frames, ${d.autoExport.video.timelineDurationMs} ms, ${d.autoExport.video.bytes} bytes`);
 
-  // regression: the start that never held a tab. It ended itself at two minutes for that reason (the one-minute idle
+  // The start that never held a tab. It ended itself at two minutes for that reason (the one-minute idle
   // stop does not run before the first tab), and neither export was made.
   const bare = await poll(async () => { const r = await record(startBare.result.sessionId); return r?.endedAt && r.autoExport && ['sop', 'video'].every((k) => ['done', 'failed', 'needs_person', 'skipped'].includes(r.autoExport[k]?.state)) && r; }, 'the tabless recording to end', 200000);
   const ranMs = bare.endedAt - bare.startedAt;

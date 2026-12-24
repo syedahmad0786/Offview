@@ -1,4 +1,4 @@
-// Stay hidden (regression contract, superseding regression's select-before-render): an agent video export never changes
+// Stay hidden: an agent video export never changes
 // the tab or window the person is looking at. A missing Studio tab opens unselected and renders in the background, a
 // hidden Studio renders in the background, and a visible Studio paints natively. Only when the background renderer
 // cannot deliver does the worker select Studio in its shown window for a native paint (select-and-restore), then the
@@ -14,7 +14,7 @@ const id = 's1000';
 const url = 'viewer.html?session=' + id;
 const rendered = { status: 'done', bytes: 2000, frames: 15, mime: 'video/mp4', delivery: 'viewer-requested',
   omittedScenes: [], omittedDurationMs: 0, timelineDurationMs: 1000 };
-const RESTORE = 'Open the Aside window; export will continue';
+const RESTORE = 'Show the browser window containing Offview Studio; export will continue';
 
 function channel() {
   const list = new Set();

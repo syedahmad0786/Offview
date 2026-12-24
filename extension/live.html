@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="ui/tokens.css">
   <link rel="stylesheet" href="ui/base.css">
   <link rel="stylesheet" href="ui/trace.css">
+  <link rel="stylesheet" href="stage/task-view.css">
   <link rel="stylesheet" href="live.css">
 </head>
 <body>
@@ -33,10 +34,14 @@
         <ol id="chat"></ol>
         <div id="waiting"></div>
       </div>
-      <section id="pages" aria-labelledby="pages-heading" hidden>
-        <h2 id="pages-heading">Recorded tabs</h2>
-        <ul id="tabs"></ul>
+    </section>
+    <section id="pages" class="is-task-view" aria-labelledby="pages-heading" hidden>
+      <section id="at-work" class="tv-card" aria-label="The tab at work" hidden>
+        <div class="tv-cap"><i class="tv-mark" data-mark></i><b class="tv-name" data-agent></b><b data-title></b><span data-host></span><em data-does></em><button type="button" class="tv-follow" hidden>Follow the work</button><small class="tv-tag" data-tag></small></div>
+        <div class="live-pic"><canvas hidden></canvas><p data-why></p></div>
       </section>
+      <h2 id="pages-heading">Tabs</h2>
+      <div id="tabs"></div>
     </section>
     <aside id="trace" aria-label="Trace"></aside>
   </main>

@@ -1,5 +1,5 @@
-// Which surface an agent video uses, decided by the browser and not by the Studio page (the Windows/Aside findings in
-// regression). Aside reports a Studio document as visible, and even gives it animation frames, while its tab is not on
+// Which surface an agent video uses, decided by the browser and not by the Studio page (found on Windows in Aside).
+// Aside reports a Studio document as visible, and even gives it animation frames, while its tab is not on
 // screen; a page-side test alone then picks native paint and the export fails. Each case is its own regression test:
 //   inactive         Studio for the recording is open but not the selected tab of the focused window
 //   minimized        Studio for the recording is the selected tab of a minimized window
@@ -12,6 +12,7 @@
 // picker opens. The native cases also prove the failed native paint fell through to the background renderer.
 //   node tests/e2e/agent-video-surface.mjs                 all cases
 //   ABX_VIDEO_SURFACE_CASE=inactive node tests/e2e/...      one case
+import { workerURL } from './worker-url.mjs';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
@@ -78,7 +79,7 @@ async function scenario(name) {
       };
     });
     ctx = await nativeBrowser(profile, extension, dir);
-    await poll(async () => (await ctx.targets()).some(t => t.url === pageUrl('sw.js')), 'extension service worker');
+    await poll(async () => (await ctx.targets()).some(t => t.url === workerURL), 'extension service worker');
     const settings = await ctx.page(pageUrl('settings.html#agent'));
     await wait(settings, () => !!document.querySelector('#agent-on'), 'agent consent toggle');
     await settings.evaluate(async ([dump, other]) => {

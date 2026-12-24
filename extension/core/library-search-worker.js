@@ -7,7 +7,7 @@ let current, running = false;
 async function search({ request, words, settings }) {
   const db = await openDB();
   try {
-    const list = (await listSessions(db, { icons: false })).filter(s => s.endedAt && !s.discardedAt);
+    const list = (await listSessions(db, { icons: false })).filter(s => (s.endedAt || s.sealedAt) && !s.discardedAt);
     const ids = new Set(list.map(s => s.id));
     for (const id of cache.keys()) if (!ids.has(id)) cache.delete(id);
     const groups = [];
@@ -31,14 +31,15 @@ async function search({ request, words, settings }) {
         if (!entry) { unavailable++; continue; }
         try {
           const hit = await findRecording(db, s, entry, words);
-          if (hit) groups.push({ ...hit, startedAt: s.startedAt, endedAt: s.endedAt });
+          if (hit) groups.push({ ...hit, startedAt: s.startedAt, endedAt: s.endedAt, activity: entry.activity });
         } catch { unavailable++; }
+        const remaining = list.length - i - j - 1;
+        if (performance.now() > next && remaining) {
+          postMessage({ request, groups: groups.splice(0), remaining });
+          next = performance.now() + 180;
+        }
       }
       i += batch.length;
-      if (performance.now() > next && i < list.length) {
-        postMessage({ request, groups: groups.splice(0), remaining: list.length - i });
-        next = performance.now() + 180;
-      }
     }
     postMessage({ request, groups, unavailable, remaining: 0 });
   } finally { db.close(); }

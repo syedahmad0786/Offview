@@ -19,11 +19,12 @@ Object.assign(process.env, {
   OFFVIEW_ASIDE_DB: path.join(tmp, 'bayside.sqlite'), CODEX_HOME: path.join(tmp, '.codex'), CLAUDE_CONFIG_DIR: path.join(tmp, '.claude'),
 });
 const db = new DatabaseSync(process.env.OFFVIEW_ASIDE_DB);
-db.exec('CREATE TABLE bayside_events(session TEXT, seq INTEGER, at INTEGER, kind TEXT, body TEXT, PRIMARY KEY(session,seq))');
+db.exec('PRAGMA journal_mode=WAL; CREATE TABLE bayside_events(session TEXT, seq INTEGER, at INTEGER, kind TEXT, body TEXT, PRIMARY KEY(session,seq))');
 const rig = await createRig();
 const url = p => new URL('/' + p, rig.worker.url()).href;
 const actor = 'trainTask';
 const scale = 5;
+const names = ['Fare check', 'Seat check'];
 
 async function run(kind, verb) {
   if (kind === 'aside') {
@@ -89,7 +90,10 @@ try {
     await page.setViewportSize({ width: 1440, height: 900 });
     if (kind === 'aside') asideLog(from);
     else {
-      await helperLogs(process.env, kind, start, undefined, scale);
+      await helperLogs(process.env, kind, start, (main, children) => names.forEach((name, i) => {
+        if (kind === 'claude') main.find(m => m.message.content[0]?.id === spawn[i]).message.content[0].input.description = name;
+        else children[i][0].payload.source.subagent.thread_spawn.agent_nickname = name;
+      }), scale);
       await page.goto(url(`live.html?session=${sessionId}`));
       await page.getByText(/fare still needs checking/).first().waitFor({ timeout: 15000 });
       assert.doesNotMatch(await page.innerText('body'), /fare table|seats\.csv|reservations|prices\.csv/);
@@ -114,13 +118,15 @@ try {
     const saved = url(`viewer.html?session=${sessionId}`);
     if (kind === 'aside') await page.goto(saved);
     else await page.waitForURL(saved);
+    if (kind !== 'aside') assert.deepEqual(await page.evaluate(() => window.__abx.model.agents.map(a => [a.id, a.parentId, a.kind, a.title])),
+      [[1, null, kind, undefined], [2, 1, kind, names[0]], [3, 1, kind, names[1]]]);
     await page.click('#insTabTrace');
     const panel = page.locator('#insTrace');
     const shot = name => page.screenshot({ path: path.join(out, `${kind}-${name}.png`) });
     const filter = panel.locator('[data-agent-filter]');
     const at = () => page.evaluate(() => window.__abx.T - window.__abx.model.start);
     await filter.waitFor();
-    assert.deepEqual(await page.locator('.tl-lab.chat-row').allTextContents(), ['Main agent', 'Helper 1', 'Helper 2']);
+    assert.deepEqual(await page.locator('.tl-lab.chat-row').allTextContents(), ['Main agent', 'Subagent 1', 'Subagent 2']);
     await panel.locator('[data-agent="3"]').click();
     assert.equal(await at(), 370 * scale);
     assert.equal(await filter.inputValue(), '3');
@@ -157,7 +163,7 @@ try {
     await page.locator('.cv-m .cv-t').last().click();
     assert.equal(await at(), 1260 * scale);
     await page.locator('.aside-page').getByText(/fare still needs checking/).waitFor();
-    assert.match(await page.innerText('.aside-page'), /Helper 1[\s\S]*Helper 2[\s\S]*Main agent/);
+    assert.match(await page.innerText('.aside-page'), /Subagent 1[\s\S]*Subagent 2[\s\S]*Main agent/);
     await shot('map');
     await page.setViewportSize({ width: 1280, height: 800 });
     assert.ok(await page.evaluate(() => ['#insTrace', '.tr-body', '.tl-body', '#conv'].every(k => {

@@ -124,10 +124,11 @@ try {
   const cli = JSON.parse(node(['agent/offview.mjs', 'skill', 'sky-trace']));
   assert.equal(cli.folder, sky.folder);
   console.log('Sky Atlas: one Studio click with Agent control off, CLI exported identical folder.', cli.name, cli.steps, 'steps');
-  const allow = ctx.waitForEvent('page', { predicate: p => p.url() === url('aside-permission.html?agent=codex') });
-  const start = mcp('start');
-  await (await allow).click('#allow');
+  const allow = await ctx.newPage();
+  await allow.goto(url('aside-permission.html?agent=codex'));
+  await allow.click('#allow');
   await poll(() => settings.evaluate(async () => (await chrome.runtime.sendMessage({ cmd: 'agent.consent' })).codexChat === true), 'Codex permission');
+  const start = mcp('start');
   await writeLog(env, 'codex', codingLog(start));
   await delay(550);
   mcp('stop');

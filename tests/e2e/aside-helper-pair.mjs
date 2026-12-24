@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { access, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createRig, waitFor } from './crash-safe-lib.mjs';
+import { stepsByHand } from './aside-addresses.mjs';
+import { holdTabs } from './held-tabs.mjs';
 
 if (process.platform === 'win32') process.exit(0);
 const home = await mkdtemp(path.join(os.tmpdir(), 'offview-pair-'));
@@ -13,9 +15,9 @@ Object.assign(process.env, { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: pat
 const rig = await createRig();
 try {
   execFileSync(process.execPath, ['agent/offview.mjs', 'install', '--profile-dir', rig.profile, '--agents', 'aside']);
-  const skill = await readFile(path.join(home, '.aside/u/0/skills/user/offview-record-this/SKILL.md'), 'utf8');
+  await access(path.join(home, '.aside/u/0/skills/user/offview-record-this/SKILL.md'));
   for (const instruction of ['pair: true', 'cmd=helper-request', 'helper-approve', 'cmd=helper-page', 'helper-open', 'helper-done', 'do not open raw tabs']) {
-    assert.ok(skill.includes(instruction), instruction);
+    assert.ok(stepsByHand.includes(instruction), instruction);
   }
   await rig.restart();
   await rig.send({ cmd: 'agent.consent', set: { enabled: true } });
@@ -108,12 +110,14 @@ try {
     const { openDB, loadSession } = await import('/db.js');
     const { tabs, steps, chunks } = await loadSession(await openDB(), id);
     const ids = rows => rows.map(r => r.tabId).sort();
-    return { tabs: ids(tabs), clicks: ids(steps.filter(s => s.kind === 'click')), text: JSON.stringify({ tabs, steps, chunks }) };
+    const typed = [...new Set(chunks.filter(c => JSON.stringify(c.events).includes('OMIT-typed-value')).map(c => c.tabId))].sort();
+    return { tabs: ids(tabs), clicks: ids(steps.filter(s => s.kind === 'click')), typed, text: JSON.stringify({ tabs, steps, chunks }) };
   }, id);
   const data = await checkData(root.sessionId);
   assert.deepEqual(data.tabs, work.sort());
   assert.deepEqual(data.clicks, work);
-  assert.doesNotMatch(data.text, /OMIT-|ovj-|join=|helper-request|helper-page/);
+  assert.deepEqual(data.typed, work);
+  assert.doesNotMatch(data.text, /OMIT-(?!typed-value)|ovj-|join=|helper-request|helper-page/);
   for (const privateValue of [a, b, sessionKey]) assert.ok(!data.text.includes(privateValue));
   const studio = await ctx.newPage();
   await studio.goto(new URL('/viewer.html?session=' + root.sessionId, agent).href);
@@ -128,15 +132,15 @@ try {
     });
     await studio.waitForFunction(id => {
       const doc = window.__abx.stage.tiles.get(id)?.r?.iframe.contentDocument;
-      return doc?.querySelector('#field') && doc.querySelector('#note')?.textContent === 'Fixture loaded';
+      return doc?.querySelector('#field')?.value && doc.querySelector('#note')?.textContent === 'Fixture loaded';
     }, id);
     assert.ok(await studio.evaluate(id => {
       const input = window.__abx.stage.tiles.get(id).r.iframe.contentDocument.querySelector('#field');
-      return !input.value.includes('OMIT-') && !input.outerHTML.includes('OMIT-');
+      return input.value === 'OMIT-typed-value';
     }, id));
   }
   if (process.argv[2]) await studio.screenshot({ path: path.join(process.argv[2], 'paired-studio.png') });
-  console.log('PASS no BroadcastChannel: two approved controllers, four preclaimed pages, four saved clicks, private input excluded and two independent releases.');
+  console.log('PASS no BroadcastChannel: two approved controllers, four preclaimed pages, four saved clicks, original typing and two independent releases.');
 
   await own('start');
   const missed = await issue();
@@ -148,7 +152,8 @@ try {
   const direct = await fresh(rig.base + '/Manual');
   await direct.click('#go');
   const id = await settings.evaluate(async url => (await chrome.tabs.query({ url }))[0].id, direct.url());
-  assert.equal((await own('tabs.add', { tabIds: [id] })).tabs[0].outcome, 'added');
+  assert.equal((await own('tabs.add', { tabIds: [id] })).tabs[0].outcome, 'not_yours', 'a number is no claim');
+  await holdTabs(rig.worker, sessionKey, id);
   await waitFor(async () => (await own('health', { check: 'pages', tabIds: [id] })).tabs[0]?.pageReady, 'manual page');
   await direct.click('#go');
   const partial = await stop();

@@ -104,7 +104,7 @@ export function installAIEdit(dialog, session, refresh) {
     bridge.hidden = !job || connection === 'connected';
     bridge.textContent = connection === 'connecting' ? 'Connecting to the local bridge…' :
       connection === 'busy' ? 'Another browser holds the bridge. Close it or use a browser agent on the Offview agent page.' :
-      'Not connected. For MCP or the CLI, run node agent/install.mjs in the Offview folder, reload Offview and copy a new prompt. A browser agent can use the agent page without the bridge.';
+      'Not connected. For MCP or the CLI, run node agent/offview.mjs install in the Offview folder, reload Offview and copy a new prompt. A browser agent can use the agent page without the bridge.';
   }
   toggle.onclick = () => { status.textContent = ''; expand(form.hidden); };
   $('aiCancel').onclick = () => expand(false);

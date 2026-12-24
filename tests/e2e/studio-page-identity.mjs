@@ -31,6 +31,7 @@ const ctx = await chromium.launchPersistentContext('', { channel: 'chromium', vi
 try {
   const worker = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
   const page = await ctx.newPage();
+  await page.addInitScript(() => { window.__abxExportInStudio = true; });
   const origin = new URL('/', worker.url()).href;
   await page.goto(origin + 'library.html');
   const id = await page.evaluate(async data => {
@@ -52,11 +53,14 @@ try {
     const get = sel => document.querySelector(sel);
     const frame = get('.tile.is-main iframe');
     return [get('.st-head .nm').innerText, get('.st-head .url').innerText,
-      frame.checkVisibility({ visibilityProperty: true }) ? frame.contentDocument.querySelector('h1')?.innerText : null];
+      frame.checkVisibility({ visibilityProperty: true }) ? frame.contentDocument.querySelector('h1')?.innerText : null,
+      get('.tile.is-main .tile-veil.show')?.innerText];
   }
-  const venus = ['atlas.example', 'atlas.example/venus', 'Venus'];
-  const gap = ['Page not shown', '', null];
-  const mars = ['summit.test', 'summit.test/report', 'Mars'];
+  const venus = ['atlas.example', 'atlas.example/venus', 'Venus', undefined];
+  // while the next page has no picture yet the stage says which one is coming; an excluded page is never named
+  const gap = ['summit.test', '', null, 'Loading summit.test…'];
+  const hidden = ['Page not shown', '', null, 'No recorded page at this moment'];
+  const mars = ['summit.test', 'summit.test/report', 'Mars', undefined];
   for (const [ms, expected] of [[4000, venus], [4726, gap], [ready, mars], [ready - 1, gap], [4100, venus]]) {
     await open(ms);
     assert.deepEqual(await page.evaluate(visible, ms), expected, `Studio at ${ms}`);
@@ -66,23 +70,36 @@ try {
   await page.click('#play');
   assert.deepEqual(await playback, [gap, mars], 'playing across the navigation');
   await page.click('#play');
-  const t = await startExport(page, { kind: 'video', cut: 'full', camera: false, captions: true, fps: 15 });
-  const { file, info } = await finishExport(page, tmp, t, { timeoutMs: 90000 });
-  assert.equal(info?.status, 'done');
-  const rgb = execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-vf', 'crop=20:20:900:800,scale=1:1,format=rgb24', '-f', 'rawvideo', '-']);
-  assert.equal(rgb.length, info.frames * 3);
-  for (let i = 0; i < info.frames; i++) {
-    const [, g, b] = rgb.subarray(i * 3);
-    const source = b - g > 60 ? 'Venus' : g - b > 40 ? 'Mars' : null;
-    const ms = i * 1000 / 15;
-    assert.equal(source, ms < commit ? 'Venus' : ms < ready ? null : 'Mars', `MP4 frame ${i}`);
+  // Which page each picture of the exported video shows, by the colour both pages have there; null is neither.
+  const exported = async () => {
+    const t = await startExport(page, { kind: 'video', cut: 'full', camera: false, captions: true, fps: 15 });
+    const { file, info } = await finishExport(page, tmp, t, { timeoutMs: 90000 });
+    assert.equal(info?.status, 'done', info?.message);
+    const rgb = execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-vf', 'crop=20:20:900:800,scale=1:1,format=rgb24', '-f', 'rawvideo', '-']);
+    assert.equal(rgb.length, info.frames * 3);
+    return Array.from({ length: info.frames }, (_, i) => {
+      const [, g, b] = rgb.subarray(i * 3);
+      return b - g > 60 ? 'Venus' : g - b > 40 ? 'Mars' : null;
+    });
+  };
+  const matches = (seen, expected, what) => seen.forEach((source, i) => assert.equal(source, expected(i * 1000 / 15), `${what}: MP4 frame ${i}`));
+  // over a short page change the last picture stays until the next page is there
+  const frames = await exported();
+  matches(frames, ms => ms < ready ? 'Venus' : 'Mars', 'page change');
+  // but no picture of an excluded page is shown or held, whichever side of the page change it is on
+  for (const [site, expected] of [['atlas.example', ms => ms < ready ? null : 'Mars'], ['summit.test', ms => ms < commit ? 'Venus' : null]]) {
+    await page.evaluate(site => chrome.storage.local.set({ abxSettings: { exclusions: [site] } }), site);
+    await open(site === 'atlas.example' ? 5800 : 4000);
+    matches(await exported(), expected, site + ' excluded');
   }
   await page.evaluate(() => chrome.storage.local.set({ abxSettings: { exclusions: ['summit.test'] } }));
   await open(5800);
-  assert.deepEqual(await page.evaluate(visible), gap, 'excluded destination');
+  assert.deepEqual(await page.evaluate(visible), hidden, 'excluded destination');
+  await open(4726);
+  assert.deepEqual(await page.evaluate(visible), hidden, 'excluded destination while it loaded');
   await open(4000);
   assert.deepEqual(await page.evaluate(visible), venus, 'earlier public document');
-  console.log('Studio seeks, playback and', info.frames, 'MP4 frames matched the committed page and loading gap.');
+  console.log('Studio seeks, playback and', frames.length, 'MP4 frames matched the committed page and the page change; an excluded site is in no picture of the video, on either side of it.');
 } finally {
   await ctx.close();
   await rm(tmp, { recursive: true, force: true });

@@ -1,8 +1,8 @@
 // The person's agent-control consent: { enabled, allowRaw, allowLoosen, allowExport }. Everything is off while Agent
 // control is off; once it is on, "Agents can export" (allowExport) defaults to on and the other two to off.
 // Kept in a file in the extension's Origin Private File System (settings-v1/consent.abx), not chrome.storage.local:
-// content scripts run in the web page's origin and can reach neither the extension's files nor its IndexedDB, while
-// chrome.storage.local is writable from content scripts. The file, unlike IndexedDB, is not deleted when Chromium
+// content scripts run in the web page's origin and can reach neither the extension's files nor its IndexedDB.
+// The file, unlike IndexedDB, is not deleted when Chromium
 // throws away a damaged IndexedDB store after an unclean shutdown (safe/store.js), so the person's switches are not
 // lost with it. It is one checksummed record: a file that is missing or does not read back whole means everything
 // off. An earlier build kept the record in IndexedDB (database abxAgent); it is moved here once and removed there.
@@ -36,7 +36,7 @@ function open() {
   if (!dbp) dbp = new Promise((res, rej) => {
     const r = indexedDB.open(DB, 1);
     r.onupgradeneeded = () => r.result.createObjectStore('kv');
-    r.onsuccess = () => res(r.result);
+    r.onsuccess = () => { r.result.onclose = () => { dbp = null; }; res(r.result); };
     r.onerror = () => { dbp = null; rej(r.error); };
   });
   return dbp;
@@ -70,12 +70,13 @@ export function mergeConsent(stored, patch = {}) {
     if (allow !== undefined) coding[key] = allow;
     if (allow && (patch[key] === true || cur[version] === CODING_VERSION)) coding[version] = CODING_VERSION;
   }
-  const screen = kept('windowVideo', 'windowVideo');
+  const screen = kept('windowVideo', 'windowVideo'), tabs = kept('tabVideo', 'tabVideo');
   return { enabled, allowRaw: pick('allowRaw'), allowLoosen: pick('allowLoosen'), ...(choice === undefined ? {} : { exportChoice: choice }),
     ...(aside === undefined ? {} : { asideChat: aside }),
     ...coding,
     ...(aside && (patch.asideChat === true || cur.asideDetail === true) ? { asideDetail: true } : {}),
     ...(screen === undefined ? {} : { windowVideo: screen }),
+    ...(tabs === undefined ? {} : { tabVideo: tabs }),
     autoExportVideo: keep('autoExportVideo'), autoExportSop: keep('autoExportSop'), autoStopMinutes: stop,
     ...(frames === undefined ? {} : { framesChoice: frames }), ...(edit === undefined ? {} : { editChoice: edit }) };
 }
@@ -131,12 +132,43 @@ async function readStored(inTurn = false) {
   return inTurn ? move() : queued(move);
 }
 
+// ---------- browsers Offview opened for an agent ----------
+// The one question at install (agent/permission.mjs) covers recording, the launching agent's chat log and local
+// exports, in these browsers only. The keeper passes the yes over its private debugging pipe at every launch
+// (sw-agent.js connectKeeper) and it is held for this browser session only: without it such a browser allows nothing,
+// whatever its consent file says. Unredacted text, looser privacy settings and window video
+// are not part of it, and a person who turns a switch off in such a browser's Settings is still obeyed.
+const PERMISSION = 'offviewAgentPermission';
+const PROFILE = 'offviewManagedProfile';
+const PERMITTED = Object.freeze({ enabled: true, claudeChat: true, claudeChatVersion: CODING_VERSION, codexChat: true, codexChatVersion: CODING_VERSION });
+const flag = async (area, key) => (await globalThis.chrome?.storage?.[area]?.get?.(key))?.[key] === true;
+export const agentBrowser = () => flag('session', PERMISSION);
+
+// Takes this browser profile as one Offview made. It must carry the mark an earlier launch left, or have nothing in
+// it yet: a profile somebody has used Offview in is a person's, and is refused.
+export async function takeProfile({ permitted, used }) {
+  if (!await flag('local', PROFILE)) {
+    if (await used() || await hasRecord()) throw new Error('This browser profile was not made by Offview. The permission given at install does not cover it.');
+    await chrome.storage.local.set({ [PROFILE]: true });
+  }
+  await chrome.storage.session.set({ [PERMISSION]: permitted === true });
+}
+async function hasRecord() {
+  if (available() && await readFile() !== 'none') return true;
+  return !!await readOld().catch(() => null);
+}
+async function inForce(inTurn) {
+  const stored = await readStored(inTurn);
+  if (!await flag('local', PROFILE)) return stored;
+  return await agentBrowser() ? { ...PERMITTED, ...stored } : { ...stored, enabled: false };
+}
+
 export async function getConsent() {
-  return cleanConsent(await readStored());
+  return cleanConsent(await inForce());
 }
 
 export async function getMediaConsent() {
-  return mediaConsent(await readStored());
+  return mediaConsent(await inForce());
 }
 
 export async function asideConsent() {
@@ -153,7 +185,14 @@ export function codingChoice(stored, kind) {
 }
 
 export async function codingConsent(kind) {
-  return codingChoice(await readStored(), kind);
+  return codingChoice(await inForce(), kind);
+}
+
+// Real video of the tabs an agent's recording owns, in this browser (screen/tab-pictures.js).
+// null: the person has not been asked yet, or has not answered.
+export async function tabVideoConsent() {
+  const { tabVideo } = await readStored() || {};
+  return typeof tabVideo === 'boolean' ? tabVideo : null;
 }
 
 export async function windowConsent() {
@@ -162,7 +201,7 @@ export async function windowConsent() {
 
 export function setConsent(patch) {
   return queued(async () => {
-    const next = mergeConsent(await readStored(true), patch || {});
+    const next = mergeConsent(await inForce(true), patch || {});
     if (available()) await writeFile(next); else await writeOld(next);
     return cleanConsent(next);
   });

@@ -128,10 +128,10 @@ async function roundTrip(lines) {
     assert.equal(hello.listening, true);
     assert.equal(hello.setup?.codex, lines.find((line) => line.startsWith('Codex:')).replace(/^Codex:\s+/, ''));
     assert.equal(hello.setup?.claude, lines.find((line) => line.startsWith('Claude Code:')).replace(/^Claude Code:\s+/, ''));
-    // regression: the pipe's own access list, read on a real Windows host while it listens (what doctor reports)
+    // The pipe's own access list, read on a real Windows host while it listens (what doctor reports)
     const pipe = pipeAccess(readAcl(endpoint(dir), shellExec), currentUserSid(shellExec));
     console.log(`PowerShell ${reportedVersion}: named pipe access ${pipe.state}: ${pipe.detail}`);
-    // regression: by the time the host says hello its pipe is the user's alone and network logons are denied
+    // By the time the host says hello its pipe is the user's alone and network logons are denied
     assert.equal(pipe.state, 'verified', pipe.detail + ' | read: ' + JSON.stringify(ps(dumpScript(endpoint(dir)))));
     assert.ok(pipeIsPrivate(readAcl(endpoint(dir), shellExec), currentUserSid(shellExec)));
     const expected = { fixture: 'Windows → stdio' };
@@ -183,7 +183,7 @@ async function roundTrip(lines) {
   console.log('Direct GUI-subsystem launchers completed native, CLI, and MCP stdio round-trips over the isolated named pipe');
 }
 
-// ---------- regression: who can open the bridge's pipe ----------
+// ---------- Who can open the bridge's pipe ----------
 // This process is the job's account: an elevated administrator on the hosted runner. The standard-user process
 // (windows-pipe-other-user.mjs) is a temporary local account that is not an administrator, at medium integrity.
 function startHost(command = launcher, args = [origin, '--parent-window=0'], options = { env }) {

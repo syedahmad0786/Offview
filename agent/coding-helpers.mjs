@@ -1,7 +1,8 @@
 import path from 'node:path';
-import { lstat, readFile } from 'node:fs/promises';
+import { lstat, readdir, readFile } from 'node:fs/promises';
 import { MAX_BODY } from './aside-record.mjs';
 import { parse } from './aside-chat.mjs';
+import { shortLine } from './task-text.mjs';
 
 const tools = {
   claude: new Set(['Agent', 'Task']),
@@ -15,11 +16,11 @@ export function launches(kind, parent, rows, events, from, to) {
     if (!e.id) continue;
     calls.set(e.id, !calls.has(e.id) && e.trace?.call && tools[kind].has(e.trace.tool) && e.at >= from && e.at <= to ? e : null);
   }
-  const record = (id, child, row) => {
+  const record = (id, child, row, name) => {
     const call = calls.get(id), at = Date.parse(row.timestamp);
     if (!call || !(at >= call.at && at <= to)) return;
     if (!child || receipts.has(id)) receipts.set(id, null);
-    else receipts.set(id, { call, child });
+    else receipts.set(id, { call, child, ...(typeof name === 'string' && { name }) });
   };
   for (const row of rows) {
     if (kind === 'claude') {
@@ -31,9 +32,9 @@ export function launches(kind, parent, rows, events, from, to) {
         const success = results.length === 1 && (result.is_error == null || result.is_error === false) && row.toolDenialKind == null &&
           (row.sourceToolUseID == null || row.sourceToolUseID === id) &&
           (row.sourceToolAssistantUUID == null || row.sourceToolAssistantUUID === calls.get(id).uuid) &&
-          ['completed', 'async_launched'].includes(receipt?.status) &&
+          ['completed', 'async_launched', 'teammate_spawned'].includes(receipt?.status) &&
           typeof receipt.agentId === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(receipt.agentId);
-        record(id, success && receipt.agentId, row);
+        record(id, success && receipt.agentId, row, receipt?.name);
       }
     } else {
       const p = row.payload, item = row.type === 'event_msg' && p?.type === 'item_completed' && p.item;
@@ -56,7 +57,21 @@ export function launches(kind, parent, rows, events, from, to) {
   return [...children.values()].filter(Boolean).sort((a, b) => a.call.at - b.call.at);
 }
 
-export async function claudeChild(root, { child, call }, reserve) {
+// The helpers of a Claude Code session that wrote since then: [{ child, call }], call: the id of the call that launched it.
+export async function claudeChildren(root, since) {
+  const dir = path.join(path.dirname(root.file), root.id, 'subagents'), out = [];
+  for (const name of await readdir(dir).catch(() => [])) {
+    const child = /^agent-([a-zA-Z0-9_-]{1,64})\.jsonl$/.exec(name)?.[1], file = path.join(dir, name);
+    const info = child && await lstat(file);
+    if (!info?.isFile() || info.mtimeMs < since) continue;
+    const meta = await readFile(file.replace(/\.jsonl$/, '.meta.json'), 'utf8').catch(() => '');
+    out.push({ child, file, size: info.size, call: meta.length <= MAX_BODY && parse(meta)?.toolUseId });
+  }
+  return out;
+}
+
+// launch: the call that launched it, where call is a later message to it (agent/coding-team.mjs)
+export async function claudeChild(root, { child, call, launch, name }, reserve) {
   const dir = path.join(path.dirname(root.file), root.id, 'subagents');
   const prefix = path.join(dir, `agent-${child}`);
   const file = prefix + '.jsonl';
@@ -65,10 +80,15 @@ export async function claudeChild(root, { child, call }, reserve) {
   const info = await lstat(meta).catch(e => { if (e.code !== 'ENOENT') throw e; });
   if (info) {
     if (!info.isFile() || info.size > MAX_BODY || !reserve(info.size)) return;
-    if (parse(await readFile(meta, 'utf8'))?.toolUseId !== call.id) return;
+    const told = parse(await readFile(meta, 'utf8'));
+    // a teammate's log does not say which call launched it, only its name; the answer to that call names the log
+    if (told?.taskKind === 'in_process_teammate' && told.toolUseId === undefined ? told.name !== name : told?.toolUseId !== (launch ?? call.id)) return;
   }
   return { file, id: root.id, agent: child };
 }
+
+// The name the program itself shows for a helper: Claude Code's short description of its task, the nickname Codex gave it.
+export const helperName = (kind, call, rows) => kind === 'claude' ? call.title : shortLine(rows[0]?.payload?.source?.subagent?.thread_spawn?.agent_nickname);
 
 export function codexChild(rows, id, parent) {
   const meta = rows[0]?.type === 'session_meta' && rows[0].payload;

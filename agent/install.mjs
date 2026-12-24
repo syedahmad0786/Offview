@@ -18,6 +18,7 @@ import { regPath, registry, restrictToUser } from './winacl.mjs';
 import { installWindowsLaunchers, windowsLaunchers } from './windows-launcher.mjs';
 import { installCapture } from './windows-capture.mjs';
 import { mcpSetup } from './mcp-setup.mjs';
+import { inspect } from './install-registry.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -81,10 +82,14 @@ export function launcherText({ node, host, dir, customDir }) {
   return '#!/bin/sh\n' + (customDir ? 'OFFVIEW_AGENT_DIR=' + q(dir) + '; export OFFVIEW_AGENT_DIR\n' : '') + 'exec ' + q(node) + ' ' + q(host) + ' "$@"\n';
 }
 
-function reg(args, dry, log) {
+function reg(args, dry, log, run = registry) {
   log('  "' + regPath() + '" ' + args.map((a) => (/\s/.test(a) ? '"' + a + '"' : a)).join(' '));
   if (dry) return '';
-  return registry(args);
+  return run(args);
+}
+
+function manifestLauncher(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')).path; } catch { return undefined; }
 }
 
 export const powerShellCommand = (node, script) => {
@@ -119,9 +124,8 @@ export function install(o) {
       : browsers.map(browser => ({ browser, dir: locations[browser] }));
     for (const { browser, dir } of dirs) {
       const file = path.join(dir, HOST_NAME + '.json');
-      if (process.platform === 'darwin' && fs.existsSync(file)) {
-        let current;
-        try { current = JSON.parse(fs.readFileSync(file, 'utf8')).path; } catch {}
+      if (fs.existsSync(file)) {
+        const current = manifestLauncher(file);
         if (current !== launcher) {
           if (!o.uninstall) throw new Error('Existing registration uses another bridge. Check ' + file + ' or select a different browser with --browsers.');
           log('  Keeping existing registration: ' + file);
@@ -132,24 +136,27 @@ export function install(o) {
       targets.push({ browser, file });
     }
   }
+  const run = o.registry || registry;
+  const registration = key => (o.inspect || inspect)(key).value;
+  const owns = value => typeof value === 'string' && path.win32.isAbsolute(value) && !path.win32.relative(value, manifestPath);
+  if (IS_WIN) for (const b of browsers) {
+    const key = WIN_KEYS[b] + '\\' + HOST_NAME;
+    const current = registration(key);
+    if (current === null) { if (o.uninstall) log('  (not registered for ' + b + ')'); recorded.delete(key); continue; }
+    if (owns(current)) { targets.push({ browser: b, key }); continue; }
+    if (!o.uninstall) throw new Error('Existing registration uses another bridge: ' + key + '. Check it or select a different browser with --browsers.');
+    log('  Keeping existing registration: ' + key);
+    recorded.delete(key);
+  }
   if (o.uninstall) {
     log('Removing the Offview agent bridge');
-    if (IS_WIN) for (const b of browsers) {
-      const key = WIN_KEYS[b] + '\\' + HOST_NAME;
-      try { reg(['delete', key, '/f'], o.dryRun, log); } catch (e) {
-        if (e.status !== 1) throw e;
-        let registered = false;
-        try { reg(['query', key, '/ve'], false, log); registered = true; } catch (queryError) {
-          if (queryError.status !== 1) throw queryError;
-        }
-        if (registered) throw e;
-        log('  (not registered for ' + b + ')');
-      }
+    if (IS_WIN) for (const { key } of targets) {
+      if (owns(registration(key))) reg(['delete', key, '/ve', '/f'], o.dryRun, log, run);
       recorded.delete(key);
     }
     else {
       for (const { file } of targets) {
-        if (fs.existsSync(file)) { log('  rm ' + file); if (!o.dryRun) fs.unlinkSync(file); }
+        if (manifestLauncher(file) === launcher) { log('  rm ' + file); if (!o.dryRun) fs.unlinkSync(file); }
         recorded.delete(file);
       }
     }
@@ -189,11 +196,22 @@ export function install(o) {
   log('  endpoint  ' + endpoint(dir));
   log('  allows    ' + manifest.allowed_origins.join(' '));
   if (IS_WIN) {
-    for (const b of browsers) { reg(['add', WIN_KEYS[b] + '\\' + HOST_NAME, '/ve', '/t', 'REG_SZ', '/d', manifestPath, '/f'], o.dryRun, log); targets.push({ browser: b, key: WIN_KEYS[b] + '\\' + HOST_NAME }); }
+    for (const b of browsers) {
+      const key = WIN_KEYS[b] + '\\' + HOST_NAME;
+      const current = registration(key);
+      if (current === null) reg(['add', key, '/ve', '/t', 'REG_SZ', '/d', manifestPath, '/f'], o.dryRun, log, run);
+      else if (!owns(current)) throw new Error('Registration changed since install: ' + key);
+      if (!targets.some((t) => t.key === key)) targets.push({ browser: b, key });
+    }
   } else {
     for (const { file } of targets) {
       log('  manifest  ' + file);
-      if (!o.dryRun) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(manifest, null, 2) + '\n'); }
+      if (!o.dryRun) {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        const existing = fs.lstatSync(file, { throwIfNoEntry: false });
+        if (existing && (!existing.isFile() || manifestLauncher(file) !== launcher)) throw new Error('Registration changed since install: ' + file);
+        fs.writeFileSync(file, JSON.stringify(manifest, null, 2) + '\n', { flag: existing ? 'w' : 'wx' });
+      }
     }
   }
   for (const t of targets) recorded.set(targetId(t), t);

@@ -5,6 +5,7 @@ import http from 'node:http';
 import { setTimeout as wait } from 'node:timers/promises';
 import { mediaBrowser } from './agent-media-lib.mjs';
 import { poll } from './agent-video-browser.mjs';
+import { cliHeld } from './held-tabs.mjs';
 
 if (process.platform === 'win32') process.exit(0);
 const server = http.createServer((req, res) => {
@@ -27,7 +28,7 @@ try {
     await poll(() => page.evaluate(h => innerHeight === h && !!document.querySelector('button'), height), 'catalog viewport');
     const id = await b.settings.evaluate(async u => (await chrome.tabs.query({})).find(t => t.url === u).id, url);
     const cli = (...args) => b.cli('--session-key', 'catalog-' + path, ...args);
-    assert.equal((await cli('start', '--tabs', String(id))).recording, true);
+    assert.equal((await cliHeld(b, 'catalog-' + path, cli, id)).recording, true);
     await wait(950);
     await page.evaluate(() => document.querySelector('button').click());
     await wait(950);

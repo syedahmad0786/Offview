@@ -1,4 +1,4 @@
-// regression: a name right beside an email or phone is blurred with it; the numbers blur hides are exactly the
+// A name right beside an email or phone is blurred with it; the numbers blur hides are exactly the
 // documented classes; and "Hide the conversation text" (session.chatHidden) reaches every reader.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -21,26 +21,26 @@ const blur = (t, o = {}) => D.placeholderText(t, { names: true, ...o });
 test('a name right beside an email or phone number is blurred with it', () => {
   const cases = [
     ['Contact Dana Finch at dana.finch@example.invalid.', 'Contact [name] at [email].'],
-    ['Dana Finch (email: dana@x.test)', '[name] (email: [email])'],
-    ['Write to Dana Finch via dana@x.test', 'Write to [name] via [email]'],
+    ['Dana Finch (email: dana@x.com)', '[name] (email: [email])'],
+    ['Write to Dana Finch via dana@x.com', 'Write to [name] via [email]'],
     ['Call Dana Finch on +1 415 555 0100 today', 'Call [name] on [phone] today'],
     ['Dana Finch: +44 20 7946 0958', '[name]: [phone]'],
     ['reach out to Dana Finch, tel 0300 1234567', 'reach out to [name], tel [phone]'],
     ['+1 415 555 0100 (Dana Finch)', '[phone] ([name])'],
-    ['Jane Doe <jane@x.test>', '[name] <[email]>'],
+    ['Jane Doe <jane@x.com>', '[name] <[email]>'],
   ];
   for (const [t, want] of cases) assert.equal(blur(t), want, t);
 });
 
 test('names beside an email or phone: what stays visible', () => {
   const cases = [
-    'Contact Support <help@x.test>', // a team mailbox, not a person
-    'Sign In at help@x.test', // interface words are not a name
+    'Contact Support <help@x.com>', // a team mailbox, not a person
+    'Sign In at help@x.com', // interface words are not a name
     'Meeting at 10:30 with Ali', // no email or phone
     'Released in 2024 by Apple Inc, see apple.com',
   ];
   for (const t of cases) assert.doesNotMatch(blur(t), /\[name\]/, t);
-  assert.equal(blur('Contact Dana Finch at dana@x.test', { names: false }), 'Contact Dana Finch at [email]', 'names off: the email only');
+  assert.equal(blur('Contact Dana Finch at dana@x.com', { names: false }), 'Contact Dana Finch at [email]', 'names off: the email only');
   assert.equal(blur('Patient: 李明'), 'Patient: 李明', 'names in other scripts are not caught (documented)');
 });
 
@@ -62,7 +62,7 @@ test('the default blur hides exactly the documented number classes; amounts only
 
 const T0 = Date.UTC(2026, 11, 11, 10, 0, 0);
 const chatRows = () => [
-  { tabId: 0, ts: T0, kind: 'chat', role: 'person', text: 'Book the clinic for Dana Finch, dana@x.test' },
+  { tabId: 0, ts: T0, kind: 'chat', role: 'person', text: 'Book the clinic for Dana Finch, dana@x.com' },
   { tabId: 0, ts: T0 + 1000, kind: 'chat', role: 'agent', intent: 'plan', text: 'Opening the booking page' },
   { tabId: 0, ts: T0 + 5000, kind: 'chat', role: 'agent', text: 'Booked for Thursday' },
 ];
@@ -167,7 +167,7 @@ test('edit reads fail closed: a recording row or conversation that is missing or
   const row = { sessionId: 'c1', version: 1, label: 'Book the clinic for Dana', direction: { offviewDirection: 1, title: { text: 'Book the clinic for Dana' } },
     edit: { offviewEdit: 1, segments: [{ card: { title: 'The request', text: 'Book the clinic' } }] }, why: [{ n: 1, message: 'm1', code: 'conversation' }] };
   const store = { list: async () => [row], get: async () => row };
-  const said = async () => ['Book the clinic for Dana Finch, dana@x.test'];
+  const said = async () => ['Book the clinic for Dana Finch, dana@x.com'];
   const shown = hiddenEditReads(store, async () => ({ id: 'c1' }), said);
   assert.equal((await shown.get('c1', 1)).edit.segments[0].card.text, 'Book the clinic');
   const hidden = hiddenEditReads(store, async () => ({ id: 'c1', chatHidden: true }), said);

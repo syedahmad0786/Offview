@@ -29,12 +29,13 @@ export function cutRange(model, cut, walkthroughFrom) {
 
 const whole = (n) => Math.max(0, Math.round(Number(n) || 0));
 
-// What a scene plan keeps of its range, in whole ms: sourceMs is the range, videoMs the output, leftOutMs the
-// recording time not shown (time skipped, pages that failed to load), shortenedMs the waits played faster and
-// shortenedToMs the video they take, cardsMs the video of title and note cards (time the recording does not have).
-export function cutSummary(plan, range, { cut, fps, speed = 1 }) {
+// What a scene plan keeps of its range, in whole ms: sourceMs is the recorded time in the range (without the moment a
+// last picture is held after recordedTo), videoMs the output, leftOutMs the recording time not shown (time skipped,
+// pages that failed to load), shortenedMs the waits played faster and shortenedToMs the video they take, cardsMs the
+// video of title and note cards (time the recording does not have).
+export function cutSummary(plan, range, { cut, fps, speed = 1, recordedTo = Infinity }) {
   const cardFrames = (plan.scenes || []).reduce((sum, sc) => sum + (sc.cardFrames || 0), 0);
-  const sourceMs = whole(range.to - range.from);
+  const sourceMs = whole(Math.min(range.to, recordedTo) - range.from);
   const skippedMs = Math.min(sourceMs, Math.max(0, whole(plan.skippedMs) - whole(plan.failedMs)));
   const failedMs = Math.min(sourceMs - skippedMs, whole(plan.failedMs));
   return { cut: cutOf(cut), sourceMs, videoMs: whole(plan.frames * 1000 / fps), leftOutMs: skippedMs + failedMs, skippedMs, failedMs,

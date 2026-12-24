@@ -15,7 +15,7 @@ test('ten keyed tasks with one agent name record separately; stop, mark, note an
   const r = createRouter(deps);
   const ids = [];
   for (let i = 0; i < 10; i++) {
-    const res = await r.handle(req('start', { sessionKey: 'task-' + i, scope: 'tabs', tabIds: [11] }), native);
+    const res = await r.handle(req('start', { sessionKey: 'task-' + i }), native);
     assert.equal(res.ok, true, JSON.stringify(res));
     ids.push(res.result.sessionId);
   }
@@ -168,10 +168,10 @@ test('health lists unclaimed web tabs of the calling page\'s group when two or m
   const { deps, db } = fakeDeps();
   db.openTabs.push({ id: 107, windowId: 1, groupId: 7, url: 'chrome-extension://x/agent.html' }, { id: 41, windowId: 1, groupId: 7, url: 'https://a.example/' }, { id: 42, windowId: 1, groupId: 9, url: 'https://b.example/' });
   const r = createRouter(deps);
-  await r.handle(req('start', { sessionKey: 'k1', scope: 'tabs', tabIds: [11] }), native);
+  await r.handle(req('start', { sessionKey: 'k1' }), native);
   let h = await r.handle(req('health', { sessionKey: 'k1' }), pageIn(7));
   assert.deepEqual(h.result.problems, [], 'one keyed task: nothing to tell apart');
-  await r.handle(req('start', { sessionKey: 'k2', scope: 'tabs', tabIds: [11] }), native);
+  await r.handle(req('start', { sessionKey: 'k2' }), native);
   for (const key of ['k1', 'k2']) {
     h = await r.handle(req('health', { sessionKey: key }), pageIn(7));
     assert.equal(h.result.state, 'degraded');
@@ -199,14 +199,14 @@ test('a start without a key warns when other agent recordings are running', asyn
   res = await r.handle(req('start'), pageIn(7));
   assert.equal(res.result.joined, true);
   assert.match(res.result.warning, /Other agent recordings are running \(1\).*sessionKey/);
-  res = await r.handle(req('start', { sessionKey: 'k2', scope: 'tabs', tabIds: [11] }), native);
+  res = await r.handle(req('start', { sessionKey: 'k2' }), native);
   assert.equal(res.result.warning, undefined, 'keyed callers are told apart');
 });
 
 test('a keyed call that names no agent takes the name its recording was started with; an explicit name wins', async () => {
   const { deps, db, log } = fakeDeps();
   const r = createRouter(deps);
-  await r.handle(req('start', { sessionKey: 'k1', scope: 'tabs', tabIds: [11] }, 'aside'), pageIn(7));
+  await r.handle(req('start', { sessionKey: 'k1' }, 'aside'), pageIn(7));
   const id = db.started[0] && (await r.handle(req('status', { sessionKey: 'k1' }, null), pageIn(7))).result.sessionId;
   await r.handle(req('mark', { sessionKey: 'k1', label: 'unnamed' }, null), pageIn(7));
   await r.handle(req('note', { sessionKey: 'k1', text: 'unnamed note' }, null), pageIn(7));
@@ -237,7 +237,7 @@ test('the bridge\'s last-command record uses the same defaulted agent name', asy
   const { deps } = fakeDeps();
   const agent = installAgent(deps);
   const sender = { id: 'ext', url: 'chrome-extension://ext/agent.html?cmd=mark', tab: { id: 20, groupId: -1 } };
-  await agent.onMessage({ cmd: 'agent', via: 'page', req: { cmd: 'start', args: { sessionKey: 'k1', scope: 'tabs', tabIds: [11] }, agent: 'aside' } }, sender);
+  await agent.onMessage({ cmd: 'agent', via: 'page', req: { cmd: 'start', args: { sessionKey: 'k1' }, agent: 'aside' } }, sender);
   await agent.onMessage({ cmd: 'agent', via: 'page', req: { cmd: 'mark', args: { sessionKey: 'k1', label: 'x' } } }, sender);
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(store[BRIDGE_KEY].last.cmd, 'mark');
@@ -245,12 +245,12 @@ test('the bridge\'s last-command record uses the same defaulted agent name', asy
   delete globalThis.chrome;
 });
 
-test('a keyed start that names a tab by id carries the worker\'s answer back: ids, outcomes and the pre-existing flag only', async () => {
+test('a keyed start from the agent page’s own tab carries the worker\'s answer back: ids, outcomes and the pre-existing flag only', async () => {
   for (const [said, hint] of [[{ tabId: 12, outcome: 'added', preexisting: true }, undefined], [{ tabId: 12, outcome: 'owned' }, 'held by another task'], [{ tabId: 12, outcome: 'not_recordable' }, 'cannot be recorded']]) {
     const { deps, db } = fakeDeps();
     const start = deps.start;
     deps.start = async (opts) => ({ ...(await start(opts)), tabs: [{ ...said, url: 'https://secret.example/', title: 'Secret' }], ...(hint ? { hint } : {}) });
-    const res = await createRouter(deps).handle(req('start', { sessionKey: 'task-tab', scope: 'tab', tabIds: [12] }), native);
+    const res = await createRouter(deps).handle(req('start', { sessionKey: 'task-tab', scope: 'tab', tabIds: [12] }), { via: 'page', callerTab: { id: 12 } });
     assert.equal(res.ok, true, JSON.stringify(res));
     assert.equal(db.started[0].scope, 'tab');
     assert.deepEqual(db.started[0].tabIds, [12]);

@@ -1,4 +1,4 @@
-// The control panel lists live agent recordings (regression, live Aside finding: the panel showed nothing while keyed
+// The control panel lists live agent recordings (live Aside finding: the panel showed nothing while keyed
 // recordings ran). Two keyed recordings run in one tab group; one gets a tab the recorder cannot reach. The panel
 // shows a row for each with the agent's name, tab count and health in words, the unhealthy one with its warning,
 // never a session key, address or title; Stop on a row ends that recording only, and it is saved.
@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { holdTabs } from './held-tabs.mjs';
 
 const SHOTS = process.env.ABX_SHOTS || '';
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'abx-popup-agents-'));
@@ -114,11 +115,13 @@ try {
   check('the header says agents are recording', await popup.evaluate(() => document.getElementById('state').textContent.trim() === '2 agents are recording'), await popup.evaluate(() => document.getElementById('state').textContent));
   check('the person\'s own Record button is still offered (nothing of theirs is recording)', await popup.evaluate(() => document.getElementById('toggle').textContent.trim() === 'Record'));
 
-  // A tab that was open before a recording started is in it only when the agent names that exact tab, and then the
-  // person is told on the row. The seed tab is in the tasks' tab group and was open before both recordings.
+  // A tab that was open before a recording started is not taken when the agent names it, and the person is told on
+  // the row about one that is in it all the same. The seed tab is in the tasks' tab group and was open before both recordings.
   check('a tab that was open before both recordings is in neither, and no row warns', both.done && both.r.every((r) => r.warn === ''), both.r);
   const old = await agent('cmd=tabs.add&sessionKey=' + KEY_B + '&agent=aside&tabIds=' + seed.tab.id, groupId);
-  check('claimed by its id, the reply says it was open before', old.ok && old.result.tabs?.length === 1 && old.result.tabs[0].outcome === 'added' && old.result.tabs[0].preexisting === true, old);
+  check('named by its id it is refused', old.ok && old.result.tabs?.length === 1 && old.result.tabs[0].outcome === 'not_yours', old);
+  // one that is held all the same (shared by another recording) is shown
+  await holdTabs(worker, KEY_B, seed.tab.id);
   const warned = await until(async () => { const r = await rows(); return { r, done: r.length === 2 && /^3 tabs /.test(r[1].meta) && r[1].warn !== '' }; });
   check('its row counts the tab and warns that it was open before the recording started', warned.done && warned.r[1].id === idB &&
     warned.r[1].warn === 'Includes 1 tab that was open before this recording started', warned.r);
@@ -128,8 +131,7 @@ try {
   // one recording gets a tab the recorder cannot reach
   const stuck = await open('/stuck', groupId);
   await settings.evaluate((tabId) => chrome.storage.local.set({ abxTestInjection: { tabId } }), stuck.tab.id);
-  const add = await agent('cmd=tabs.add&sessionKey=' + KEY_A + '&agent=aside&tabIds=' + stuck.tab.id, groupId);
-  check('the unreachable tab joined the first recording', add.ok, add);
+  await holdTabs(worker, KEY_A, stuck.tab.id);
   const bad = await until(async () => { const r = await rows(); return { r, done: r[0]?.health.some((x) => /not connected to the recorder/.test(x)) }; }, 30000);
   check('the unhealthy recording says so in words and shows its warning under the row', bad.done && bad.r[0].id === idA && ['degraded', 'failing'].includes(bad.r[0].state) &&
     ['Needs attention', 'Not recording'].includes(bad.r[0].stateText) && bad.r[0].healthOn, bad.r);

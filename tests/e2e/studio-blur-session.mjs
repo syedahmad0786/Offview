@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { gunzipSync } from 'node:zlib';
 import { chromium } from 'playwright';
 import { makeAgentTask } from '../fixtures/agent-task.mjs';
+import { CLOSING_HOLD_MS } from '../../extension/core/recording-end.js';
 import { ffprobe, root } from './export-lib.mjs';
 
 const label = 'Sablepine House', name = 'Mirelle Fernwold', email = 'mirelle.fernwold@example.invalid';
@@ -89,8 +90,9 @@ async function inspect(page, tab, picked, shot) {
 function pixels(movie, key, picked) {
   const { codec, width, height, nb_frames } = ffprobe(movie);
   assert.equal(codec, 'h264');
-  assert.equal(nb_frames, key.endsWith('cut') ? 83 : 90);
-  assert.deepEqual([width, height], key.endsWith('cut') ? [1280, 720] : key.endsWith('16x9') ? [1920, 1080] : [1080, 1920]);
+  // six seconds and the hold after them, 15 pictures a second; a cut ends where it was made
+  assert.equal(nb_frames, key.endsWith('cut') ? 83 : (6000 + CLOSING_HOLD_MS) * 15 / 1000);
+  assert.deepEqual([width, height], key.endsWith('9x16') ? [1080, 1920] : [1920, 1080]);
   for (const tab of [1, 2]) {
     const file = target(`${key}-${tab}.png`);
     execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-ss', tab === 1 ? '1.5' : '4.5', '-i', movie, '-frames:v', '1', file]);
@@ -125,6 +127,7 @@ try {
   const editor = await ctx.newPage();
   editor.on('pageerror', e => errors.push(e.message));
   await editor.goto(origin + 'library.html');
+  await editor.evaluate(() => chrome.storage.local.set({ abxSettings: { blur: { enabled: true, chosen: true } } })); // Studio starts with blur off
   const id = await editor.evaluate(async dump => {
     const { openDB, importDump } = await import('/db.js'), db = await openDB();
     try { return await importDump(db, dump); } finally { db.close(); }
@@ -192,7 +195,9 @@ try {
     await ready(page);
     assert.equal(await page.getAttribute('#convMask', 'aria-pressed'), 'true');
     await page.keyboard.press('b');
-    assert.equal(await page.evaluate(() => window.__abx.blurs.get(1).enabled), false);
+    // with blur off only what was hidden by hand is still covered
+    assert.deepEqual(await page.evaluate(() => [window.__abx.blurOn, window.__abx.blurs.get(1).enabled]), [false, picked]);
+    if (picked) assert.deepEqual(await page.evaluate(() => { const b = window.__abx.blurs.get(1); b.flush(500); return ['picked', 'email'].map(id => b.doc.getElementById(id).hasAttribute('data-abx-blur') || [...b.doc.defaultView.CSS.highlights.get('abx-blur') || []].some(h => b.doc.getElementById(id).contains(h.startContainer))); }), [true, false]);
     assert.deepEqual(await page.locator('#convList .cv-text').allTextContents(), ['[hidden]', '[hidden]']);
     await page.keyboard.press('b');
     assert.equal(await page.evaluate(() => window.__abx.blurs.get(1).enabled), true);
@@ -244,7 +249,8 @@ try {
       <div itemtype="urn:catalog:Product"><span itemprop="name" id="book">Briarfold Stories</span><br>shop@example.invalid</div>
       <div><button itemprop="name" id="action">Launch Everglen</button><br>agent@example.invalid</div>
       <div><span itemprop="name" id="article">Wildthorn Papers</span><p>Send amendments to letters@example.invalid</p></div>
-      <div><span id="unmarked">Rosa Lindvale</span><br>rosa@example.invalid</div>`;
+      <div><span id="unmarked">Rosa Lindvale</span><br>rosa@example.invalid</div>
+      <div><span class="author" id="author"></span></div>`;
     const b = window.__abx.blurMod.createBlur(doc);
     const marked = () => {
       b.flush();
@@ -254,6 +260,9 @@ try {
     doc.querySelector('#details').textContent = 'eloise@example.invalid';
     await Promise.resolve();
     const changed = marked();
+    doc.querySelector('#author').textContent = 'Tunde Bakare';
+    await Promise.resolve();
+    const author = marked().includes('author');
     b.setOptions({ names: false });
     const off = marked();
     const prefix = ' '.repeat(ABX.detect.MAX_SCAN - 6);
@@ -266,11 +275,11 @@ try {
     const overlap = b.ranges(line.firstChild)?.map(([a, z]) => line.textContent.slice(a, z));
     b.detach();
     frame.remove();
-    return { initial, changed, off, overlap };
+    return { initial, changed, author, off, overlap };
   });
   fs.writeFileSync(target('pixels.json'), JSON.stringify({ checks, boxes, measurements, mismatches, contacts }, null, 2));
   assert.deepEqual(errors, []);
   assert.deepEqual(mismatches, []);
-  assert.deepEqual(contacts, { initial: ['phone'], changed: ['late', 'details', 'phone'], off: ['details'], overlap: ['Phone: ' + phone] });
+  assert.deepEqual(contacts, { initial: ['phone', 'unmarked'], changed: ['late', 'details', 'phone', 'unmarked'], author: true, off: ['details'], overlap: ['Phone: ' + phone] });
   console.log(`PASS ${checks} region and payload checks: Studio, save, reopen, undo/redo, protected HTML and 6 MP4 downloads`);
 } finally { await ctx.close(); }

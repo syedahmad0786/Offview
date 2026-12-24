@@ -11,16 +11,20 @@ export const LANE = Object.freeze({
   keyMs: 10000,         // a new key frame at most this long after the previous one (bounds a seek's decode)
   maxGopBytes: 6 << 20, // or once the record holds this much
   maxGopFrames: 60,     // a busy screen gets a key frame every 6 s at 10 fps (bounds the worst seek, measured)
-  smallChange: 1024,    // sampled pixels: a caret, a spinner or a typed letter changes fewer; the Windows helper sends at most two such frames a second
+  maxNativeGopFrames: 150, // the Windows helper's window lanes, up to 30 fps: a key frame at least every 5 s when busy
+  smallChange: 1024,    // sampled pixels: a caret, a spinner or a typed letter changes fewer; the Windows helper sends them at its frame rate like any other change
   stillMs: 5000,        // a fully covered window whose picture shows no larger change for this long is a still stretch
 });
 
 // Quality presets. fps is a ceiling: frames are only encoded when the picture changed.
 // The bitrate target scales with the square root of the pixel count from bitsAt1080 at 1920x1080 (H.264 at 0.8 to
 // 1.5 Mbit/s kept 10-point terminal text legible at 1080p and 4K, docs/SCREEN-CAPTURE.md).
+// nativeFps, nativeMaxLong: the ceiling and long edge for the Windows helper's window lanes, which send nothing while
+// the window is unchanged. 2880 keeps a maximized laptop window (2576 wide) at its own size, so the helper copies whole
+// rows instead of resampling (tests/fixtures/windows-capture.mjs --bench).
 export const SCREEN_QUALITY = Object.freeze({
-  standard: { fps: 10, maxLong: 3840, bitsAt1080: 900_000 },
-  light: { fps: 5, maxLong: 2560, bitsAt1080: 600_000 },
+  standard: { fps: 10, nativeFps: 30, nativeMaxLong: 2880, maxLong: 3840, bitsAt1080: 900_000 },
+  light: { fps: 5, nativeFps: 15, nativeMaxLong: 1920, maxLong: 2560, bitsAt1080: 600_000 },
 });
 
 export function qualityFor(name) { return SCREEN_QUALITY[name] || SCREEN_QUALITY.standard; }

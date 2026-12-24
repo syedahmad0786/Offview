@@ -51,6 +51,8 @@ export const PROBLEMS = Object.freeze({
     action: 'Open the page again through open if you still need it.', actionMany: 'Open the pages again through open if you still need them.' },
   unclaimed_tab: { one: 'A tab in your group is not part of any agent recording.', many: (n) => n + ' tabs in your group are not part of any agent recording.',
     action: 'Claim it with add, or open pages through open.', actionMany: 'Claim them with add, or open pages through open.' },
+  task_tab_missed: { one: 'A tab of this Aside task is not recorded.', many: (n) => n + ' tabs of this Aside task are not recorded.',
+    action: 'Open the page again through open, or add the tab by its id with tabs.add.', actionMany: 'Open the pages again through open, or add the tabs by id with tabs.add.' },
   styles_missing: { one: 'Some page styles could not be captured.', many: (n) => 'Some page styles could not be captured in ' + n + ' tabs.',
     action: 'Nothing to do; the page may look plain in the recording.' },
   pictures_missing: { one: 'Some pictures or fonts could not be saved.', many: (n) => 'Some pictures or fonts could not be saved in ' + n + ' tabs.',
@@ -63,7 +65,7 @@ export const PROBLEMS = Object.freeze({
 
 const RELOAD_MANY = 'Reload those tabs to record them again.';
 const PROBLEM_FOR = { not_attached: 'tab_not_attached', stale: 'tab_stale', blank: 'tab_blank', write_failed: 'write_failed', load_failed: 'load_failed', unsupported: 'tab_unsupported' };
-const SEVERITY = { write_failed: 0, not_recording: 1, no_recordable_tabs: 2, no_task_tabs: 2, tab_not_attached: 3, tab_stale: 4, tab_blank: 5, tab_loading_stuck: 6, load_failed: 7, tab_unsupported: 8, tab_closed_uncaptured: 9, unclaimed_tab: 10, styles_missing: 11, pictures_missing: 12 };
+const SEVERITY = { write_failed: 0, not_recording: 1, no_recordable_tabs: 2, no_task_tabs: 2, tab_not_attached: 3, tab_stale: 4, tab_blank: 5, tab_loading_stuck: 6, load_failed: 7, tab_unsupported: 8, tab_closed_uncaptured: 9, unclaimed_tab: 10, task_tab_missed: 10, styles_missing: 11, pictures_missing: 12 };
 
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const ago = (now, t) => (num(t) == null ? Infinity : now - t);
@@ -188,7 +190,8 @@ export function taskPageGap(session, rows, now) {
 // each is an `unclaimed_tab` problem that degrades the session but never makes it failing. `closedUncaptured` are
 // ids of tabs of this recording that closed before anything of them was stored: one `tab_closed_uncaptured` problem
 // each, for as long as the recording runs (the tab is gone, so it is not in `tabs`); degraded, never failing.
-export function sessionHealth({ sessionId = null, recording = false, tabs = [], gaps = [], unclaimedTabs = [], closedUncaptured = [], pageGap = null } = {}, now, thresholds) {
+// `missedTabs` is how many tabs an Aside task has open or had open that this recording does not have.
+export function sessionHealth({ sessionId = null, recording = false, tabs = [], gaps = [], unclaimedTabs = [], closedUncaptured = [], missedTabs = 0, pageGap = null } = {}, now, thresholds) {
   const t = withDefaults(thresholds);
   const at = clock(now);
   const known = normalizeGaps(gaps);
@@ -219,6 +222,7 @@ export function sessionHealth({ sessionId = null, recording = false, tabs = [], 
   for (const tabId of unclaimed) problems.push({ code: 'unclaimed_tab', tabId, message: PROBLEMS.unclaimed_tab.one, action: PROBLEMS.unclaimed_tab.action });
   const lost = [...new Set(Array.isArray(closedUncaptured) ? closedUncaptured : [])].filter((id) => Number.isInteger(id) && id >= 0 && !own.has(id));
   for (const tabId of lost) problems.push({ code: 'tab_closed_uncaptured', tabId, message: PROBLEMS.tab_closed_uncaptured.one, action: PROBLEMS.tab_closed_uncaptured.action });
+  for (let i = 0; i < missedTabs; i++) problems.push({ code: 'task_tab_missed', message: PROBLEMS.task_tab_missed.one, action: PROBLEMS.task_tab_missed.action });
   problems.sort((a, b) => SEVERITY[a.code] - SEVERITY[b.code]);
   const open = new Set(known.filter((g) => g.to == null).map((g) => g.tabId));
   for (const x of list) {

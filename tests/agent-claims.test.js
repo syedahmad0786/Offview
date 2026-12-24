@@ -49,8 +49,8 @@ test('open with start=true claims the calling tab from the sender and navigates 
 
 test('add-tabs claims by id or URL pattern; a tab another task holds comes back owned unless share', async () => {
   const { r, db } = bench();
-  const a = (await r.handle(req('start', { sessionKey: 'a', scope: 'tabs', tabIds: [11] }), native)).result.sessionId;
-  await r.handle(req('start', { sessionKey: 'b', scope: 'tabs', tabIds: [12] }), native);
+  const a = (await r.handle(req('start', { sessionKey: 'a' }), native)).result.sessionId;
+  await r.handle(req('start', { sessionKey: 'b' }), native);
   db.owned.set(11, a);
   assert.equal((await r.handle(req('tabs.add', { sessionKey: 'b' }), native)).error.code, 'bad_request');
   let res = await r.handle(req('tabs.add', { sessionKey: 'b', urls: ['mail.google.com'] }), native);
@@ -66,7 +66,7 @@ test('add-tabs claims by id or URL pattern; a tab another task holds comes back 
 test('follow patterns are validated and normalised at start', async () => {
   const { r, db } = bench();
   assert.equal((await r.handle(req('start', { sessionKey: 'k', follow: ['not a site'] }), native)).error.code, 'bad_request');
-  const res = await r.handle(req('start', { sessionKey: 'k', scope: 'tabs', tabIds: [11], follow: ['https://Mail.Google.com/x?y=1', 'mail.google.com/x'] }), native);
+  const res = await r.handle(req('start', { sessionKey: 'k', follow: ['https://Mail.Google.com/x?y=1', 'mail.google.com/x'] }), native);
   assert.equal(res.ok, true, JSON.stringify(res));
   assert.deepEqual(db.started[0].follow, ['mail.google.com/x']);
 });
@@ -145,15 +145,15 @@ test('consent: auto-export and auto-stop defaults are off, kept across toggles, 
 
 test('autopilot at start: start option, else Settings; everything off by default; "Agents can export" off wins', async () => {
   const { r, db } = bench();
-  await r.handle(req('start', { sessionKey: 'a', scope: 'tabs', tabIds: [11] }), native);
+  await r.handle(req('start', { sessionKey: 'a' }), native);
   assert.equal(db.started[0].autopilot, undefined, 'defaults: no auto-export, no auto-stop');
   Object.assign(db.agent, { autoExportVideo: true, autoExportSop: false, autoStopMinutes: 20 });
-  await r.handle(req('start', { sessionKey: 'b', scope: 'tabs', tabIds: [11] }), native);
+  await r.handle(req('start', { sessionKey: 'b' }), native);
   assert.deepEqual(db.started[1].autopilot, { idleMinutes: 20, exportVideo: true, exportSop: false });
-  await r.handle(req('start', { sessionKey: 'c', scope: 'tabs', tabIds: [11], autopilot: { idleMinutes: 5, exportVideo: false, exportSop: true } }), native);
+  await r.handle(req('start', { sessionKey: 'c', autopilot: { idleMinutes: 5, exportVideo: false, exportSop: true } }), native);
   assert.deepEqual(db.started[2].autopilot, { idleMinutes: 5, exportVideo: false, exportSop: true });
   db.agent.allowExport = false;
-  await r.handle(req('start', { sessionKey: 'd', scope: 'tabs', tabIds: [11] }), native);
+  await r.handle(req('start', { sessionKey: 'd' }), native);
   assert.deepEqual(db.started[3].autopilot, { idleMinutes: 20, exportVideo: false, exportSop: false });
 });
 
@@ -163,7 +163,7 @@ test('export at stop: stop option, else start option, else Settings; refused exp
   const stop = deps.stop;
   deps.stop = async (o) => { stops.push(o.export); return stop(o); };
   const start = async (key, autopilot) => {
-    const res = await r.handle(req('start', { sessionKey: key, scope: 'tabs', tabIds: [11], ...(autopilot ? { autopilot } : {}) }), native);
+    const res = await r.handle(req('start', { sessionKey: key, ...(autopilot ? { autopilot } : {}) }), native);
     if (autopilot) db.sessions.get(res.result.sessionId).autopilot = db.started.at(-1).autopilot;
     return res.result.sessionId;
   };

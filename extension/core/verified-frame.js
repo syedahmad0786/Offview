@@ -9,13 +9,19 @@ export function sameVerifiedFrame(a, b) {
 export function watchReplayPaint(doc) {
   let revision = 0, staticMedia = false, mediaDirty = true;
   const dirty = () => { revision++; mediaDirty = true; };
-  const obs = new MutationObserver(dirty);
-  obs.observe(doc, { childList: true, characterData: true, attributes: true, subtree: true });
+  const mutations = records => {
+    if (!records.length) return;
+    if (records.every(m => m.type === 'attributes' && m.target === doc.documentElement && m.attributeName === 'class') &&
+        records[0].oldValue === doc.documentElement.getAttribute('class')) return;
+    dirty();
+  };
+  const obs = new MutationObserver(mutations);
+  obs.observe(doc, { childList: true, characterData: true, attributes: true, attributeOldValue: true, subtree: true });
   doc.addEventListener('load', dirty, true);
   doc.addEventListener('scroll', dirty, true);
   return {
     inspect() {
-      if (obs.takeRecords().length) dirty();
+      mutations(obs.takeRecords());
       if (mediaDirty) {
         const images = [...doc.images];
         staticMedia = !doc.querySelector('canvas, iframe, object, embed, animate, animateMotion, animateTransform, set, marquee') &&

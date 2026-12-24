@@ -28,7 +28,7 @@ try {
     args: ['--disable-extensions-except=' + ext, '--load-extension=' + ext, '--auto-select-desktop-capture-source=' + (windowMode ? 'OffviewFixture' : 'Entire screen'), '--no-first-run'],
   });
   const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
-  const url = f => sw.url().replace('sw.js', f);
+  const url = f => new URL('/' + f, sw.url()).href;
   const open = async f => { const p = await ctx.newPage(); await p.goto(url(f)); return p; };
   const pop = await open('popup.html');
   await pop.addStyleTag({ content: '#share-toggle, .pp-share { display: none !important; }' });

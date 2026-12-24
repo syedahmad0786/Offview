@@ -60,6 +60,26 @@ test('no tool-only cut, paraphrased Task, stale progress closer, private thinkin
   assert.deepEqual(parts.filter(p => p.style).map(p => p.style), ['strong', 'link', 'link']);
 });
 
+test('a path with a style inside it is hidden as one path where it is drawn, and what search reads stays', () => {
+  const hidden = text => asideSpans({ role: 'agent', text }, { across: true }).map(p => p.text).join('');
+  for (const [text, shown] of [
+    ['In /home/x/**report**/a.txt', 'In [local file]'], ['In /home/x/`report`/a.txt', 'In [local file]'], ['In /home/x/[report](y)/a.txt', 'In [local file]'], ['In **/home/x**/report', 'In [local file]'],
+    ['In /home/x/**report.pdf** is all of it', 'In [local file] is all of it'], ['In /home/x/**rep**ort is all', 'In [local file] is all'], ['In /home/x/**Übung**/`größe`/a', 'In [local file]'],
+    ['In /home/x/My **Report**/a.txt', 'In [local file]'], ['In ~/**plans**/a', 'In [local file]'], ['In /**home**/x/a', 'In [local file]'], ['In C:\\Users\\x\\**Report**\\a.txt', 'In [local file]'], ['In \\\\**srv**\\x\\a', 'In [local file]'],
+    // the beginning itself in pieces
+    ['Saved **C:**\\Users\\Fixture\\Reports\\trial.txt', 'Saved [local file]'], ['Saved C:**\\Users\\Fixture\\Reports\\trial.txt**', 'Saved [local file]'], ['Saved **file:**///home/x/**report**/a.txt', 'Saved [local file]'],
+    ['Saved `file:/`//home/x/a.txt', 'Saved [local file]'], ['In \\**\\srv**\\x\\a', 'In [local file]'], ['In ~**/plans**/a', 'In [local file]'], ['/home/x/a**.**txt is ready', '[local file] is ready'], ['`/home/x/a`**.** Next', '[local file]. Next'],
+    ['In [local file]`report`/a.txt', 'In [local file]'], ['/home/x/**one**/a\n/home/x/**two**/b', '[local file]\n[local file]'],
+    // words after a path, or between two, are no part of it
+    ['Saved `/home/x/a.md`, **done**', 'Saved [local file], done'], ['Saved `/home/x/a.md` and **done**.', 'Saved [local file] and done.'], ['`/home/x/a.md` and `src/b.js`', '[local file] and src/b.js'], ['See `/home/x/a.md`. **Next** step', 'See [local file]. Next step'],
+    ['/home/x/a\n**Next** step', '[local file]\nNext step'], ['**Total** and/or **more**', 'Total and/or more'], ['`/a/b` (**new**)', '[local file] (new)'], ['5 / **2** kg', '5 / 2 kg'],
+  ]) assert.equal(hidden(text), shown, text);
+  assert.equal(asideHtml({ role: 'agent', text: 'In /home/x/**report**/a.txt and **bold**' }, s => s), 'In [local file]<span class="aside-strong">bold</span>');
+  assert.equal(asideHtml({ role: 'agent', text: 'In `/home/x/`**report** and **bold**' }, s => s), 'In <span class="aside-code">[local file]</span> and <span class="aside-strong">bold</span>');
+  for (const m of [{ role: 'person' }, { role: 'agent', intent: 'command' }]) assert.deepEqual(asideSpans({ ...m, text: 'In /home/x/**report**/a' }, { across: true }), [{ text: 'In [local file]', style: '' }]);
+  assert.deepEqual(asideSpans({ role: 'agent', text: 'In /home/x/**report**/a.txt' }).map(p => p.text), ['In [local file]', 'report', '[local file]']);
+});
+
 test('reply labels are inert even in bold, but requests, terminal rows and inline code stay literal', () => {
   const text = '**Read [comments](https://story.example/item?id=[number]):** [report [email]](https://news.example/a_(b))';
   const row = { role: 'agent', text };

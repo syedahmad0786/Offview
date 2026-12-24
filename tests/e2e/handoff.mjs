@@ -9,6 +9,7 @@ import { chromium, firefox } from 'playwright';
 import { fixtureLog, key, thread, writeLog, reason, terminalOut } from '../coding-fixture.mjs';
 import { traceFixture } from '../trace-fixture.mjs';
 import { makeLongFixture, TARGET } from '../../perf/long-fixture.mjs';
+import { blurOn } from './blur-on.mjs';
 
 if (process.platform === 'win32') process.exit(0);
 const tmp = await mkdtemp(path.join(os.tmpdir(), 'offview-handoff-'));
@@ -78,6 +79,7 @@ async function record() {
     { id: 73, type: 2, tagName: 'img', attributes: { src: 'https://assets.example.invalid/logo.svg', width: '1' }, childNodes: [] });
     fixture.chunks[0].events[3].data.texts.push({ id: 72, value: 'Reviewer: ' + email + ' · revised' });
     fixture.steps.find(s => s.trace?.tool === 'web_search').trace.sources[0].value += ' for ' + email;
+    await blurOn(settings);
     const id = await load(fixture);
     const studio = await ctx.newPage();
     await studio.route(/^https?:/, route => route.abort());
@@ -107,10 +109,11 @@ async function record() {
     assert.equal(hidden.data.tabs.length, 1);
     await studio.close();
 
-    const ask = ctx.waitForEvent('page', { predicate: p => p.url() === url('aside-permission.html?agent=claude') });
-    const start = await cli('start', '--label', 'Orbit · Check the planet counts');
-    await (await ask).click('#allow');
+    const ask = await ctx.newPage();
+    await ask.goto(url('aside-permission.html?agent=claude'));
+    await ask.click('#allow');
     await settings.waitForFunction(async () => (await chrome.runtime.sendMessage({ cmd: 'agent.consent' })).claudeChat === true);
+    const start = await cli('start', '--label', 'Orbit · Check the planet counts');
     const log = fixtureLog('claude', start);
     for (const row of log) row.timestamp = new Date(start.startedAt + 30 * (Date.parse(row.timestamp) - start.startedAt)).toISOString();
     await writeLog(env, 'claude', log);

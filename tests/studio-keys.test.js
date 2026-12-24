@@ -1,4 +1,4 @@
-// Studio's keyboard model, undo stack and command-menu filter (regression, plan slice A).
+// Studio's keyboard model, undo stack and command-menu filter.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { keyAction, modKeys, isMacPlatform } from '../extension/core/viewer-keys.js';

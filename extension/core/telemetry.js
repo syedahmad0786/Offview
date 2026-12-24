@@ -1,4 +1,4 @@
-// Optional anonymous usage analytics (off by default; Settings > Usage data, or `offview telemetry on`).
+// Optional anonymous usage analytics (off by default; Settings > Usage data).
 // This file is the whole contract: which events exist, which fields each may carry, and the only values a field
 // may take. Events are built from the local diagnostics entries the service worker already writes, by an
 // allow-list: a field that is not listed here, or a value that is not one of its listed words or buckets, makes
@@ -12,7 +12,6 @@ export const HOST = 'https://us.i.posthog.com';
 export const PATH = '/batch/';
 export const STATE_KEY = 'abxTelemetry';        // { enabled, installId, changedAt, changedFrom }
 export const LOG_KEY = 'abxTelemetrySent';      // the last payloads, verbatim, for "What was sent"
-export const TEST_HOST_KEY = 'abxTelemetryTestHost'; // tests only: a loopback http address; anything else is ignored
 export const LOG_MAX = 20;
 
 export const SURFACES = ['panel', 'cli', 'mcp', 'agent_page', 'sdk', 'agent', 'auto'];
@@ -21,7 +20,7 @@ export const DURATIONS = ['<10s', '10s-1m', '1-5m', '5-15m', '15-60m', '1-4h', '
 export const EXPORT_KINDS = ['video', 'sop', 'session'];
 export const ERROR_CODES = [
   // agent command errors (extension/agent/protocol.js ERROR_CODES)
-  'bad_request', 'unknown_command', 'disabled', 'not_found', 'conflict', 'forbidden', 'needs_person', 'unavailable',
+  'bad_request', 'unknown_command', 'disabled', 'not_found', 'conflict', 'forbidden', 'needs_person', 'not_yours', 'unavailable',
   'timeout', 'cancelled', 'export_failed', 'internal',
   // export outcomes
   'user', 'window', 'window_hidden', 'window_paint_timeout', 'window_load_timeout', 'window_open_failed', 'expired',
@@ -132,7 +131,7 @@ function agentSurface(via, client) {
   return null;
 }
 const PERSON_VIAS = new Set(['popup', 'shortcut', 'icon', 'menu', 'library', 'viewer', 'page']);
-const AUTO_STOPS = new Set(['idle', 'max_duration', 'no_tabs', 'interrupted', 'error']);
+const AUTO_STOPS = new Set(['idle', 'max_duration', 'no_tabs', 'agent_gone', 'interrupted', 'error']);
 const EXPORT_DONE = { 'export.done': true, 'export.failed': false, 'export.cancelled': false };
 const AGENT_VIA = new Set(['agent-background', 'agent-native']);
 

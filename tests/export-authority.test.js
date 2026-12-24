@@ -1,4 +1,4 @@
-// regression: a caller key (or any proof nonce or token) is authority on the agent surface, not recording content.
+// A caller key (or any proof nonce or token) is authority on the agent surface, not recording content.
 // Every path that writes rows to a file drops it, and every path that reads rows from a file ignores it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

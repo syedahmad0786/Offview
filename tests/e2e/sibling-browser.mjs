@@ -223,6 +223,8 @@ try {
     const [owner] = await chrome.windows.getAll({ windowTypes: ['normal'] });
     const next = await chrome.windows.create({ url: 'about:blank' });
     await chrome.windows.remove(owner.id);
+    // Chrome answers before the window is gone
+    while ((await chrome.windows.getAll()).some(w => w.id === owner.id)) await new Promise(r => setTimeout(r, 50));
     return next.id;
   });
   await assert.rejects(bound.newPage(), /one task window/);

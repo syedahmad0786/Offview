@@ -1,10 +1,12 @@
-// An agent working in a BACKGROUND tab (regression, ruling E): Aside drives its task tabs without showing them. A hidden
+// An agent working in a BACKGROUND tab: Aside drives its task tabs without showing them. A hidden
 // document gets no rendering updates, so scrolling it from script fires no scroll event and its timers are
 // throttled; the recorder samples the position instead and writes its own scroll event and a step. Clicks and page
 // changes made by script in the hidden tab are recorded as they happen.
 // The browser is driven over its debugging port directly: the usual test driver keeps every page it controls
 // "focused and visible", which is exactly what this test must not have.
 // Usage: node tests/e2e/hidden-tab.mjs
+import { workerURL } from './worker-url.mjs';
+import { holdTabs } from './held-tabs.mjs';
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -72,7 +74,7 @@ try {
   cdp = await connect();
   const targets = async () => (await cdp.send('Target.getTargets')).targetInfos;
   let sw = null;
-  for (let i = 0; i < 100 && !sw; i++) { sw = (await targets()).find((t) => t.type === 'service_worker' && t.url.endsWith('/sw.js')); if (!sw) await sleep(100); }
+  for (let i = 0; i < 100 && !sw; i++) { sw = (await targets()).find((t) => t.type === 'service_worker' && t.url === workerURL); if (!sw) await sleep(100); }
   const E = (p) => new URL('/' + p, sw.url).href;
   async function tab(url, background = false) {
     const { targetId } = await cdp.send('Target.createTarget', { url, background });
@@ -158,7 +160,28 @@ try {
   check('blank is counted from the page\'s own heartbeats: the first check after the grace period says so', polls === 1 && blankAfterMs <= 13000, { polls, blankAfterMs });
   check('a never-shown empty page is reported blank, by tab id', bt?.state === 'blank' && hb.result.problems.some((p) => p.code === 'tab_blank' && p.tabId === blankTab) && hb.result.state === 'degraded', hb.result || hb);
   check('the empty page stayed hidden', await run(blank, () => document.visibilityState) === 'hidden');
-  // Live in Aside (11 Dec) no scroll step was written at all for the agents' tabs. A tab an agent browser drives can
+  // panels scrolled from script in the hidden tab: two in one turn with nothing else changing, one back to its start,
+  // one in a shadow root
+  const panelEvents = await run(work, async () => {
+    let n = 0;
+    const box = (id) => '<div id="' + id + '" style="height:80px;overflow:auto"><p style="height:9000px">panel</p></div>';
+    document.body.insertAdjacentHTML('beforeend', ['pa', 'pb', 'pc'].map(box).join('') + '<div id="ps"></div>');
+    const inner = document.getElementById('ps').attachShadow({ mode: 'open' });
+    inner.innerHTML = box('pd');
+    addEventListener('scroll', () => { n++; }, true);
+    await new Promise((r) => setTimeout(r, 2500));
+    document.getElementById('pc').scrollTop = 555;
+    document.body.dataset.at = 'panels';
+    await new Promise((r) => setTimeout(r, 2500));
+    document.getElementById('pa').scrollTop = 1111;
+    document.getElementById('pb').scrollTop = 2222;
+    document.getElementById('pc').scrollTop = 0;
+    inner.getElementById('pd').scrollTop = 3333;
+    await new Promise((r) => setTimeout(r, 11000));
+    return n;
+  });
+  check('panels scrolled from script in the hidden tab fire no scroll event', panelEvents === 0, panelEvents);
+  // Live in Aside no scroll step was written at all for the agents' tabs. A tab an agent browser drives can
   // call itself "visible" while nothing paints it, so it fires no scroll event either. Reproduced here with a
   // background tab whose recorder is told "visible" (in the recorder's own script world only): the tab is truly
   // unpainted, as the zero scroll events below show.
@@ -188,8 +211,10 @@ try {
   check('the unpainted tab fired no scroll event of its own', quietEvents === 0, quietEvents);
   // and a tab that IS painted: its own scroll events are the record, and the sampler adds nothing to them
   const frontTab = await run(settings, async (u) => (await chrome.tabs.query({})).find((t) => t.url === u)?.id, base + '/front');
-  const claimed = await agent('cmd=tabs.add&sessionKey=task-h&agent=aside&tabIds=' + frontTab);
-  check('the tab in front is claimed by id', claimed.ok && claimed.result.tabs?.[0]?.outcome === 'added', claimed);
+  const worker = await cdp.send('Target.attachToTarget', { targetId: (await targets()).find((t) => t.type === 'service_worker' && t.url === workerURL).targetId, flatten: true });
+  const held = await holdTabs({ evaluate: (fn, arg) => run(worker, fn, arg) }, 'task-h', frontTab);
+  await cdp.send('Target.detachFromTarget', { sessionId: worker.sessionId });
+  check('the tab in front is held by the recording', held.tabs[0].outcome === 'added' && held.sessionId === idH, held);
   await sleep(1500);
   const frontEvents = await run(front, async () => {
     let n = 0;
@@ -198,6 +223,7 @@ try {
     return { n, visible: document.visibilityState };
   });
   check('the painted tab reports its own scrolling', frontEvents.visible === 'visible' && frontEvents.n >= 3, frontEvents);
+  await run(work, () => { document.getElementById('pa').scrollTop = 1234; });
   await agent('cmd=stop&sessionKey=task-h&agent=aside');
   await sleep(1500);
   const H = await run(settings, async (sid) => {
@@ -208,6 +234,11 @@ try {
   const scrolls = [...H.text.matchAll(/"source":3,"id":\d+,"x":0,"y":(\d+)/g)].map((m) => Number(m[1]));
   check('the scroll positions reached in the hidden tab are in the recording', scrolls.includes(1800) && scrolls.includes(3100), scrolls);
   const steps = H.steps.filter((s) => s.tabId === workTab);
+  const at = (y) => (H.text.match(new RegExp('"source":3,"id":\\d+,"x":0,"y":' + y + '\\b', 'g')) || []).length;
+  check('the positions of panels scrolled in the hidden tab are recorded, once each', at(1111) === 1 && at(2222) === 1 && at(3333) === 1 && at(555) === 1, [1111, 2222, 3333, 555].map(at));
+  const panelC = H.text.match(/"source":3,"id":(\d+),"x":0,"y":555\b/)?.[1];
+  check('a panel that goes back to its start is recorded there', !!panelC && H.text.includes('"source":3,"id":' + panelC + ',"x":0,"y":0'), panelC);
+  check('the last position before Stop is recorded', at(1234) === 1, at(1234));
   check('scrolling in the hidden tab is a step', steps.filter((s) => s.kind === 'scroll').length >= 2, steps.map((s) => s.kind));
   check('a scripted click in the hidden tab is a step', steps.some((s) => s.kind === 'click' && /Open report/.test(s.label || s.target || '')), steps.map((s) => [s.kind, s.label]));
   check('the page change made in the hidden tab is recorded', H.text.includes('HIDDEN-TAB-WORK'));
@@ -218,7 +249,7 @@ try {
   const frontSteps = H.steps.filter((s) => s.tabId === frontTab);
   check('the painted tab\'s scrolling is recorded by its own events', scrolls.includes(2600), scrolls);
   // three scrolls 1.3 s apart: each position is stored once (the page's own event; the sampler adds nothing), and in
-  // an agent's recording scrolling a painted page is a step too, at most one per 1.5 s (live in Aside, 11 Dec: the
+  // an agent's recording scrolling a painted page is a step too, at most one per 1.5 s (live in Aside: the
   // agent's tabs were painted, their scrolling was in the replay and no step said so)
   check('and the sampler adds no second copy of a position the page reported itself', [700, 1400, 2600].every((y) => scrolls.filter((v) => v === y).length === 1), scrolls);
   const frontScrollSteps = frontSteps.filter((s) => s.kind === 'scroll');

@@ -11,13 +11,13 @@ const sizes = [
   ['3840x2160@150', 2560, 1440, 1.5], ['3840x2160@200', 1920, 1080, 2],
   ['2560x1440@100', 2560, 1440, 1], ['2560x1440@125', 2048, 1152, 1.25],
   ['1920x1080@100', 1920, 1080, 1], ['1920x1080@125', 1536, 864, 1.25],
-  ['Tovan-2576x1408@1.5', 2576, 1408, 1.5],
-  ['Tovan-2040x1220@1.65', 2040, 1220, 1.65], ['Tovan-2244x1342@1.5', 2244, 1342, 1.5],
+  ['laptop-2576x1408@1.5', 2576, 1408, 1.5],
+  ['laptop-2040x1220@1.65', 2040, 1220, 1.65], ['laptop-2244x1342@1.5', 2244, 1342, 1.5],
   // narrow windows: the Studio header must fit from 1280 px up (no sideways scroll)
   ['1280x800@100', 1280, 800, 1], ['1480x900@100', 1480, 900, 1],
 ];
 const popupShots = new Set(['1920x1080@100', '3840x2160@200']);
-const studioShots = new Set(['1920x1080@100', '2560x1440@125', 'Tovan-2040x1220@1.65']);
+const studioShots = new Set(['1920x1080@100', '2560x1440@125', 'laptop-2040x1220@1.65']);
 const popupWidth = 360;
 const outFlag = process.argv.indexOf('--out');
 const out = outFlag < 0 ? null : path.resolve(process.argv[outFlag + 1]);

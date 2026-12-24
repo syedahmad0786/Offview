@@ -4,7 +4,8 @@ import { fmtTime, fmtTimecode, fmtDate, hostOf, siteName } from './format.js';
 import { INTERACTION_KINDS } from './summary.js';
 import { routeLabel } from './routes.js';
 import { chatForStep, studioOnly, codingRow, taskLabel } from './conversation.js';
-import { asideSpans, hidePaths } from './aside-display.js';
+import { recordedEnd } from './recording-end.js';
+import { asideSpans, hideHome, hidePaths } from './aside-display.js';
 import { agentTrace, sourceLabel } from './agent-trace.js';
 import { traceMeasure } from './trace-time.js';
 import { actorId, actorName } from './agent-lanes.js';
@@ -67,7 +68,7 @@ export function buildSopMarkdown(model, o = {}) {
   const report = o.chat === false || o.range ? null : o.walkthrough;
   const clean = (t) => {
     const text = o.blur && o.detect && o.detect.placeholderText ? o.detect.placeholderText(String(t), o.opts || {}) : String(t);
-    if (!report) return text;
+    if (!report) return hideHome(text);
     return report.repeats?.(text) ? '[hidden]' : hidePaths(text);
   };
   const tabs = new Map(model.tabs.map((t) => [t.tabId, t]));
@@ -82,7 +83,7 @@ export function buildSopMarkdown(model, o = {}) {
     return url ? siteName(url) : tab.name;
   };
   const sites = [...new Set(list.map(x => siteFor(x.s)).filter(Boolean))];
-  const from = o.range ? o.range.from : model.start, to = o.range ? o.range.to : model.end;
+  const from = o.range ? o.range.from : model.start, to = o.range ? o.range.to : recordedEnd(model);
   const lines = [];
   lines.push(`# ${mdEscape(clean(o.title || s.name || 'How-to'))}`, '');
   const count = list.filter((x) => x.s.kind !== 'note').length;
@@ -94,7 +95,7 @@ export function buildSopMarkdown(model, o = {}) {
   const meta = [s.startedAt ? fmtDate(s.startedAt) : '', length, amount, sites.length ? `${sites.join(', ')}` : ''].filter(Boolean);
   lines.push(clean(meta.join(' · ')), '');
   if (o.capture) lines.push(`> **Window capture:** ${o.capture.message} ${o.capture.action}`, '');
-  if (o.blur) lines.push('> Sensitive details such as emails and phone numbers are replaced with placeholders like [email].', '');
+  if (o.blur && o.covered !== false) lines.push('> Sensitive details such as emails and phone numbers are replaced with placeholders like [email].', '');
   let curSite = null, n = 0;
   // The conversation (core/conversation.js): the steps done under one instruction follow it, as a quote with the
   // agent's plan, and end with the agent's result. o.chat === false leaves it out.
@@ -110,7 +111,7 @@ export function buildSopMarkdown(model, o = {}) {
   const answerText = m => {
     if (m.src !== 'aside' && !codingRow(m)) return hidePaths(m.text);
     const text = m.src === 'aside' ? m.text.replace(/^Result:\s+/, '') : m.text;
-    return asideSpans({ ...m, text: clean(text) }, { keepFences: true }).map(span => span.text).join('');
+    return asideSpans({ ...m, text: clean(text) }, { keepFences: true, across: true }).map(span => span.text).join('');
   };
   const closeTask = () => {
     if (!result) return;

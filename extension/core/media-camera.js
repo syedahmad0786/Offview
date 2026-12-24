@@ -1,4 +1,4 @@
-// The automatic camera of agent renders (regression, docs/DIRECTOR.md): the camera of Studio's export (core/director.js:
+// The automatic camera of agent renders (docs/DIRECTOR.md): the camera of Studio's export (core/director.js:
 // the same zoom, lead, hold and idle times), planned for one clip from the clicks recorded in its lane. Pure.
 // The camera only chooses which part of the already protected picture fills the page area; it draws nothing new.
 import { CAMERA, cameraPlan, evalCamera } from './director.js';
@@ -9,7 +9,7 @@ import { sizeAt, roiFor, grownRoiAfter } from './session.js';
 export function clipActions(tab, from, to) {
   const acts = [];
   for (const c of tab?.clicks || []) {
-    if (!(c.ts >= from && c.ts < to) || !Number.isFinite(c.x) || !Number.isFinite(c.y)) continue;
+    if (!(c.ts >= from && c.ts < to) || !Number.isFinite(c.x) || !Number.isFinite(c.y) || c.frames) continue;
     const s = sizeAt(tab, c.ts);
     const roi = roiFor(tab, c.ts, c.x, c.y, 1000);
     acts.push({ ts: c.ts, x: c.x, y: c.y, w: s.w, h: s.h, roi });

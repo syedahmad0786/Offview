@@ -66,6 +66,7 @@ try {
   const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
   const origin = `chrome-extension://${new URL(sw.url()).host}`;
   const ctl = await ctx.newPage();
+  await ctx.addInitScript(() => { window.__abxExportInStudio = true; });
   await ctl.goto(`${origin}/settings.html`);
   for (const p of ctx.pages()) if (p.url().includes('/library.html')) await p.close();
   const save = (settings) => ctl.evaluate((s) => chrome.storage.local.set({ abxSettings: { ...s, quality: 'full', openViewerOnStop: false } }), settings);
@@ -150,6 +151,8 @@ try {
   check(await logo(p).evaluate((i) => i.src.startsWith('data:image/') && i.naturalWidth === 240 && !i.hasAttribute('data-abx-offline-image')), 'saved image displays its original pixels offline');
   check(await p.frameLocator('.tile iframe').locator('#cors').evaluate(async (i) => { await i.decode(); return i.naturalWidth === 240; }), 'CORS-permitted cross-origin image is saved');
   check(await p.frameLocator('.tile iframe').locator('#tainted').evaluate(async (i) => { await i.decode(); return i.src.startsWith('data:image/') && i.naturalWidth === 240 && !i.hasAttribute('data-abx-offline-image'); }), 'cross-origin image without CORS is saved too (fetched once by the worker, without cookies)');
+  const savedBackground = await p.frameLocator('.tile iframe').locator('#background').evaluate(e => getComputedStyle(e).backgroundImage);
+  check(savedBackground === `url("data:image/svg+xml;base64,${Buffer.from(image).toString('base64')}")`, 'offline background uses the exact saved SVG bytes');
   check(requests.length === 0, 'offline saved-image replay still sends zero requests');
   await p.screenshot({ path: path.join(out, 'viewer-offline-saved.png') });
   await p.close();
@@ -171,7 +174,7 @@ try {
   const cssPaths = ['/trail-marker.svg', '/trail-link.svg'];
   const wiki = JSON.parse(fs.readFileSync(wikiFile, 'utf8').replace(/https?:\/\/[\w.-]+(?=\/)/gi, base), (key, value) => {
     if (value?.tagName === 'style') value.childNodes[0].textContent +=
-      `header{background:url("${base}${cssPaths[0]}?v=1")}article strong{background:url("${base}${cssPaths[1]}?v=1")}`;
+      `header{background:url("${base}${cssPaths[0]}?v=1")}article strong{--trail-marker:applied;background:url("${base}${cssPaths[1]}?v=1")}`;
     return value;
   });
   const wikiStart = wiki.chunks[0].events[0].timestamp;
@@ -181,18 +184,24 @@ try {
     const { importDump, openDB } = await import('./db.js');
     await importDump(await openDB(), dump);
   }, wiki);
+  const cspErrors = [];
   const openWiki = async (offline) => {
     await save({ replayOffline: offline });
     requests.length = 0;
     const viewer = await ctx.newPage();
+    if (offline) viewer.on('console', m => { if (/content security policy/i.test(m.text())) cspErrors.push(m.text()); });
     const arrivals = offline ? [] : cssPaths.map((asset) =>
       viewer.waitForResponse((r) => r.url().startsWith(`${base}${asset}?`) && r.ok()));
     await Promise.all([viewer.goto(`${origin}/viewer.html?session=${wiki.session.id}`), ...arrivals]);
     const links = viewer.frameLocator('.tile iframe').locator('article strong');
     await links.first().waitFor({ state: 'attached' });
-    const painted = await links.evaluateAll((anchors, asset) =>
-      anchors.some((a) => getComputedStyle(a).backgroundImage.startsWith(`url("${asset}?`)), `${base}${cssPaths[1]}`);
-    check(painted, `Trail guide stylesheet is applied in ${offline ? 'offline' : 'online'} viewer`);
+    const css = await links.first().evaluate(a => {
+      const s = getComputedStyle(a);
+      return { marker: s.getPropertyValue('--trail-marker'), background: s.backgroundImage };
+    });
+    check(css.marker === 'applied', `Trail guide stylesheet is applied in ${offline ? 'offline' : 'online'} viewer`);
+    check(css.background === (offline ? 'url("")' : `url("${base}${cssPaths[1]}?v=1")`),
+      `Trail guide background is ${offline ? 'inert offline' : 'the exact recorded URL online'} (got ${css.background})`);
     return viewer;
   };
   const onlineWiki = await openWiki(false);
@@ -205,6 +214,7 @@ try {
   const wikiVideo = await finishExport(offlineWiki, out, wikiExport, { timeoutMs: 60000 });
   check(wikiVideo.info?.status === 'done' && !!wikiVideo.file, `offline trail guide video export completes (${wikiVideo.info?.status})`);
   await offlineWiki.close();
+  check(cspErrors.length === 0, `offline trail guide viewer reports no CSP errors (got ${cspErrors.join(', ')})`);
   check(requests.length === 0, `offline trail guide viewer and export send zero requests (got ${requests.join(', ')})`);
 
   await ctl.locator('#privacy').scrollIntoViewIfNeeded();

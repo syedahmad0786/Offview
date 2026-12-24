@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { savedViewer } from './export-lib.mjs';
 
 const ext = process.env.ABX_EXT || fileURLToPath(new URL('../../extension', import.meta.url));
 const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'abx-studio-robustness-'));
@@ -12,10 +13,6 @@ const out = process.argv[2];
 if (out) await fs.mkdir(out, { recursive: true });
 const sample = await fs.readFile(new URL('../../samples/sample-session.json', import.meta.url));
 const server = http.createServer((req, res) => {
-  if (req.url === '/sample.json') {
-    res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
-    return res.end(sample);
-  }
   res.writeHead(200, { 'Content-Type': 'text/html' });
   res.end('<!doctype html><title>Studio fixture</title><p>Local fixture</p>');
 });
@@ -32,7 +29,7 @@ try {
     args: ['--window-size=1920,1080', '--screen-info={0,0 1920x1080}', `--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
   });
   const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
-  const extension = sw.url().replace(/sw\.js$/, '');
+  const extension = new URL('/', sw.url()).href;
   const control = await ctx.newPage();
   await control.goto(extension + 'settings.html');
   const send = (msg) => control.evaluate((m) => chrome.runtime.sendMessage(m), msg);
@@ -178,9 +175,11 @@ try {
   });
 
   const shot = () => viewer.evaluate(() => ({ id: window.__abx.stage.mainId, t: window.__abx.T, playing: window.__abx.playing }));
+  const sampleUrl = await savedViewer(ctx, sw, JSON.parse(sample));
   const loadDemo = async () => {
-    await viewer.goto(extension + `viewer.html?mode=director&demo=${encodeURIComponent(base + '/sample.json')}`);
-    await viewer.waitForFunction(() => Number.isInteger(window.__abx?.stage?.mainId), null, { timeout: 5000 });
+    await viewer.goto(sampleUrl + '&mode=director');
+    await viewer.waitForFunction(() => Number.isInteger(window.__abx?.stage?.mainId) && window.__abx.model.tabs.length === 3 &&
+      !document.body.classList.contains('loading-tabs'), null, { timeout: 5000 });
   };
   await check('Space activates the focused Grid button without advancing playback', async () => {
     await loadDemo();

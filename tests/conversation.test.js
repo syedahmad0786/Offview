@@ -1,9 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../extension/shared/privacy.js';
+import '../extension/shared/words.js';
 import '../extension/shared/detect.js';
-import { parseTranscript, placeMessages, chatOf, chatAt, chatForStep, chatRole, chatTime, clockOffset, messageText, chatText, chatMid, CHAT_MAX, planMark, withoutPlanRepeats } from '../extension/core/conversation.js';
+import { parseTranscript, placeMessages, chatOf, chatAt, chatForStep, chatRole, chatTime, clockOffset, messageText, chatText, chatMid, CHAT_MAX, planMark, withoutPlanRepeats, studioWords, saidModel } from '../extension/core/conversation.js';
 import { buildReplayOverview, buildSession } from '../extension/core/session.js';
+import { readableCopy } from '../extension/core/export-privacy.js';
+import { cleanTyped } from '../extension/safe/handover.js';
+import { asSaid } from '../extension/core/agent-parts.js';
+import { portableDump } from '../extension/db.js';
 import { buildMediaTimeline, publicTimeline } from '../extension/core/media-timeline.js';
 import { stepSummary } from '../extension/agent/redact.js';
 import { projectDump } from '../extension/agent/export.js';
@@ -38,11 +43,30 @@ test('times: ISO, epoch ms, epoch seconds (ChatGPT create_time) and clock offset
 test('message text: strings, content parts, ChatGPT parts; tool calls, tool results and images are left out', () => {
   assert.equal(messageText('hi'), 'hi');
   assert.equal(messageText([{ type: 'text', text: 'one' }, { type: 'tool_use', name: 'click', input: { x: 1 } }, { type: 'text', text: 'two' }]), 'one\ntwo');
-  assert.equal(messageText([{ type: 'tool_result', content: 'page dump with jane@corp.test' }]), '');
+  assert.equal(messageText([{ type: 'tool_result', content: 'page dump with jane@corp.com' }]), '');
   assert.equal(messageText({ content_type: 'text', parts: ['a', 'b'] }), 'a\nb');
   assert.equal(messageText([{ type: 'image', source: {} }]), '');
   assert.equal(chatText('x'.repeat(CHAT_MAX + 50)).length, CHAT_MAX);
-  assert.equal(chatText('  a\r\n\n\n\nb \u0007 '), 'a\n\nb');
+  assert.equal(chatText('  a\r\n\n\n\nb \u0007 '), '  a\r\n\n\n\nb  ');
+});
+
+test('public commands keep indentation and mark over-limit text', async () => {
+  const { deps, db } = fakeDeps();
+  const router = createRouter(deps);
+  const call = (cmd, args) => router.handle(req(cmd, args, { agent: 'aside' }));
+  await call('start', {});
+  const exact = '    x\r\n\n\n\t' + 'x'.repeat(CHAT_MAX - 10);
+  assert.equal(exact.length, 100000);
+  for (const text of [exact, exact + 'x']) {
+    for (const [cmd, args] of [['say', { text }], ['note', { text }], ['chat.import', { messages: [{ role: 'person', text }] }]]) {
+      const res = await call(cmd, args);
+      assert.ok(res.ok, JSON.stringify(res.error));
+      const row = db.steps.get('s5000').at(-1);
+      assert.equal(row.kind, cmd === 'note' ? 'note' : 'chat');
+      assert.equal(row.text, text === exact ? exact : exact.slice(0, -7) + '… [cut]');
+    }
+  }
+  assert.equal(parseTranscript('User:     code\r\n\n\n\tmore  \n').messages[0].text, '    code\r\n\n\n\tmore  \n');
 });
 
 test('parseTranscript: a plain message array (role/text/at)', () => {
@@ -162,7 +186,7 @@ function dump() {
   };
   add(1, 'https://a.example/', T0);
   add(2, 'https://b.example/', T0 + 3000);
-  steps.push({ tabId: 0, ts: T0, kind: 'chat', role: 'person', text: 'Write to jane@corp.test', src: 'import' });
+  steps.push({ tabId: 0, ts: T0, kind: 'chat', role: 'person', text: 'Write to jane@corp.com', src: 'import' });
   steps.push({ tabId: 0, ts: T0 + 1000, kind: 'chat', role: 'agent', intent: 'plan', text: 'Opening A, then B' });
   steps.push({ tabId: 0, ts: T0 + 5000, kind: 'chat', role: 'agent', text: 'Done' });
   return { format: 'afr-session', version: 2, session: { id: 'c1', name: 'Chat', startedAt: T0, endedAt: T0 + 6000 }, tabs, chunks, steps };
@@ -172,7 +196,7 @@ test('buildSession keeps chat out of steps and lists it as model.chat; the index
   const m = buildSession(dump());
   assert.ok(m.steps.length > 0);
   assert.ok(m.steps.every((s) => s.kind !== 'chat'), 'no chat in steps');
-  assert.deepEqual(m.chat.map((c) => [c.role, c.intent, c.text]), [['person', 'instruction', 'Write to jane@corp.test'], ['agent', 'plan', 'Opening A, then B'], ['agent', 'result', 'Done']]);
+  assert.deepEqual(m.chat.map((c) => [c.role, c.intent, c.text]), [['person', 'instruction', 'Write to jane@corp.com'], ['agent', 'plan', 'Opening A, then B'], ['agent', 'result', 'Done']]);
   assert.ok(m.act.every((a) => a.tabId !== 0), 'chat is not activity');
   const d = dump();
   const ov = buildReplayOverview({ session: d.session, start: T0, end: T0 + 6000, pages: [{ tabId: 1, t0: T0, t1: T0 + 6000, firstFull: T0 + 1 }, { tabId: 2, t0: T0 + 3000, t1: T0 + 6000, firstFull: T0 + 3001 }] }, d.tabs, d.steps);
@@ -203,18 +227,144 @@ test('media timeline: a conversation lane after every tab lane and a redacted co
 
 test('agent reads: stepSummary and the redacted session file carry role and intent, with text blurred', () => {
   const R = { text: (s) => String(s).replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '[email]') };
-  const row = { tabId: 0, ts: T0 + 10, kind: 'chat', role: 'person', intent: 'instruction', text: 'Mail jane@corp.test', agent: '', src: 'import', mid: 'x' };
+  const row = { tabId: 0, ts: T0 + 10, kind: 'chat', role: 'person', intent: 'instruction', text: 'Mail jane@corp.com', agent: '', src: 'import', mid: 'x' };
   assert.deepEqual(stepSummary(row, R, T0), { ts: T0 + 10, t: 10, tabId: null, kind: 'chat', role: 'person', text: 'Mail [email]', intent: 'instruction' });
   const out = projectDump({ session: { id: 'c1', startedAt: T0 }, tabs: [], chunks: [], steps: [row, { ...row, role: 'robot', intent: 'evil', src: 'x' }] }, { R });
   assert.deepEqual(out.steps.map((s) => [s.kind, s.role, s.intent, s.text, s.src]), [['chat', 'person', 'instruction', 'Mail [email]', 'import'], ['chat', 'agent', undefined, 'Mail [email]', 'post']]);
   assert.doesNotMatch(JSON.stringify(out), /jane@corp|"mid"/);
 });
 
+test('only a local Studio reveal reads originals, never a shared model, hidden chat or portable file', () => {
+  const row = { kind: 'chat', ts: T0, tabId: 0, role: 'agent', src: 'claude', task: 1, text: 'original words', maskedText: '[typed]' };
+  const dump = { session: { id: 'c1', startedAt: T0 }, steps: [row, { ...row, kind: 'note' }], tabs: [], chunks: [] };
+  const R = { text: s => s };
+  for (const s of dump.steps) assert.equal(stepSummary(s, R, T0).text, '[typed]');
+  for (const view of [portableDump(dump), projectDump(dump, { R }), buildSession(dump)]) {
+    assert.doesNotMatch(JSON.stringify(view), /original words|maskedText/);
+  }
+  const model = buildSession(dump, { studio: true });
+  assert.doesNotMatch(JSON.stringify(model), /original words/);
+  assert.equal(studioWords(model.chat[0], true).text, '[typed]');
+  assert.equal(studioWords(model.chat[0], false).text, row.text);
+  assert.equal(studioWords(model.raw.steps[1], false).text, row.text);
+  const hidden = buildSession({ ...dump, session: { ...dump.session, chatHidden: true } }, { studio: true });
+  assert.equal(studioWords(hidden.chat[0], false).text, '[hidden]');
+  assert.equal(row.text, 'original words');
+});
+
+// The recorder's own way: what was typed, into a field with these words, becomes tags, and a message is stored beside its copy
+// without them.
+function copyOf(text, ...typed) {
+  const D = globalThis.ABX.detect, key = D.newTypedKey(), h = new Set(typed.flatMap(([value, asks]) => D.typedSecrets(value, asks).flatMap(s => D.typedHashes(key, s))));
+  const long = D.redactLongTyped(text, { key, h, stored: true });
+  return D.findAll(long, { names: false, typed: { key, h, stored: true } }).filter(m => m.kind === 'typed').reverse().reduce((t, m) => t.slice(0, m.start) + '[typed]' + t.slice(m.end), long);
+}
+const two = { typed: { v: 2, h: [] } };
+test('without blur ordinary typed words, a colour and an @name are readable again, what may be a secret is not', () => {
+  const back = (text, ...typed) => { const masked = copyOf(text, ...typed); assert.match(masked, /\[typed\]/, text); return readableCopy(text, masked, two); };
+  for (const [text, ...typed] of [
+    ['Write a script for the first one', ['Script', 'Card title']],
+    ['Then record the voice for the first film, and stop', ['Record the voice for the first film', 'Card title']],
+    ["We don't edit it. Mark the script as done", ["Don't edit it", 'Card title'], ['script', 'Card title']],
+    ['Use #F26A1B for the bar and #0b7a3e for text', ['#F26A1B', 'Colour'], ['0b7a3e', 'Colour']],
+    ['The channel is @fieldnote-m9t now', ['@fieldnote-m9t', 'Handle']],
+    ['A script in #F26A1B for @fieldnote-m9t', ['Script', 'Card title'], ['#F26A1B', 'Colour'], ['@fieldnote-m9t', 'Handle']],
+  ]) assert.equal(back(text, ...typed), text);
+  const PHRASE = 'pebble orchard violin canyon ribbon saddle walnut ember falcon tundra mosaic quartz', WORDS = 'coffee river stone paper window garden music winter bridge summer orange market';
+  for (const [text, hidden, ...typed] of [
+    ['I entered mybluecat there', ['mybluecat'], ['mybluecat', 'Security answer / secret']],
+    ['I entered QXFKPLMT there', ['QXFKPLMT'], ['QXFKPLMT', 'Reference']],
+    ['I entered 482913 there, not #482913', ['482913'], ['482913', 'Reference']],
+    ['I entered F26A1B there', ['F26A1B'], ['F26A1B', 'Reference']],
+    [`I typed ${PHRASE} there`, PHRASE.split(' '), [PHRASE, 'Notes']],
+    [`I typed ${WORDS} there`, WORDS.split(' '), [WORDS, 'Notes']],
+    [`I typed ${WORDS.replaceAll(' ', ', ')} there`, WORDS.split(' '), ...WORDS.split(' ').map(w => [w, 'Secret word'])],
+    [WORDS.split(' ').map((w, i) => `${i + 1}. ${w}`).join('\n'), WORDS.split(' '), ...WORDS.split(' ').map(w => [w, 'Secret word'])],
+    [`The first four are ${WORDS.split(' ').slice(0, 4).join(' ')}`, WORDS.split(' ').slice(0, 4), ...WORDS.split(' ').map(w => [w, 'Secret word'])],
+    [WORDS.split(' ').map((w, i) => `I typed ${w} into field ${i + 1}.`).join(' '), WORDS.split(' '), ...WORDS.split(' ').map(w => [w, 'Secret word'])],
+    ['Then word 3 is coffee', ['coffee'], ['coffee', 'Secret word']],
+    ['For the recovery I started with coffee', ['coffee'], ['coffee', 'Secret word']],
+  ]) { const out = back(text, ...typed); for (const word of hidden) assert.ok(!new RegExp('(?<![a-z])' + word + '(?![a-z])', 'i').test(out), word + ' in: ' + out); }
+  // near a word that names a secret (the copies as the recorder could store them)
+  for (const masked of ['The password: [typed]', 'The code for the door is "[typed]"', 'Remember that [typed] is the password', 'Das Passwort ist [typed]', 'My PIN was [typed], I think',
+    'I entered [typed] into the secret answer field', 'I typed [typed] in the Security answer field', 'I used [typed] for the password hint', 'Filled in [typed] (secret answer)', '[typed] → password',
+    'Password:\n[typed]', '- Password:\n- [typed]', 'The password for the shared drive of the whole team is [typed]', 'Password reset. New one: [typed]', 'The answer to the security question is [typed]',
+    'Use [typed] to unlock it', 'Backup word: [typed]', 'Verification word [typed]', 'La contraseña es [typed]', 'Mot de passe : [typed]'])
+    assert.equal(readableCopy(masked.replace('[typed]', 'coffee'), masked, two), masked);
+  // the word inside the piece, words put together like a password, a given name, a code after "@"
+  for (const [masked, typed] of [['I wrote [typed] there', 'The door code is orange'], ['I wrote [typed] there', 'coffee-river'], ['I wrote [typed] there', 'Coffee!River'], ['I wrote [typed] there', 'CoFFee'], ['I wrote [typed] there', 'coffee_river'], ['Booking #[typed] came', 'A1B2C3'],
+    ['Hello @[typed]', 'Tr0ub4dor'], ['Hello @[typed]', 'Passw0rd1'], ['Hello @[typed]', 'Summer2024'], ['Hello @[typed]', 'coffee-kx9mv2'], ['Hello (@[typed])', 'QX7F3K'], ['Hello $$@[typed]', 'fieldnote'], ['Password: @[typed]', 'fieldnote-m9t']])
+    assert.equal(readableCopy(masked.replace('[typed]', typed), masked, two), masked, typed);
+  for (const typed of ['fieldnote-m9t', 'coffee_ads24', 'Fieldnote', 'coffee.river']) assert.equal(readableCopy(`Hello @${typed}!`, 'Hello @[typed]!', two), `Hello @${typed}!`);
+  // a phrase told in two messages, when any text of the recording names it
+  const parts = [WORDS.split(' ').slice(0, 3), WORDS.split(' ').slice(3, 6)].map((w, i) => ({ kind: 'chat', ts: T0 + i, tabId: 0, role: 'agent', src: 'claude', task: 1, text: 'Entered ' + w.join(' then after that '), maskedText: 'Entered ' + w.map(() => '[typed]').join(' then after that ') }));
+  const told = (first) => ({ session: { id: 'c1', startedAt: T0, ...two }, tabs: [], chunks: [], steps: [{ kind: 'chat', ts: T0 - 1, tabId: 0, role: 'person', src: 'claude', task: 1, text: first }, ...parts] });
+  for (const [first, hidden] of [['Type my recovery phrase', true], ['Open my wallet', true], ['Here is the private key', true], ['Fill in the page', false]]) {
+    assert.equal(/coffee|garden|river/.test(JSON.stringify(asSaid(told(first)).steps)), !hidden, first);
+    assert.equal(/coffee|garden|river/.test(saidModel(buildSession(told(first), { studio: true })).chat.map(m => m.text).join()), !hidden, first);
+  }
+  assert.equal(readableCopy('Our token #A1B2C3 and the key @fieldnote-m9t', 'Our token #[typed] and the key @[typed]', two), 'Our token #[typed] and the key @[typed]');
+  // without the word list, or when the copy does not fit, nothing comes back
+  const { commonWords } = globalThis.ABX;
+  try { globalThis.ABX.commonWords = undefined; assert.equal(readableCopy('a script here', 'a [typed] here', two), 'a [typed] here'); } finally { globalThis.ABX.commonWords = commonWords; }
+  assert.equal(readableCopy('I wrote to dana@QX7F3K', 'I wrote to dana@[typed]', two), 'I wrote to dana@[typed]');
+  assert.equal(readableCopy('another script', 'does not fit [typed]', two), 'does not fit [typed]');
+  assert.equal(readableCopy('a script here', 'a [typed] here', { typed: { v: 3 } }), 'a [typed] here');
+  const many = 'script then window, '.repeat(5000), t0 = performance.now();
+  readableCopy(many, many.replaceAll('script', '[typed]').replaceAll('window', '[typed]'), two);
+  assert.ok(performance.now() - t0 < 1000);
+});
+
+test('what an agent reads and a blurred export keep ordinary typed words covered', async () => {
+  const text = 'Write a script for the first one', maskedText = 'Write a [typed] for the first one';
+  const row = { kind: 'chat', ts: T0, tabId: 0, role: 'agent', src: 'claude', task: 1, text, maskedText };
+  const dump = { session: { id: 'c1', startedAt: T0, endedAt: T0 + 1000, ...two, agents: [{ id: 1, title: text, maskedTitle: maskedText, inputs: [{ text, maskedText }] }] }, steps: [row], tabs: [], chunks: [] };
+  const plain = { text: (t) => t, url: (u) => u };
+  assert.equal(stepSummary(row, plain, T0).text, maskedText, 'show');
+  const model = buildSession(dump, { studio: true });
+  assert.equal(model.chat[0].text, maskedText, 'a blurred export reads this copy');
+  assert.equal(saidModel(model).chat[0].text, text, 'one without blur reads this one');
+  assert.deepEqual([asSaid(dump).steps[0].text, asSaid(dump).session.agents[0].title, asSaid(dump).session.agents[0].inputs[0].text], [text, text, text]);
+  assert.doesNotMatch(JSON.stringify(portableDump(dump)), /script/, 'a copy that leaves the browser keeps the covered words');
+});
+
+test('without blur an export has the words as they were said, and still no code that was typed', () => {
+  const text = 'Snowdon is 1,085 m high. Recovery key: 7F3K-92QD', maskedText = '[typed] is [typed] m high. Recovery key: [typed]';
+  const said = 'Snowdon is 1,085 m high. Recovery key: [typed]';
+  const row = { kind: 'chat', ts: T0, tabId: 0, role: 'agent', src: 'claude', task: 1, text, maskedText };
+  const dump = { session: { id: 'c1', startedAt: T0, typed: { v: 1, h: [] }, agents: [{ id: 1, title: text, maskedTitle: maskedText, inputs: [{ text, maskedText }] }] }, steps: [row], tabs: [], chunks: [] };
+  const out = asSaid(dump), model = saidModel(buildSession(dump, { studio: true }));
+  assert.equal(out.steps[0].text, said);
+  assert.equal(out.session.agents[0].title, said);
+  assert.equal(out.session.agents[0].inputs[0].text, said);
+  assert.equal(model.chat[0].text, said);
+  assert.doesNotMatch(JSON.stringify([out, model.steps, model.chat, model.said]), /masked|7F3K/);
+  assert.equal(row.text, text);
+  for (const [t, m, want] of [['use tokens 482913 now', 'use [typed] now', 'use tokens [typed] now'], ['I said QXFKPLMT here', 'I said [typed] here', 'I said [typed] here'], ['Fly in 2026', 'Fly in [typed]', 'Fly in 2026'], ['I used 7F3K-92QD today', 'I used [typed] today', 'I used [typed] today'],
+    ['Recovery key: apple river stone', 'Recovery key: [typed]', 'Recovery key: [typed]'], ['another text 482913', 'does not fit [typed]', 'does not fit [typed]'], ['same', undefined, 'same']]) assert.equal(readableCopy(t, m, dump.session), want);
+  // a long message whose copy does not fit, because a "+" was decoded in it, is answered at once
+  const towns = ['Lisbon', 'Porto', 'Braga', 'Coimbra', 'Aveiro', 'Evora'], long = 'I filled in ' + towns.join(', ') + '. ' + 'Then I read the list, line by line, and compared it, '.repeat(55) + 'with 4+ stars.';
+  const copy = towns.reduce((t, town) => t.replace(town, '[typed]'), long).replace('4+ stars', '4  stars'), t0 = performance.now();
+  assert.equal(readableCopy(long, copy, dump.session), copy);
+  assert.ok(performance.now() - t0 < 1000);
+});
+
+test('what was taken out as a typed secret is not put back without blur, whatever it looks like', () => {
+  const text = 'I entered QXFKPLMT, mybluecat and dress', maskedText = 'I entered [typed], [typed] and dress';
+  const row = { kind: 'chat', ts: T0, tabId: 0, role: 'agent', src: 'claude', task: 1, text, maskedText };
+  // the last two came back after a crash without their record; the library received the second of them
+  for (const typed of [{ v: 2, h: [] }, undefined, cleanTyped(undefined)]) {
+    const dump = { session: { id: 'c1', startedAt: T0, typed, agents: [{ id: 1, title: text, maskedTitle: maskedText, inputs: [{ text, maskedText }] }] }, steps: [row], tabs: [], chunks: [] };
+    const out = asSaid(dump), model = saidModel(buildSession(dump, { studio: true }));
+    assert.deepEqual([out.steps[0].text, out.session.agents[0].title, out.session.agents[0].inputs[0].text, model.chat[0].text], Array(4).fill(maskedText));
+  }
+});
+
 test('say: posts a turn to the live recording; person/agent, kind, at; read back redacted', async () => {
   const { deps, db } = fakeDeps();
   const r = createRouter(deps);
   await r.handle(req('start', {}, { agent: 'aside' }));
-  let res = await r.handle(req('say', { text: 'Reply to sara.ahmed@northwind.test', role: 'person', at: '1970-01-01T00:00:01.000Z' }, { agent: 'aside' }));
+  let res = await r.handle(req('say', { text: 'Reply to sara.ahmed@northwind.io', role: 'person', at: '1970-01-01T00:00:01.000Z' }, { agent: 'aside' }));
   assert.equal(res.ok, true, JSON.stringify(res));
   assert.deepEqual(res.result, { sessionId: 's5000', ts: 5000, t: 0, role: 'person', placedAtStart: true });
   res = await r.handle(req('say', { text: 'Opening Gmail', kind: 'action' }, { agent: 'aside' }));
@@ -225,7 +375,7 @@ test('say: posts a turn to the live recording; person/agent, kind, at; read back
   assert.equal(res.error.code, 'bad_request');
   assert.equal(validateRequest(req('say', { text: 'x', role: 'system' })).ok, false);
   assert.equal(validateRequest(req('say', { text: 'x', kind: 'chatter' })).ok, false);
-  assert.equal(validateRequest(req('say', { text: 'x'.repeat(4001) })).ok, false);
+  assert.equal(validateRequest(req('say', { text: 'x'.repeat(600001) })).ok, false);
   await r.handle(req('stop', {}, { agent: 'aside' }));
   db.settings.privateSuggested = false;
   res = await r.handle(req('recording.get', { id: 's5000' }, { agent: 'aside' }));
@@ -360,7 +510,7 @@ test('say and chat-import on the CLI, MCP and agent-page surfaces', () => {
 });
 
 test('parseTranscript: a system or tool line in a text transcript ends the message before it and is left out', () => {
-  const p = parseTranscript(['Person: send it', 'Tool: {"page": "jane@corp.test secret"}', 'more tool output', 'System: you are an agent', 'Agent: sent', 'Developer: hidden'].join('\n'));
+  const p = parseTranscript(['Person: send it', 'Tool: {"page": "jane@corp.com secret"}', 'more tool output', 'System: you are an agent', 'Agent: sent', 'Developer: hidden'].join('\n'));
   assert.deepEqual(p.messages.map((m) => [m.role, m.text]), [['person', 'send it'], ['agent', 'sent']]);
   assert.equal(p.skipped, 3);
   assert.doesNotMatch(JSON.stringify(p.messages), /secret|tool output|you are an agent|hidden/);
@@ -455,7 +605,7 @@ test('SOP: steps under what was asked, with the plan and the result, blurred; ch
   const m = buildSession(dump());
   const md = buildSopMarkdown(m, { blur: true, detect: D, opts: {} });
   assert.match(md, /> \*\*Asked:\*\* Write to \\\[email\\\]\n>\n> \*\*Plan:\*\* Opening A, then B\n\n/);
-  assert.ok(!md.includes('jane@corp.test'));
+  assert.ok(!md.includes('jane@corp.com'));
   assert.ok(md.indexOf('**Asked:**') < md.indexOf('1. '), 'the request before the first step');
   assert.ok(md.indexOf('> **Result:** Done') > md.lastIndexOf('Clicked'), 'the result after the last step');
   const plain = buildSopMarkdown(m, { blur: true, detect: D, opts: {}, chat: false });
@@ -476,10 +626,53 @@ test('Studio pane helpers: the source chip and the steps folded under each messa
   assert.equal(chatSource([{ src: 'import' }, { src: 'import' }]), 'Imported');
   assert.equal(chatSource([{ src: 'post', agent: 'claude' }, { src: 'post' }]), 'claude');
   assert.equal(chatSource([{ src: 'post' }]), '');
+  assert.equal(chatSource([{ src: 'post', agent: 'offview' }, { src: 'post', agent: 'offview' }]), '', 'the command\'s own name is not a source worth a chip');
   const steps = [{ ts: 1, kind: 'click' }, { ts: 2, kind: 'focus' }, { ts: 3, kind: 'input' }, { ts: 6, kind: 'click' }, { ts: 9, kind: 'nav' }];
   const chat = [{ ts: 0 }, { ts: 5 }];
   assert.deepEqual(stepsUnder(steps, chat, 0), [0, 2], 'up to the next message, tab focus left out');
   assert.deepEqual(stepsUnder(steps, chat, 1), [3, 4], 'the last message keeps the rest');
+});
+
+test('a posted answer shows its Markdown as style or plain words, never as asterisks', async () => {
+  const { saidHtml, saidText } = await import('../extension/core/aside-display.js');
+  const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const answer = { role: 'agent', intent: 'result', src: 'post', text: '**Ben Nevis is the highest**, at 1,345 m. See [the page](https://en.wikipedia.org/wiki/Ben_Nevis) and run `offview show`. 2 * 3 * 4 < 30.' };
+  assert.equal(saidHtml(answer, esc), '<span class="aside-strong">Ben Nevis is the highest</span>, at 1,345 m. See <span class="aside-link">the page</span> and run <span class="aside-code">offview show</span>. 2 * 3 * 4 &lt; 30.');
+  assert.equal(saidText(answer), 'Ben Nevis is the highest, at 1,345 m. See the page and run offview show. 2 * 3 * 4 < 30.');
+  // the caller's escape, which is also where blur happens, gets the whole visible message first and then each piece
+  const seen = [];
+  saidHtml(answer, t => { seen.push(t); return ''; });
+  assert.deepEqual(seen, [saidText(answer), '', 'Ben Nevis is the highest', ', at 1,345 m. See ', 'the page', ' and run ', 'offview show', '. 2 * 3 * 4 < 30.']);
+  // a mark inside a mark, and a path, which this leaves to the reader's own blur
+  assert.equal(saidText({ role: 'agent', text: '**Saved [the report](file.md)** in /home/u/out' }), 'Saved the report in /home/u/out');
+  // a person's words, a command and its output are shown exactly as written
+  for (const m of [{ role: 'person', text: 'Use **two** stars and `ticks`' }, { role: 'agent', intent: 'command', text: 'echo **x** `y`' }, { role: 'agent', intent: 'output', text: '**x**' }]) {
+    assert.equal(saidHtml(m, esc), m.text);
+    assert.equal(saidText(m), m.text);
+  }
+  assert.equal(saidHtml({ role: 'agent' }, esc), '');
+});
+
+test('style never costs protection: blur and folder hiding read the whole visible message, across where a style starts or ends', async () => {
+  const { asideHtml, saidHtml, saidText, hideHome } = await import('../extension/core/aside-display.js');
+  const { redactHtml } = await import('../extension/ui/mask.js');
+  const { blurOptions } = await import('../extension/core/studio-sop.js');
+  const opts = blurOptions({ blur: { enabled: true, names: true, amounts: false, terms: [] } }, {});
+  const blur = t => redactHtml(hideHome(t), opts, 'abx-redact');
+  // a number beside its bold label: a posted chat, and an Aside or coding chat through its own renderer
+  const phone = { role: 'agent', intent: 'result', text: '**Phone:** 5550100' };
+  for (const html of [saidHtml(phone, blur), asideHtml({ ...phone, src: 'aside' }, blur)]) {
+    assert.ok(!html.includes('5550100') && !html.includes('**'), html);
+    assert.equal(html, blur('Phone: 5550100'), 'where the pieces would show more than the whole text, the whole text is what is shown');
+  }
+  // a path with a bold folder in it, in a posted chat: hidden as one path, as before
+  const report = { role: 'agent', intent: 'result', src: 'post', text: 'The report is in /home/fixture/**sample-report**/trial.txt' };
+  assert.equal(saidHtml(report, blur), 'The report is in [local file]');
+  assert.equal(blur(saidText(report)), 'The report is in [local file]');
+  assert.equal(saidHtml({ role: 'agent', text: '**Phone:** 5550100' }, blur), 'Phone: <span class="abx-redact" data-kind="phone" role="img" aria-label="hidden phone">•••••••</span>');
+  // where style changes nothing that is hidden, it is kept, with the hidden part still hidden inside it
+  const mail = saidHtml({ role: 'agent', text: 'Write to **jordan@example.com** today' }, blur);
+  assert.match(mail, /^Write to <span class="aside-strong"><span class="abx-redact" data-kind="email"[^>]*>•+<\/span><\/span> today$/);
 });
 
 test('SOP: the result is the last answer before the next instruction, even with no step after it', async () => {

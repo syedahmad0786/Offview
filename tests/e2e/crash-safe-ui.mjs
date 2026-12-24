@@ -220,6 +220,8 @@ try {
     await w.truncate(last[1] + Math.floor(last[2] / 2));
     await w.close();
   }, { dir: dirA, file: (await rig.catalog(a.id)).file, rows: whole.rows.chunks2 });
+  // a page that has read a megabyte of the file keeps it: the cut is met by a page that reads the file from disk
+  await rig.control.reload();
   assert.ok((await rig.data(a.id)).error, 'reading past the cut fails');
   const viewA = await open('viewer', '/viewer.html?session=' + encodeURIComponent(a.id));
   if (!BASE) {

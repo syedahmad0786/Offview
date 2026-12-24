@@ -16,7 +16,7 @@ const grouped = (deps, db) => {
   return createRouter(deps);
 };
 
-// regression privacy incident: a start with no scope took the calling tab's whole group, which in Aside is shared with
+// A start with no scope took the calling tab's whole group, which in Aside is shared with
 // the person's own tabs. No scope now means claim-only, from every agent surface, with or without a key.
 test('a start with no scope is claim-only from every agent surface, keyed or not: never the group, never all tabs', async () => {
   const cases = [
@@ -61,7 +61,7 @@ test('an explicit group scope: the id never comes from page arguments or non-pag
   assert.equal(res.ok, true);
   assert.deepEqual([db.started.at(-1).scope, db.started.at(-1).groupId], ['group', 7]);
   // agent page with an explicit scope keeps that scope
-  res = await r.handle(req('start', { scope: 'tabs', tabIds: [12], sessionKey: 'explicit-tabs' }), { via: 'page', callerTab: { id: 20, groupId: 7 } });
+  res = await r.handle(req('start', { scope: 'tabs', tabIds: [12], sessionKey: 'explicit-tabs' }), { via: 'page', callerTab: { id: 12, groupId: 7 } });
   assert.equal(res.ok, true);
   assert.deepEqual([db.started.at(-1).scope, db.started.at(-1).tabIds], ['tabs', [12]]);
   assert.equal(validateRequest(req('start', { groupId: -1 })).ok, false);
@@ -80,11 +80,11 @@ test('note: same preconditions as mark; text is redacted when read back and in e
   const r = createRouter(deps);
   let res = await r.handle(req('note', { text: 'x' }));
   assert.equal(res.error.code, 'conflict');
-  assert.equal(validateRequest(req('note', { text: 'x'.repeat(4001) })).ok, false);
+  assert.equal(validateRequest(req('note', { text: 'x'.repeat(600001) })).ok, false);
   assert.equal(validateRequest(req('note', { text: 'x', title: 'y'.repeat(121) })).ok, false);
   assert.equal(validateRequest(req('note', {})).ok, false);
   await r.handle(req('start', {}, { agent: 'aside' }));
-  res = await r.handle(req('note', { text: 'Reply to sara.ahmed@northwind.test about invoice', title: 'Task for Northwind' }, { agent: 'aside' }));
+  res = await r.handle(req('note', { text: 'Reply to sara.ahmed@northwind.io about invoice', title: 'Task for Northwind' }, { agent: 'aside' }));
   assert.equal(res.ok, true, JSON.stringify(res));
   assert.deepEqual(res.result, { sessionId: 's5000', ts: 7500, t: 2500 });
   const row = db.steps.get('s5000').at(-1);

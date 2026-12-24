@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRig, waitFor } from './crash-safe-lib.mjs';
+import { holdTabs } from './held-tabs.mjs';
 
-// regression: files hold no key, so a restored keyed record keeps only keyed and the key's tag. The original key proves
+// Files hold no key, so a restored keyed record keeps only keyed and the key's tag. The original key proves
 // itself against the tag; every other caller (another key, or no key under the same agent name) is refused.
 async function keyedRecovery({ stop }) {
   const rig = await createRig();
@@ -24,8 +25,9 @@ async function keyedRecovery({ stop }) {
     const source = await rig.browser.newPage();
     await source.goto(rig.base + '/owner');
     const tabId = await rig.control.evaluate(async address => (await chrome.tabs.query({ url: address }))[0].id, source.url());
-    const start = await call('start', { scope: 'tab', tabIds: String(tabId) });
+    const start = await call('start');
     assert.equal(start.ok, true);
+    await holdTabs(rig.worker, 'fixture-owner', tabId);
     const id = start.result.sessionId;
     await waitFor(async () => (await rig.data(id)).rows.chunks2.length, 'first snapshot');
     if (stop) {
@@ -54,3 +56,55 @@ async function keyedRecovery({ stop }) {
 
 test('the recording owner can still read their finished recording after store recovery', () => keyedRecovery({ stop: true }));
 test('the recording owner, and nobody else, reads a recording that was live at the crash after recovery', () => keyedRecovery({ stop: false }));
+
+test('upgrading a shared local store locks it in place and preserves the running owner', async () => {
+  const rig = await createRig();
+  try {
+    const page = async () => {
+      const source = await rig.browser.newPage();
+      await source.goto(rig.base + '/still');
+      return rig.control.evaluate(async url => (await chrome.tabs.query({ url }))[0].id, source.url());
+    };
+    const readable = tabId => rig.control.evaluate(async tabId => {
+      const [probe] = await chrome.scripting.executeScript({ target: { tabId }, func: async () => {
+        try { return !!(await chrome.storage.local.get('abxKeySecret')).abxKeySecret; } catch { return false; }
+      } });
+      return probe.result;
+    }, tabId);
+    const task = async query => {
+      const tab = await rig.browser.newPage();
+      try {
+        await tab.goto(new URL('/agent.html?agent=fixture&sessionKey=upgrade-owner&' + query, rig.worker.url()).href);
+        await tab.waitForFunction(() => ['ok', 'error'].includes(document.body.dataset.state));
+        return await tab.locator('#result').evaluate(el => JSON.parse(el.textContent));
+      } finally { await tab.close(); }
+    };
+    await rig.send({ cmd: 'agent.consent', set: { enabled: true } });
+    const tabId = await page();
+    const start = await task('cmd=start');
+    assert.equal(start.ok, true);
+    await holdTabs(rig.worker, 'upgrade-owner', tabId);
+    const id = start.result.sessionId;
+    await waitFor(async () => (await rig.data(id)).rows.chunks2.length, 'first snapshot');
+    const saved = await rig.control.evaluate(async () => {
+      const local = chrome.storage.local;
+      await local.setAccessLevel({ accessLevel: 'TRUSTED_AND_UNTRUSTED_CONTEXTS' });
+      await local.set({
+        abxBackup: { enabled: false }, abxBackupOwed: { removes: { fixture: true } }, abxBackupState: { at: 123 },
+        abxTelemetry: { enabled: false, changedAt: 100, changedFrom: 'cli' }, abxTelemetrySent: [{ at: 90, body: '{}' }],
+      });
+      return local.get(['abxKeySecret', 'abxSettings', 'abxBackup', 'abxBackupOwed', 'abxBackupState', 'abxTelemetry', 'abxTelemetrySent']);
+    });
+    assert.equal(await readable(tabId), true);
+    await rig.restart();
+    assert.equal(await readable(await page()), false);
+    assert.equal(await rig.control.evaluate(async saved => {
+      const current = await chrome.storage.local.get(Object.keys(saved));
+      return Object.keys(saved).every(k => JSON.stringify(saved[k]) === JSON.stringify(current[k]));
+    }, saved), true, 'existing values are unchanged');
+    const status = await task('cmd=status');
+    assert.equal(status.result?.recording, true);
+    assert.equal(status.result.sessionId, id);
+    assert.ok((await rig.data(id)).rows.chunks2.length);
+  } finally { await rig.close(); }
+});

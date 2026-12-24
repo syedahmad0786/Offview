@@ -91,21 +91,27 @@ export function admitted(record, pageId, n, ids) {
   })) };
 }
 
-// '<member>:<tag>' entries of a batch, per member. A tag is only ever returned for the member named with it.
+// '<member>:<tag>' entries of a batch, per member. A tag is only ever returned for the member named with it. '<member>:!<tag>'
+// is one that must not be stored (held), '<member>:~<tag>' one of an ordinary word (plain): when the list is full, only those
+// are left out. What may be a secret is always returned.
 const TAG = /^[A-Za-z0-9_-]{11}$/;
 export function typedByMember(list, max) {
   const out = new Map();
   for (const entry of Array.isArray(list) ? list : []) {
     if (typeof entry !== 'string') continue;
     const cut = entry.lastIndexOf(':');
-    const tag = entry.slice(cut + 1);
+    const hold = entry[cut + 1] === '!', plain = entry[cut + 1] === '~', tag = entry.slice(cut + (hold || plain ? 2 : 1));
     if (cut < 1 || !TAG.test(tag)) continue;
     const id = entry.slice(0, cut);
     let slot = out.get(id);
     if (!slot) out.set(id, slot = { tags: new Set(), overflow: false });
+    if (!hold) slot.held?.delete(tag);
+    if (!plain) slot.plain?.delete(tag);
     if (slot.tags.has(tag)) continue;
-    if (slot.tags.size >= max) { slot.overflow = true; continue; }
+    if (slot.tags.size >= max) { slot.overflow = true; if (plain) continue; }
     slot.tags.add(tag);
+    if (plain) (slot.plain ||= new Set()).add(tag);
+    if (hold) (slot.held ||= new Set()).add(tag);
   }
   return out;
 }

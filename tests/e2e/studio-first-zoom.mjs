@@ -1,3 +1,4 @@
+import { workerURL } from './worker-url.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -23,7 +24,7 @@ const dir = await mkdtemp(path.join(os.tmpdir(), 'studio-first-zoom-'));
 let ctx;
 try {
   ctx = await nativeBrowser(path.join(dir, 'profile'), process.env.ABX_EXT || path.join(root, 'extension'), dir);
-  const worker = await poll(async () => (await ctx.targets()).find(t => t.type === 'service_worker' && t.url.endsWith('/sw.js')), 'worker');
+  const worker = await poll(async () => (await ctx.targets()).find(t => t.type === 'service_worker' && t.url === workerURL), 'worker');
   const origin = new URL('/', worker.url).href;
   const control = await ctx.page(origin + 'library.html');
   await poll(() => control.evaluate(() => chrome.runtime?.id && document.readyState === 'complete'), 'library');

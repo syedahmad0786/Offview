@@ -1,4 +1,4 @@
-// regression privacy regression: an agent task's `open&start=true` with autopilot was refused,
+// An agent task's `open&start=true` with autopilot was refused,
 // so it fell back to `start` with a key and no scope, which took the whole shared tab group and with it the person's
 // own tabs. These tests hold the router's side of the fix: the same options on open, claim-only without a scope,
 // URL patterns as a rule for later tabs only, and a readable reason when a recording ends itself.
@@ -13,7 +13,7 @@ const native = { via: 'native' };
 const page = { via: 'page', callerTab: { id: 107, groupId: 7, windowId: 1 } };
 const AUTOPILOT = { idleMinutes: 1, exportVideo: false, exportSop: false };
 
-test('the incident sequence: open&start=true takes autopilot, and the fallback start with no scope claims nothing', async () => {
+test('the whole sequence: open&start=true takes autopilot, and the fallback start with no scope claims nothing', async () => {
   // what the Aside task sent first: the address form, as the agent page decodes it
   const query = { sessionKey: 'glacier-1211-mxisz1ut', start: 'true', url: 'https://example.com/glacier', autopilot: JSON.stringify(AUTOPILOT) };
   const args = coerceArgs('open', query);
@@ -81,7 +81,7 @@ test('autopilot.maxMinutes: a whole number of minutes up to a day, passed on onl
   assert.equal(db.started[1].autopilot, undefined, 'the recorder applies its own default limit');
 });
 
-test('tabs.add: ids are the caller\'s claim; a URL pattern is a rule and never takes a tab that was open before the start', async () => {
+test('tabs.add: neither an id nor a URL pattern takes a tab that was open before the start', async () => {
   const { deps, db } = fakeDeps();
   const r = createRouter(deps);
   const id = (await r.handle(req('start', { sessionKey: 'k-add' }), native)).result.sessionId;
@@ -91,22 +91,25 @@ test('tabs.add: ids are the caller\'s claim; a URL pattern is a rule and never t
   assert.equal(res.ok, true, JSON.stringify(res));
   assert.deepEqual(db.claims.at(-1), { sessionId: id, tabIds: [11, 12], share: false, byRule: true });
   assert.deepEqual(res.result.tabs.map((t) => t.outcome), ['preexisting', 'preexisting']);
-  assert.match(res.result.hint, /only by its id/);
-  // by id: the caller names the exact tab
+  assert.match(res.result.hint, /new tab of your own/);
+  // by id: naming the exact tab is not enough either
   res = await r.handle(req('tabs.add', { sessionKey: 'k-add', tabIds: [11] }), native);
   assert.deepEqual(db.claims.at(-1), { sessionId: id, tabIds: [11], share: false });
-  assert.deepEqual(res.result.tabs.map((t) => t.outcome), ['added']);
-  assert.equal(res.result.hint, undefined);
-  // both at once: the id is an exact claim, the other match stays a rule
+  assert.deepEqual(res.result.tabs.map((t) => t.outcome), ['not_yours']);
+  assert.match(res.result.hint, /new tab of your own/);
+  // both at once
   const before = db.claims.length;
   res = await r.handle(req('tabs.add', { sessionKey: 'k-add', tabIds: [11], urls: ['mail.google.com', 'gohighlevel.com'] }), native);
   assert.deepEqual(db.claims.slice(before), [{ sessionId: id, tabIds: [11], share: false }, { sessionId: id, tabIds: [12], share: false, byRule: true }]);
-  assert.deepEqual(res.result.tabs, [{ tabId: 11, outcome: 'added' }, { tabId: 12, outcome: 'preexisting' }]);
+  assert.deepEqual(res.result.tabs, [{ tabId: 11, outcome: 'not_yours' }, { tabId: 12, outcome: 'preexisting' }]);
   assert.equal(res.result.sessionId, id);
   // a tab opened after the start is taken by pattern
   db.baseline.delete(12);
   res = await r.handle(req('tabs.add', { sessionKey: 'k-add', urls: ['gohighlevel.com'] }), native);
   assert.deepEqual(res.result.tabs, [{ tabId: 12, outcome: 'added' }]);
+  db.baseline.delete(11);
+  res = await r.handle(req('tabs.add', { sessionKey: 'k-add', tabIds: [11] }), native);
+  assert.deepEqual([res.result.tabs, res.result.hint], [[{ tabId: 11, outcome: 'added' }], undefined]);
 });
 
 test('a recording that ended itself says why in status and recording.get, in fixed words', async () => {

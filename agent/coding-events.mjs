@@ -1,4 +1,5 @@
 import { parse, textOf } from './aside-chat.mjs';
+import { teamSaid, toldAgain } from './coding-team.mjs';
 import { callToken, fileSource, pageSource, searchSource, shortLine, terminalText, TOOL_NAME } from './task-text.mjs';
 
 const codexShell = new Set(['exec_command', 'shell_command', 'shell']);
@@ -36,12 +37,56 @@ function cliCall(command) {
   return { verb: verb === 'record' ? 'start' : verb === 'save' ? 'stop' : verb, key };
 }
 
+// The simple commands of a longer one: a chain, a pipe, a script of several lines, what $( ) runs. Only good enough to
+// find which program is called: a name in quotes that holds one of these signs is cut there too.
+function simple(command) {
+  const out = [];
+  let piece = '', quote = '';
+  for (const c of command.replace(/\\\r?\n/g, ' ').replace(/"\$\(/g, '$(').replace(/\)"/g, ')')) {
+    if (quote ? c === quote : c === '"' || c === "'") quote = quote ? '' : c;
+    if (!quote && /[;|&\r\n(){}`]/.test(c)) { out.push(piece); piece = ''; } else piece += c;
+  }
+  return [...out, piece].map(p => p.replace(/\s\d?>.*$/, '').trim()).filter(Boolean);
+}
+const BEFORE = /^(?:(?:then|do|else|if|time|exec|command|nohup|sudo|export|env|\$)\s+|(?:timeout|gtimeout)\s+\S+\s+|\$?[\w:]+\s+=\s+|!\s*)/;
+const RUNS = /^(?:(?:\S*[\\/])?(?:ba|z|da|k)?sh|(?:\S*[\\/])?(?:powershell|pwsh|cmd)(?:\.exe)?)\s(?:.*?\s)??(?:-\w*c|-Command|\/c)\s+(["'])([^]*)\1$/i;
+const RUNNER = /^((?:\w+=\S*\s+)*)(?:\S*[\\/])?(?:(?:npx|bunx|bun|node)(?:\.exe|\.cmd)?|(?:pnpm|yarn)\s+(?:dlx|exec)|npm\s+(?:exec|x))\s+(?:-\S+\s+)*/i;
+// Every program a command calls, with what follows it: what a shell is given with -c counts as part of the command.
+function* called(command, depth = 0) {
+  for (let piece of simple(command)) {
+    const inner = RUNS.exec(piece);
+    if (inner) { if (depth < 2) yield* called(inner[2], depth + 1); continue; }
+    while (BEFORE.test(piece)) piece = piece.replace(BEFORE, '');
+    piece = piece.replace(/\b(\w+)=(["'])([^"'\s]*)\2/g, '$1=$3').replace(/^(?:(?!OFFVIEW_SESSION_KEY=)\w+=(?:"[^"]*"|'[^']*'|[^\s"'])*\s+)+/, '');
+    yield piece.replace(RUNNER, '$1');
+  }
+}
+// A start inside a longer command, as { verb, key }.
+function startIn(command) {
+  if (/offview/i.test(command)) for (const piece of called(command)) {
+    const call = cliCall(piece);
+    if (call?.verb === 'start') return call;
+  }
+}
+// Another agent's program: what it starts belongs to its own session, though it inherits this one's ID.
+const AGENT = /^(?:claude|claude-code|codex|grok|gemini|gemini-cli|agy|cursor-agent|copilot|opencode|aider|qwen|goose|amp|droid|crush)$/i;
+function runsAgent(command) {
+  for (const piece of called(command)) {
+    const program = piece.split(/\s/, 1)[0].replace(/["']/g, '').split(/[\\/]/).at(-1);
+    if (AGENT.test(program.replace(/(?:\.exe|\.cmd|\.js|\.mjs|@[\w.-]+)$/i, ''))) return true;
+  }
+  return false;
+}
+const BACKGROUND = /(?:^|[^&>])&\s*(?:$|[\r\n;)])|\b(?:nohup|setsid|start-process|start-job)\b/i;
+
 function tool(at, name, args, id, extra = {}) {
   if (typeof name !== 'string' || !TOOL_NAME.test(name)) return;
   let command = terminal.has(name) ? commandOf(args) : '';
   const offview = /^(?:mcp__offview__)?offview_(.+)$/.exec(name);
-  const control = offview ? { verb: offview[1], key: args.sessionKey } : cliCall(command);
-  if (control) return { at, control, id, uuid: extra.uuid };
+  const control = offview ? { verb: offview[1], key: args.sessionKey } : cliCall(command) || startIn(command);
+  const shell = terminal.has(name) && { shell: true, ...(runsAgent(command) && { agent: true }),
+    ...((args.run_in_background === true || BACKGROUND.test(command)) && { background: true }) };   // what coding-record.mjs looks for a start in
+  if (control) return { at, control, id, uuid: extra.uuid, ...shell };
   if (/OFFVIEW_SESSION_KEY|--session-key\b|<<|(?:^|\s)apply_patch\b/i.test(command)) command = '';
   let source;
   const op = name.split('__').at(-1);
@@ -53,11 +98,12 @@ function tool(at, name, args, id, extra = {}) {
   const trace = { tool: name, ...(call && { call }), ...(skill && { skill }), ...(source && { sources: [source] }) };
   if (questions.has(name)) return { at, id, kind: 'question', text: 'Asked a question', trace, ...extra };
   const text = skill ? `Used ${skill} skill` : command && terminalLine(shortLine(args.description)) || `Used ${name}`;
-  return { at, id, kind: 'action', text, trace, ...(command && { command }), ...extra };
+  return { at, id, kind: 'action', text, trace, ...(command && { command }), ...shell, ...extra };
 }
 
 function* claude(row, at, edits) {
-  const m = row.message;
+  const m = row.message, order = row.type === 'user' && row.isMeta && toldAgain(row);
+  if (order) yield { at, kind: 'instruction', text: order };
   if (!m || row.isSidechain || row.isMeta || row.turnCompanion || row.isCompactSummary || row.agentId || row.type !== m.role) return;
   const blocks = Array.isArray(m.content) ? m.content : [];
   if (row.type === 'user') {
@@ -73,19 +119,51 @@ function* claude(row, at, edits) {
     }
     if (!results.length && !row.sourceToolUseID) {
       const text = textOf(m.content);
-      if (text && !/^<(?:command-name|local-command-|tool-use-|system-reminder|task-notification)/.test(text)) yield { at, kind: 'instruction', text };
+      if (/<command-name>\/clear</.test(text)) yield { at, end: true, cleared: true };
+      const said = teamSaid(text, row.helper);
+      if (said) for (const e of said) yield { at, ...e };
+      else if (text && !/^<(?:command-name|local-command-|tool-use-|system-reminder|task-notification)/.test(text)) yield { at, kind: 'instruction', text };
     }
   } else if (row.type === 'assistant') {
     for (const p of blocks) {
       if (p?.type === 'text') yield { at, text: p.text, ...(m.stop_reason === 'end_turn' && { kind: 'result' }) };
       if (p?.type === 'thinking' && !p.redacted) yield { at, kind: 'thinking', text: p.thinking };
-      if (p?.type === 'tool_use') {
-        const call = tool(at, p.name, p.input || {}, p.id, { uuid: row.uuid });
+      if (p?.name === 'SubagentHandback' && typeof p.input?.message === 'string') yield { at, text: p.input.message, kind: 'result' };   // how a helper reports in auto mode
+      else if (row.helper && p?.name === 'SendMessage' && typeof p.input?.message === 'string') {   // how a teammate reports, and speaks to another one
+        const to = shortLine(p.input.to);
+        yield to === 'team-lead' ? { at, text: p.input.message, kind: 'result' } : { at, text: `To ${to}: ${p.input.message}` };
+      }
+      else if (p?.type === 'tool_use') {
+        const helps = p.name === 'Agent' || p.name === 'Task', mate = (helps || p.name === 'SendMessage') && shortLine(helps ? p.input?.name : p.input?.to);
+        const title = helps && shortLine([p.input?.name, p.input?.description].filter(s => typeof s === 'string' && s.trim()).join(': '));   // the helper's name
+        const call = tool(at, p.name, p.input || {}, p.id, { uuid: row.uuid, ...(title && { title }), ...(mate && { mate }),
+          ...(mate && !helps && typeof p.input.message === 'string' && { letter: p.input.message, ...(!/^a[0-9a-f]{16}$/.test(mate) && { text: `Wrote to ${mate}` }) }) });
         if (edits && call?.trace?.call && (p.name === 'Edit' || p.name === 'Write')) edits.set(call, { input: p });
         yield call;
       }
     }
   }
+}
+
+// The answer of a start command, also where the shell or other commands wrote before or after it.
+function startAnswer(output) {
+  const whole = parse(output);
+  if (whole) return whole;
+  for (let from = output.indexOf('{'), n = 0; from >= 0 && n < 50; from = output.indexOf('{', from + 1), n++) {
+    let depth = 0, quoted = false;
+    for (let i = from; i < output.length; i++) {
+      const c = output[i];
+      if (quoted) { if (c === '\\') i++; else if (c === '"') quoted = false; continue; }
+      if (c === '"') quoted = true;
+      else if (c === '{') depth++;
+      else if (c === '}' && !--depth) {
+        const answer = parse(output.slice(from, i + 1));
+        if (answer?.recording === true) return answer;
+        break;
+      }
+    }
+  }
+  return null;
 }
 
 const nonzero = code => Number.isSafeInteger(code) && code !== 0;
@@ -179,14 +257,23 @@ export function codingEvents(kind, rows, edits, usage) {
         const call = calls.get(e.result);
         if (!call || call.uuid && e.uuid && e.uuid !== call.uuid) continue;
         if (usage && kind === 'claude') linked.push(e);
+        call.endedAt ??= at;
         const edit = edits?.get(call);
         if (edit) {
           if (edit.receipt || !e.receipt || e.at < call.at || e.uuid != null && e.uuid !== call.uuid) edits.delete(call);
           else { edit.receipt = e.receipt; edit.at = e.at; }
         }
         if (kind === 'codex' && e.receipt) continue;
+        if (call.shell && typeof e.output === 'string') {
+          call.secrets = e.output.match(/\b[a-f0-9]{64}\b/gi) || [];   // where this was the start: its token, also of an answer that was cut
+          if (/^Process running with session ID/m.test(e.output)) call.background = true;
+        }
         if (call.control) {
-          if (call.control.verb === 'start' && !e.outcome) call.response = parse(e.output);
+          if (call.control.verb !== 'start') continue;
+          if (e.outcome) call.failed = true;
+          else {
+            call.response = startAnswer(e.output);
+          }
           continue;
         }
         if (e.outcome) {
@@ -209,6 +296,7 @@ export function codingEvents(kind, rows, edits, usage) {
   return events.flatMap(e => {
     if (edits && e.id && calls.get(e.id) !== e) edits.delete(e);
     if (e.response?.recording === true && e.response.reused === false && Number.isSafeInteger(e.response.startedAt)) from = e.response.startedAt;
+    else if (e.response?.recording === true && e.response.browser === 'agent') from = e.at;
     if (!e.result) return e;
     const call = calls.get(e.result), problem = problems.get(e.result);
     if (!problem) {

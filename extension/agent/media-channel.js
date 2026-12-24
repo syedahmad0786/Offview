@@ -28,14 +28,17 @@ export function createFileChannel(send, { ackMs = 30000, closeMs = Math.max(ackM
       for (const w of waiting.values()) { clearTimeout(w.timer); w.reject(new Error('The native bridge disconnected.')); }
       waiting.clear();
     },
-    async open(recording, name, size) {
+    // target 'exports': a personal video export, into the bridge's export folder instead of its rotating media folder;
+    // 'job': a file of the export job that is running (agent/job-files.mjs)
+    async open(recording, name, size, target) {
       const xfer = crypto.randomUUID();
-      await ask({ xfer, op: 'open', recording, name, ...(Number.isSafeInteger(size) ? { size } : {}) });
+      const to = target === 'exports' || target === 'job' ? { target } : {};
+      await ask({ xfer, op: 'open', recording, name, ...(Number.isSafeInteger(size) ? { size } : {}), ...to });
       let seq = 0, bytes = 0, closed = false;
       return {
-        async chunk(data, n) { await ask({ xfer, op: 'chunk', seq: seq++, data }); bytes += n; },
-        async close() { closed = true; const a = await ask({ xfer, op: 'close', bytes }, closeMs); return { path: a.path, bytes: a.bytes, sha256: a.sha256 }; },   // closeMs: the bridge syncs and renames, slow for a large file
-        abort() { if (closed) return Promise.resolve(); closed = true; return ask({ xfer, op: 'abort' }).catch(() => {}); },
+        async chunk(data, n) { await ask({ xfer, op: 'chunk', seq: seq++, data, ...to }); bytes += n; },
+        async close() { closed = true; const a = await ask({ xfer, op: 'close', bytes, ...to }, closeMs); return { path: a.path, bytes: a.bytes, sha256: a.sha256 }; },   // closeMs: the bridge syncs and renames, slow for a large file
+        abort() { if (closed) return Promise.resolve(); closed = true; return ask({ xfer, op: 'abort', ...to }).catch(() => {}); },
       };
     },
   };
@@ -49,8 +52,8 @@ export function textBase64(text) {
   return { data: btoa(binary), bytes: bytes.length };
 }
 // Writes one whole file given as base64. Returns { path, bytes, sha256 }.
-export async function putFile(channel, recording, name, data, bytes) {
-  const file = await channel.open(recording, name, bytes);
+export async function putFile(channel, recording, name, data, bytes, target) {
+  const file = await channel.open(recording, name, bytes, target);
   try {
     for (let i = 0; i < data.length; i += PIECE) {
       const piece = data.slice(i, i + PIECE);

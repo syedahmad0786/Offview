@@ -5,8 +5,10 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { mediaBrowser, pageUrl } from './agent-media-lib.mjs';
+import { mediaBrowser, pageUrl, unclaimedTab } from './agent-media-lib.mjs';
+import { blurOn } from './blur-on.mjs';
 import { poll } from './agent-video-browser.mjs';
+import { holdIn } from './held-tabs.mjs';
 
 if (process.platform === 'win32') process.exit(0);
 const out = process.env.PLAIN_OUT;
@@ -34,6 +36,7 @@ const server = http.createServer((req, res) => {
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const b = await mediaBrowser({ name: 'plain', dumps: [], hosts: ['dispatch.test'] });
+await blurOn(b.settings);
 const request = 'Check whether the order qualifies for priority dispatch.';
 const answer = 'The priority route was confirmed.';
 
@@ -109,9 +112,10 @@ try {
     const page = await b.ctx.page(`http://dispatch.test:${server.address().port}/${key}`);
     await page.cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
     await poll(() => page.evaluate(() => !!document.querySelector('button')), 'dispatch board');
-    const { tabId } = (await cli('tabs')).tabs.find(t => t.title === 'Dispatch board ' + key);
-    const start = await cli('start', '--tabs', tabId, ...(strict ? ['--strict'] : []));
-    assert.equal(start.tabs?.[0].outcome, 'added', JSON.stringify(start.error));
+    const tabId = await unclaimedTab(b.settings, page, 'Dispatch board ' + key, cli);
+    const start = await cli('start', ...(strict ? ['--strict'] : []));
+    assert.ok(start.recording, JSON.stringify(start.error));
+    await holdIn(b.ctx, key, tabId);
     await cli('say', request, '--role', 'person', '--kind', 'instruction');
     await wait(800);
     await page.evaluate(() => document.querySelector('input').focus());
@@ -161,7 +165,10 @@ try {
     await choose('plain');
     await wait(500);
     if (out) fs.writeFileSync(path.join(out, 'Studio.png'), Buffer.from((await viewer.cdp.send('Page.captureScreenshot')).data, 'base64'));
-    await viewer.evaluate(() => document.querySelector('#insExport [data-go]').click());
+    await viewer.evaluate(() => {
+      window.__abxExportInStudio = true;
+      document.querySelector('#insExport [data-go]').click();
+    });
     const studio = await poll(() => b.ctx.downloads[1], 'Studio download', 90000);
     decode(studio.file, { ...map, frames: status.frames }, { plain: true });
     keep(studio.file, 'Studio.mp4');

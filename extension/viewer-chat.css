@@ -15,14 +15,14 @@
 .vm.conv-on > #stage, .vm.conv-min > #stage { grid-column: 2; grid-row: 1; }
 .vm.conv-on > .steps, .vm.conv-min > .steps { grid-column: 3; grid-row: 1; }
 .cv-head { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 8px 0 16px; flex: none; }
-.cv-head h2 { margin: 0; font-size: var(--t-14, 14px); font-weight: 600; color: var(--ink); }
+.cv-head h2 { margin: 0; font-size: var(--t-14, 14px); font-weight: 600; color: var(--ink); white-space: nowrap; }
 .cv-head .cv-n { color: var(--ink-3); font-weight: 400; }
-.cv-src { padding: 2px 8px; border-radius: 999px; background: var(--stage); color: var(--ink-2); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 110px; }
+.cv-src { padding: 2px 8px; border-radius: 999px; background: var(--stage); color: var(--ink-2); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 110px; min-width: 0; }
 .cv-head .grow { flex: 1; }
 .cv-toggle { width: 28px; height: 28px; display: inline-grid; place-items: center; border: 0; border-radius: var(--r-6, 6px); background: none; color: var(--ink-2); cursor: pointer; }
 .cv-toggle[hidden] { display: none; }
 .cv-toggle:hover { background: var(--panel-2); color: var(--ink); }
-.cv-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cv-toggle:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 1px; }
 .conv .cv-toggle svg { transition: transform 160ms var(--ease, ease); }
 .vm.conv-min .conv .cv-toggle svg { transform: scaleX(-1); }
 .vm.conv-min .cv-head { flex-direction: column; height: auto; padding: 8px 0; gap: 10px; }
@@ -33,20 +33,20 @@
 .vm.conv-min .cv-head { order: -1; }
 .vm.conv-min .cv-head .cv-mini { display: inline-grid; }
 .cv-mini { display: none; place-items: center; color: var(--ink-3); position: relative; }
-.cv-mini .cv-dot { position: absolute; top: -4px; right: -6px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: #fff; font-size: 10px; line-height: 16px; text-align: center; }
+.cv-mini .cv-dot { position: absolute; top: -4px; right: -6px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: var(--on-accent, #fff); font-size: 10px; line-height: 16px; text-align: center; }
 .cv-list { list-style: none; margin: 0; padding: 0 12px 16px; overflow-y: auto; min-height: 0; flex: 1; display: flex; flex-direction: column; gap: 8px; }
 .cv-m { padding: 10px 12px; border-radius: var(--r-8, 8px); border: 1px solid transparent; transition: background-color 160ms var(--ease, ease), opacity 160ms var(--ease, ease); }
 .cv-m.person { background: var(--raised); border-color: var(--line); }
 .cv-m.cur { background: var(--accent-tint); border-color: transparent; }
-.cv-m.later { opacity: .55; }
+.cv-m.later { opacity: .66; } /* still behind the playhead's row, and its small grey words keep 4.5:1 (they had 3.9:1 at .55) */
 .cv-meta { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; font-size: 12px; color: var(--ink-2); }
 .cv-meta b { font-weight: 600; color: var(--ink-2); }
 .cv-kind { color: var(--accent-strong); font-weight: 500; }
 .cv-m summary { cursor: pointer; font-size: 13px; color: var(--ink-2); }
 .cv-m details[open] summary { margin-bottom: 6px; }
 .cv-t { padding: 1px 6px; border: 0; border-radius: 4px; background: var(--stage); color: var(--ink-2); font-size: 11px; cursor: pointer; }
-.cv-m.cur .cv-t, .cv-t:hover { background: var(--accent); color: #fff; }
-.cv-t:focus-visible, .cv-fold:focus-visible, .cv-steps button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cv-m.cur .cv-t, .cv-t:hover { background: var(--accent); color: var(--on-accent, #fff); }
+.cv-t:focus-visible, .cv-fold:focus-visible, .cv-steps button:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 1px; }
 .cv-text { color: var(--ink); font-size: var(--t-14, 14px); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 .cv-fold { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; padding: 2px 6px 2px 2px; border: 0; border-radius: 4px; background: none; color: var(--ink-3); font-size: 12px; cursor: pointer; }
 .cv-fold:hover { color: var(--ink); background: var(--stage); }

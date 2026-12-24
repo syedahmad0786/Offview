@@ -4,7 +4,7 @@ import { projectVideoChunks } from '../handoff/model.js';
 import { fmtTime } from './format.js';
 import { createProtectedSceneWindow, ProtectedSceneError } from './protected-agent-scene.js';
 import { createProtectedLayout, paintProtectedLayout, prepareProtectedLayout, ProtectedChecksumError } from './protected-agent-layout.js';
-import { detachVideoOutput, openAvcSpool, openVideoSpool } from './video-spool.js';
+import { EncoderError, canvasFrame, detachVideoOutput, openAvcSpool, openVideoSpool } from './video-spool.js';
 import { checkVideoSpoolOwner, videoSpoolOwner, withVideoSpoolOwner } from './video-spool-files.js';
 import { videoOmissions } from './video-omissions.js';
 
@@ -114,18 +114,24 @@ function deadline(promise, signal, ms, reason) {
   });
 }
 
-async function codec(fps, signal) {
+async function codec(fps, signal, software) {
   const base = { width: WIDTH, height: HEIGHT, bitrate: 2_000_000, bitrateMode: 'variable', framerate: fps,
     latencyMode: 'quality', avc: { format: 'avc' } };
-  for (const name of ['avc1.640028', 'avc1.4d0028', 'avc1.42e028']) {
-    const cfg = { ...base, codec: name };
+  const which = software ? [{ hardwareAcceleration: 'prefer-software' }, {}] : [{}];
+  for (const more of which) for (const name of ['avc1.640028', 'avc1.4d0028', 'avc1.42e028']) {
+    const cfg = { ...base, ...more, codec: name };
     const supported = await deadline(globalThis.VideoEncoder.isConfigSupported(cfg), signal, 5000, 'timeout');
     if (supported.supported) return cfg;
   }
   throw new VideoFailure('unsupported');
 }
 
-export async function renderProtectedAgentVideo({ model, job, blur, settings, loadWindow, signal, progress, save, owner }) {
+// The computer's encoder can fail in the middle: then the same video once more, with the browser's own.
+export async function renderProtectedAgentVideo(o) {
+  return await renderWith(o, false) || renderWith(o, true);
+}
+
+async function renderWith({ model, job, blur, settings, loadWindow, signal, progress, save, owner }, software) {
   let spool, sink, layout, reason = 'source';
   try {
     signal?.throwIfAborted();
@@ -150,7 +156,7 @@ export async function renderProtectedAgentVideo({ model, job, blur, settings, lo
     if (!globalThis.VideoEncoder || !globalThis.VideoFrame || !globalThis.OffscreenCanvas || !globalThis.document || !globalThis.Image) {
       throw new VideoFailure('unsupported');
     }
-    const cfg = await codec(fps, signal);
+    const cfg = await codec(fps, signal, software);
     const layoutLimit = AbortSignal.timeout(5000);
     layout = await createProtectedLayout(signal ? AbortSignal.any([signal, layoutLimit]) : layoutLimit);
     const canvas = new OffscreenCanvas(WIDTH, HEIGHT);
@@ -160,10 +166,10 @@ export async function renderProtectedAgentVideo({ model, job, blur, settings, lo
     spool = await openVideoSpool(null, plan.frames, { owner });
     signal?.throwIfAborted();
     sink = openAvcSpool({
-      spool, cfg, canvas, fps, encodeMs: 8000, finishMs: 30000,
-      wait: async (p, ms, finish) => {
+      spool, cfg, canvas, fps, ...(software && { frameOf: canvasFrame }), encodeMs: 8000, finishMs: 30000,
+      wait: async (p, ms) => {
         try { await deadline(p, signal, ms, 'encode'); return true; }
-        catch (error) { if (!signal?.aborted && !finish && error instanceof VideoFailure) return false; throw error; }
+        catch (error) { if (!signal?.aborted && error instanceof VideoFailure) return false; throw error; }
       },
     });
 
@@ -282,6 +288,7 @@ export async function renderProtectedAgentVideo({ model, job, blur, settings, lo
       diag: { renderer: 'protected-svg', verifiedFrames: verified, maskedFrames: masked, unavailableFrames: omittedFrames } };
   } catch (error) {
     if (signal?.aborted) return { status: 'cancelled', reason: 'user' };
+    if (error instanceof EncoderError && !software) return null;
     if (error?.name === 'TimeoutError') reason = 'timeout';
     if (error instanceof VideoFailure) reason = error.reason;
     if (error instanceof ProtectedChecksumError) reason = 'privacy-checksum';

@@ -4,6 +4,7 @@
 //   node tests/e2e/agent-video-jobs.mjs                         short multi-site recording, CLI and MCP
 //   ABX_VIDEO_JOBS_LONG=1 node tests/e2e/agent-video-jobs.mjs   a long recording whose render must take over 3 minutes
 //   ABX_VIDEO_JOBS_TRANSPORTS=cli,mcp,page                     choose transports (page = agent.html, no native host)
+import { workerURL } from './worker-url.mjs';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
@@ -83,7 +84,7 @@ export async function jobScenario({ transports = ['cli', 'mcp'], repeats = 1, mi
       };
     });
     ctx = await nativeBrowser(profile, extension, dir);
-    await poll(async () => (await ctx.targets()).some(t => t.url === pageUrl('sw.js')), 'extension service worker');
+    await poll(async () => (await ctx.targets()).some(t => t.url === workerURL), 'extension service worker');
     const settings = await ctx.page(pageUrl('settings.html#agent'));
     await wait(settings, () => !!document.querySelector('#agent-on'), 'agent consent toggle');
     await settings.evaluate(async dump => {
@@ -108,7 +109,7 @@ export async function jobScenario({ transports = ['cli', 'mcp'], repeats = 1, mi
     });
     await wait(studio, () => document.hidden, 'hidden Studio');
     // The worker's DevTools target, sampled once a second without attaching to it (attaching would keep it alive).
-    const workerTarget = async () => (await ctx.targets()).find(t => t.type === 'service_worker' && t.url === pageUrl('sw.js'))?.id || null;
+    const workerTarget = async () => (await ctx.targets()).find(t => t.type === 'service_worker' && t.url === workerURL)?.id || null;
     const sampleWorker = () => {
       const samples = [];
       let stop = false;
@@ -180,7 +181,7 @@ export async function jobScenario({ transports = ['cli', 'mcp'], repeats = 1, mi
       assert.ok(renderMs >= minRenderMs, `${transport}: the render took ${renderMs} ms, expected over ${minRenderMs} ms`);
       const { file, suggestedFilename } = await poll(() => ctx.downloads[downloads], `${transport} video download`, 60000);
       assert.equal(ctx.downloadStarts.length, starts + 1, 'exactly one download');
-      assert.match(suggestedFilename, /^offview-recording-16x9\.(mp4|webm)$/i);
+      assert.match(suggestedFilename, /^offview-\d{4}-\d{2}-\d{2}-\d{4}-16x9\.(mp4|webm)$/i);
       assert.equal((await stat(file)).size, status.bytes);
       const probed = ffprobe(file);
       assert.equal(probed.nb_frames, status.frames, `${transport}: decoded frames match the reported count`);

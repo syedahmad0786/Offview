@@ -1,18 +1,24 @@
 // Offview agent command router. Every agent surface (native messaging bridge, in-browser command page,
 // runtime messages from extension pages) calls handle(); the service worker supplies the recorder functions
 // as deps, so this file has no chrome.* calls and runs under node:test with fakes. Contract: protocol.js.
-import { PROTOCOL, AGENT_DEFAULTS, validateRequest, ok, fail, AgentError, describeCommands, validVideoJobId } from './protocol.js';
+import { PROTOCOL, AGENT_DEFAULTS, OPEN_TAB_MESSAGE, OPEN_TAB_HINT, ASIDE_TAB_HINT, validateRequest, ok, fail, AgentError, describeCommands, validVideoJobId, checkValue, sessionKey as keySchema } from './protocol.js';
 import { textRedactor, sessionContext, sessionSummary, tabSummary, stepSummary, publicSettings, interruption } from './redact.js';
 import { projectDump } from './export.js';
-import { exportPrivacyIssue } from '../core/export-privacy.js';
+import { exportPrivacyIssue, overflowNote, typedOverflow } from '../core/export-privacy.js';
+import { exportBlurred, handHidden } from '../core/studio-page.js';
+import { settingsAmounts } from '../core/studio-page.js';
 import { mediaHandlers } from './media-router.js';
 import { MEDIA_LIMITS } from './media-protocol.js';
 import { isFrameReason } from '../media/omissions.js';
 import { plainConflict, videoChoices } from '../core/export-cut.js';
+import { agentsOf } from '../core/agent-parts.js';
 import { chatTime, chatText, parseTranscript, placeMessages, CHAT_IMPORT_MAX, chatHidden, maskChat, studioOnly } from '../core/conversation.js';
+import { expectedChat, withoutHiddenChat } from '../core/chat-lane.js';
+import { isTerm } from '../core/terminal.js';
 import { HANDLE_RE } from '../core/authority.js';
 import { taskPageGap } from '../core/health.js';
-import { withTabNotice } from './recording-alert.js';
+import { PERSON_ONLY, UNFINISHED, leftUnfinished } from '../core/password-cleaning.js';
+import { withTabNotice, workspaceWithoutVideo } from './recording-alert.js';
 
 const SETTABLE = ['quality', 'strictPrivacy', 'strictSites', 'exclusions', 'presets', 'privateSites', 'recordCanvas', 'recordIframes', 'recordScope', 'openViewerOnStop', 'cleanup', 'blur'];
 const LOOSEN_HINT = 'Agents can only tighten privacy settings. The person can allow loosening in Offview Settings > Agent control > "Let agents loosen privacy settings", or change it themselves in Settings.';
@@ -28,9 +34,10 @@ export function loosened(cur, next, norm = (x) => x) {
   if (!cur.recordCanvas && next.recordCanvas) out.push('recordCanvas');
   if (cur.recordIframes === false && next.recordIframes !== false) out.push('recordIframes');
   const cb = cur.blur || {}, nb = next.blur || {};
-  if (cb.enabled !== false && nb.enabled === false) out.push('blur.enabled');
+  // an "off" nobody chose yet leaves older recordings covered: choosing it uncovers them (core/studio-page.js blurOn)
+  if (nb.enabled === false && (cb.enabled !== false || (nb.chosen === true && cb.chosen !== true))) out.push('blur.enabled');
   if (cb.names !== false && nb.names === false) out.push('blur.names');
-  if (cb.amounts && !nb.amounts) out.push('blur.amounts');
+  if (settingsAmounts(cur) && !settingsAmounts(next)) out.push('blur.amounts');
   if (lost(cb.terms, nb.terms, (x) => String(x).trim().toLowerCase())) out.push('blur.terms');
   const cc = cur.cleanup || {}, nc = next.cleanup || {};
   for (const k of ['maxAgeDays', 'maxTotalMB']) { const a = Number(cc[k]) || 0, b = Number(nc[k]) || 0; if (a > 0 && (b === 0 || b > a)) out.push('cleanup.' + k); }
@@ -111,7 +118,19 @@ export function createRouter(deps, editJobs = null) {
     return owns(startedBy, ctx) ? { ...st, startedBy } : {};
   }
 
-  async function resolveId(id, ctx, { live = false, legacyExplicit = true } = {}) {
+  // What gives an agent the words or pictures of a recording's pages. A recording whose password clean-up could not
+  // finish is refused here; the person can still export it after reading why.
+  const PAGE_CONTENT = new Set(['recording.sop', 'recording.skill', 'recording.export', 'recording.handoff', 'video.export', 'media.timeline', 'media.frame', 'media.sheet', 'media.render',
+    'media.storyboard', 'media.direct', 'edit.save', 'edit.get']);
+  async function readable(s) {
+    if (s?.cleaning && s.endedAt && (!deps.cleanRecording || !(await deps.cleanRecording(s.id)))) throw new AgentError('forbidden', UNFINISHED, PERSON_ONLY);
+    return s;
+  }
+  async function resolveId(id, ctx, options) {
+    const s = await findId(id, ctx, options);
+    return ctx.pageContent ? readable(s) : s;
+  }
+  async function findId(id, ctx, { live = false, legacyExplicit = true } = {}) {
     const explicit = id && id !== 'latest';
     if (explicit) {
       const s = await deps.getSession(id);
@@ -148,21 +167,32 @@ export function createRouter(deps, editJobs = null) {
     idle: 'The recording ended by itself after its idle time with no activity in its tabs.',
     no_tabs: 'No tab was claimed within 2 minutes, so the recording ended. Open pages through open, or claim open tabs by id with tabs.add.',
     max_duration: 'The recording reached its maximum duration and ended.',
+    agent_gone: 'The agent’s connection to Chrome ended and did not come back within 10 minutes, so the recording ended. Nothing that happened in its tabs after the connection ended is in it.',
+    task_ended: 'The Aside task finished its turn without stopping the recording, so Offview stopped it.',
     error: 'The recording ended because of an error.',
     interrupted: 'The browser or the computer stopped without warning. The recording was kept up to its last saved moment; the final seconds may be missing.',
   };
   const stopped = (s) => (s && s.endedAt && typeof s.stopReason === 'string' && STOP_NOTES[s.stopReason] ? { stopped: { sessionId: s.id, reason: s.stopReason, note: STOP_NOTES[s.stopReason], ...interruption(s) } } : {});
-  const NO_SCOPE_HINT = 'This recording has no tab yet. It records only tabs you open through open (agent.html?cmd=open&key=…&url=…), tabs opened from those, and open tabs you claim by id with tabs.add. With no tab after 2 minutes it ends itself.';
-  const OPEN_MATCH_HINT = 'Tabs that were already open were not taken: URL patterns apply to tabs opened after the start. Claim an open tab by its id with tabs.add (ids from tabs.list).';
+  const NO_SCOPE_HINT = 'This recording has no tab yet. It records only tabs you open through open (agent.html?cmd=open&key=…&url=…), tabs opened from those, and new tabs you open yourself and add with tabs.add. With no tab after 2 minutes it ends itself.';
+  const ASIDE_SCOPE_HINT = 'No tab is recorded yet, only this task’s chat. Offview finds the tabs this task opens by itself. A tab that was open before the start is never recorded, also when you work in it: open its page again in a new background tab of your own and work there.';
+  const OPEN_MATCH_HINT = 'Tabs that were already open were not taken: URL patterns apply to tabs opened after the start. Open the page again in a new tab of your own.';
   // workspaceCoverage for “Record this”: "window" once the task's browser window is on video, "pending" before its
-  // first frame, "partial" with no window video or with gaps in it (windowCapture says which).
+  // first frame, "partial" when the video asked for is missing or has gaps (windowCapture says which), and "pages"
+  // when no window video was asked for: that is what "Record this" records, not something missing from it.
   async function screenResult(s) {
     const screen = s.startedBy?.screen || 'off';
     const workspace = !!s.startedBy?.workspace;
-    if (screen === 'off') return { screen, ...(workspace && { workspaceCoverage: 'partial' }) };
+    if (screen === 'off') return { screen, ...workspaceWithoutVideo(s.startedBy || {}) };
     const windowCapture = await deps.windowCapture(s.sessionId || s.id, screen);
     const coverage = { recorded: 'window', pending: 'pending' }[windowCapture?.coverage] || 'partial';
     return { screen, windowCapture, ...(workspace && { workspaceCoverage: coverage }) };
+  }
+
+  // A Stop that comes after the recording ended by itself is told so, with what was saved, not that nothing was recorded.
+  async function endedByItself(args, ctx) {
+    if (!ctx.callerKey) return null;
+    const s = await resolveId(args.id, ctx).catch(() => null);
+    return s?.endedAt && s.startedBy && !['agent', 'person'].includes(s.stopReason) && stopped(s).stopped ? s : null;
   }
 
   function checkScreen(s, args) {
@@ -171,10 +201,27 @@ export function createRouter(deps, editJobs = null) {
     }
   }
 
+  // Why real video of the task's tabs ended before the recording did (screen/tab-pictures.js).
+  // 'ask': the person has not said yet whether Offview may film. Nothing is lost by that, so only Start says it.
+  const lostVideo = (s) => (s?.tabVideoLost && s.tabVideoLost !== 'ask' ? { tabVideoLost: s.tabVideoLost } : {});
+  const videoLost = async (id) => lostVideo(await deps.getSession(id));
+  // The browser's window was minimized and drew nothing (Aside on Windows): said once while it is so, and at Stop with how
+  // long it was. The person can change it.
+  async function awayNote(s, stop = false) {
+    const { since, ms = 0, told } = s?.tabVideoAway || {}, all = ms + (since && !stop ? now() - since : 0);
+    if (!all || s.tabVideoLost || (!stop && (!since || told))) return {};
+    if (!stop) await deps.awayTold?.(s.id);
+    const long = all < 90000 ? Math.round(all / 1000) + ' seconds' : Math.round(all / 60000) + ' minutes';
+    return { filmNote: `${s.startedBy?.agent === 'aside' ? 'Aside' : 'The browser'} ${stop ? 'was' : 'has been'} minimized for ${long}. For that time there is no real video; the pages, clicks and chat are complete. Tell the person in one sentence that leaving the window open behind others films it.` };
+  }
+  const FILM_NOTE = 'The Offview panel asks the person once whether Offview may film the tabs its agents work in. Until they say yes there is no real video of this task’s tabs; their pages are recorded. Tell the person this in one sentence and go on.';
+
   async function startResult(st, reused, ctx) {
     const joined = reused && !ctx.callerKey;
+    const session = await deps.getSession(st.sessionId), chat = expectedChat(session?.chatSource);
     return { recording: true, sessionId: st.sessionId, startedAt: st.startedAt, scope: st.scope || null, startedBy: publicOwner(st.startedBy), reused,
-      ...await screenResult(st),
+      ...(st.settings?.recordCanvas && { captureNote: 'Canvas capture is on. Agent videos omit drawings. To include them, the person can export in Studio or approve offview render ID --owner.' }),
+      ...await screenResult(st), ...lostVideo(session), ...(chat && { chat }), ...(!reused && session?.tabVideoLost === 'ask' && { filmNote: FILM_NOTE }),
       ...(joined ? { joined: true, hint: 'You joined a recording that was already running, which another task may have started. Pass your own sessionKey to get your own recording.' } : {}),
       // a keyed start that asked for "the tab" by name: what became of the active tab (ids and outcomes only)
       ...(Array.isArray(st.tabs) ? { tabs: st.tabs.map((t) => ({ tabId: t.tabId, outcome: t.outcome, ...(t.preexisting === true ? { preexisting: true } : {}) })), ...(typeof st.hint === 'string' ? { hint: st.hint } : {}) } : {}) };
@@ -184,7 +231,7 @@ export function createRouter(deps, editJobs = null) {
   // shared group (Aside puts every task in one) are recorded together. Say so in the result.
   async function withWarning(res, ctx) {
     if (ctx.callerKey) return res;
-    const others = (await deps.listSessions()).filter((x) => !x.endedAt && x.startedBy && x.id !== res.sessionId);
+    const others = (await deps.listSessions({ icons: false })).filter((x) => !x.endedAt && x.startedBy && x.id !== res.sessionId);
     if (!others.length) return res;
     return { ...res, warning: 'Other agent recordings are running (' + others.length + '). Without a sessionKey, tabs this recording shares with them, such as a shared tab group, are recorded together. Pass your own sessionKey and open your pages with open.' };
   }
@@ -192,9 +239,12 @@ export function createRouter(deps, editJobs = null) {
   // Exports and auto-stop are off unless asked: each of video and SOP comes from the stop option, else the start
   // option, else the person's Settings default (Settings > Agent control); idle minutes from the start option, else
   // Settings. "Agents can export" off wins over all of them.
-  async function resolveAutopilot(ap) {
+  // connected: an agent in the person's own Chrome (agent/own-chrome.mjs), which gets the idle end of a browser Offview
+  // opens, or an earlier one.
+  async function resolveAutopilot(ap, connected) {
     const a = await agentSettings();
-    const idle = ap.idleMinutes ?? (a.autoStopMinutes > 0 ? a.autoStopMinutes : undefined);
+    const asked = ap.idleMinutes ?? (a.autoStopMinutes > 0 ? a.autoStopMinutes : undefined);
+    const idle = connected ? Math.min(asked || 30, 30) : asked;
     const exportVideo = !!a.allowExport && (ap.exportVideo ?? !!a.autoExportVideo);
     const exportSop = !!a.allowExport && (ap.exportSop ?? !!a.autoExportSop);
     // maxMinutes: the caller's own hard limit; without one the recorder applies its default (8 hours)
@@ -243,6 +293,12 @@ export function createRouter(deps, editJobs = null) {
 
   function isActive(s) { return !s.endedAt; }
 
+  async function summaryActiveId(s, ctx) {
+    if (s.endedAt != null) return null;
+    const state = await deps.status({ callerKey: s.startedBy ? ctx.callerKey : null, agent: ctx.agent });
+    return state?.recording ? state.sessionId : null;
+  }
+
   // Worker-written autopilot and auto-export records, reduced to plain short values.
   function plain(x, depth = 0) {
     if (x == null || typeof x === 'boolean' || (typeof x === 'number' && Number.isFinite(x))) return x ?? null;
@@ -261,37 +317,90 @@ export function createRouter(deps, editJobs = null) {
     return key ? { key, h: t.h } : null;
   }
 
-  async function redactorFor(session, tabs, raw, steps = [], { names = false, summary = false } = {}) {
+  // Whether what a call makes of a recording is covered. An export job of the agents' own library asks for blurred: false
+  // and gets the recording as its stored blur says, or for unblurred: true. Every other caller gets the covered version.
+  const coverOf = async (s, args) => !deps.managed?.() || (args.unblurred !== true && (args.blurred !== false || exportBlurred(await deps.getSettings(), s)));
+
+  // Covered output that cannot be made. For a recording that says overflow the next step is not the person's
+  // settings: nothing there changes it.
+  // whole: ended, and neither cut off by a crash, nor damaged, nor left with a typed password that was not cleaned
+  const whole = (s) => !!s.endedAt && !s.interrupted && s.stopReason !== 'interrupted' && !s.damaged && !leftUnfinished(s);
+  const refused = (issue, session) => new AgentError('forbidden', issue.message, issue.kind === 'privacy-capacity' ? overflowNote(session.id, { left: 'so this is not given out', whole: whole(session) }) : undefined);
+
+  // What show says of a recording that says overflow: nothing that can hold a typed word. Times and counts, the
+  // sites by their host names, and the sentence that says why and what still works. No name, title, address, step,
+  // chat text or picture.
+  async function overflowSummary(s, tabs, ctx) {
+    const steps = withoutHiddenChat({ session: s, tabs, steps: (await deps.getSteps(s.id)).filter(x => !isTerm(x)) }).steps;
+    const settings = await deps.getSettings();
+    const hidden = textRedactor(null, settings), sites = textRedactor(deps.detect, settings, {});
+    const count = (kind) => steps.filter(x => x.kind === kind && !studioOnly(x)).length;
+    // autoExport: its reasons are sentences, and one of them can be an error's own words
+    const { name, aside, autoExport, ...recording } = sessionSummary(s, hidden, { activeId: await summaryActiveId(s, ctx), now: now(), steps });
+    // a typed password that was not cleaned out is said first, as in every other answer about such a recording
+    const unfinished = leftUnfinished(s) ? UNFINISHED + ' ' + PERSON_ONLY + ' ' : '';
+    return { notice: unfinished + overflowNote(s.id, { whole: whole(s) }), typedOverflow: true,
+      recording: { ...recording, name: '', clicks: count('click'), messages: count('chat'), gaps: count('gap'),
+        sites: (s.hosts || []).slice(0, 12).map((h) => ({ host: sites.text(String(h.host || '').replace(/[/?#].*$/, '')), interactions: Number(h.interactions) || 0, tabs: Number(h.tabs) || 0 })) },
+      ...stopped(s) };
+  }
+
+  async function redactorFor(session, tabs, raw, steps = [], { names = false, summary = false, covered = true } = {}) {
     const settings = await deps.getSettings();
     if (raw) return textRedactor(deps.detect, settings, {}, true);
     const ctx = sessionContext(session, tabs, steps);
     ctx.typed = await typedFor(session);
-    const issue = exportPrivacyIssue(session, ctx);
+    const issue = covered && exportPrivacyIssue(session, ctx);
     if (issue) {
       if (summary) return textRedactor(null, settings);
-      throw new AgentError('forbidden', issue.message);
+      throw refused(issue, session);
     }
     // names the recorded pages mark as people (Studio learns them while replaying): only where page text is output
     if (names && deps.learnedNames) { const L = await deps.learnedNames(session.id); ctx.knownNames = L.knownNames; ctx.self = L.self; }
-    return textRedactor(deps.detect, settings, ctx, false);
+    return textRedactor(deps.detect, settings, { ...ctx, ...(!covered && { bare: handHidden(settings, session).overrides }) }, false);
   }
 
   // "Blur all text on this site" (privacy.js privateFor), as Studio's exports apply it.
-  function privateTest(settings) {
+  function privateTest(settings, covered = true) {
+    if (!covered) settings = { ...settings, privateSuggested: false };
     const P = deps.privacy;
     if (!P || !P.privateFor) return () => false;
     const memo = new Map();
     return (u) => { if (!u) return false; let v = memo.get(u); if (v === undefined) { v = !!P.privateFor(u, settings); memo.set(u, v); } return v; };
   }
 
-  async function taskTabCounts(s, tabs, health) {
+  // Each tab the recording saw and has no page of: which site, and why. Sites come redacted like every other output.
+  async function siteReader(s, tabs) {
+    const R = await redactorFor(s, tabs, false, [], { summary: true });
+    return (t) => { const seen = t.url || t.site; return seen ? R.url(seen).replace(/^https?:\/\//, '').replace(/\/.*$/, '') : ''; };
+  }
+  // The tabs an agent added by their number: Offview cannot see who opened them, so the person is told which.
+  async function tabSites(s, tabs) {
+    const siteOf = await siteReader(s, tabs);
+    return tabs.map(t => { const site = siteOf(t); return { tabId: t.tabId, ...(site && { site }) }; });
+  }
+  async function missedTabs(s, tabs) {
+    const siteOf = await siteReader(s, tabs);
+    return tabs.map(t => {
+      const site = siteOf(t);
+      const reason = t.isolated ? 'isolated_context' : t.uncapturedReason || (t.status === 'excluded' || t.closedFrom === 'excluded' ? 'excluded'
+        : !t.site && (t.status === 'unsupported' || t.closedFrom === 'unsupported') ? 'unsupported' : 'no_snapshot');
+      return { tabId: t.tabId, ...(site && { site }), reason };
+    });
+  }
+
+  async function taskTabCounts(s, all, health) {
+    const tabs = all.filter(t => !t.blank || t.url); // blank: it never held a page
     if (!s?.startedBy || !tabs.length) return null;
-    let capturedTabs = null;
+    let capturedTabs = null, missed = [];
+    const byNumber = tabs.filter(t => t.byNumber === true);
     if (s.indexedReplay) {
       const pages = await deps.getReplayPages?.(s.id).catch(() => null);
       if (pages) {
         const saved = new Set(pages.filter(p => Number.isFinite(p.firstFull)).map(p => p.tabId));
         capturedTabs = tabs.filter(t => saved.has(t.tabId)).length;
+        // an Aside task's missed tabs have no tab id and are named with their own reason (aside-tabs.js asideNotice)
+        missed = await missedTabs(s, tabs.filter(t => !saved.has(t.tabId) && !t.uncapturedReason?.startsWith('task_')));
       }
     }
     const readyTabs = health?.tabs?.filter(t => t.state === 'ok' && t.pageReady === true).length;
@@ -299,6 +408,8 @@ export function createRouter(deps, editJobs = null) {
       tabs: tabs.length,
       capturedTabs,
       closedTabs: tabs.filter(t => t.closedAt || t.status === 'closed').length,
+      ...(missed.length ? { missedTabs: missed } : {}),
+      ...(byNumber.length ? { addedByNumber: await tabSites(s, byNumber) } : {}),
       ...(readyTabs != null ? { readyTabs, unreadyTabs: health.tabs.length - readyTabs } : {}),
     };
   }
@@ -306,7 +417,7 @@ export function createRouter(deps, editJobs = null) {
   const H = {
     async status(_args, ctx) {
       const st = await ownerState(ctx);
-      if (!ctx.callerKey && !st.recording) requireUnambiguous((await deps.listSessions()).filter((s) => !s.endedAt), ctx);
+      if (!ctx.callerKey && !st.recording) requireUnambiguous((await deps.listSessions({ icons: false })).filter((s) => !s.endedAt), ctx);
       const a = await agentSettings();
       let current = null;
       let pageGap = null;
@@ -322,7 +433,11 @@ export function createRouter(deps, editJobs = null) {
       }
       // not recording: say why this caller's last recording ended (it may have ended itself)
       let ended = s0 && s0.endedAt ? s0 : null;
-      if (!st.recording && !ended) ended = (await deps.listSessions()).filter((x) => x.endedAt && x.startedBy && owns(x.startedBy, ctx)).sort((x, y) => (y.startedAt || 0) - (x.startedAt || 0))[0] || null;
+      // which one it is needs no icon of any recording; the one that is answered with is then read by its id
+      if (!st.recording && !ended) {
+        const last = (await deps.listSessions({ icons: false })).filter((x) => x.endedAt && x.startedBy && owns(x.startedBy, ctx)).sort((x, y) => (y.startedAt || 0) - (x.startedAt || 0))[0];
+        ended = last ? await deps.getSession(last.id) || null : null;
+      }
       if (ended && ended !== s0 && ctx.callerKey) {
         const tabs = await deps.getTabs(ended.id);
         pageGap = taskPageGap(ended, tabs, now());
@@ -339,12 +454,15 @@ export function createRouter(deps, editJobs = null) {
         sessionId: st.recording ? st.sessionId : null,
         startedAt: st.recording ? st.startedAt || null : null,
         startedBy: st.recording ? publicOwner(st.startedBy) : null,
+        ...(st.recording && await videoLost(st.sessionId)),
+        ...(st.recording && await awayNote(s0)),
         ...(st.recording ? await screenResult(st) : ended?.startedBy?.screen && owns(ended.startedBy, ctx) ? await screenResult(ended) : {}),
         scope: st.recording ? st.scope || null : null,
         error: st.error || null,
         autopilot: plain(st.autopilot ?? s0?.autopilot ?? null),
         autoExport: plain(s0?.autoExport ?? null),
         ...lastStop,
+        ...(st.recording && st.waitingForHelpers && { waitingForHelpers: st.waitingForHelpers }),
         ...(pageGap && { pageGap }),
         last: current,
         agentControl: { enabled: !!a.enabled, rawAllowed: !!a.allowRaw, loosenAllowed: !!a.allowLoosen, exportAllowed: !!a.allowExport },
@@ -377,12 +495,17 @@ export function createRouter(deps, editJobs = null) {
     async stop(args, ctx) {
       if (plainConflict(args)) throw new AgentError('bad_request', 'Plain uses full length without zoom. Remove conflicting options or choose Guided.');
       if (args.presentation && !(args.export?.walkthrough || args.export?.video)) throw new AgentError('bad_request', 'Use presentation with export walkthrough or video.');
-      const s = await liveTarget(args, ctx);
+      const s = await liveTarget(args, ctx).catch(async (e) => await endedByItself(args, ctx) || Promise.reject(e));
       const want = args.presentation && args.export.walkthrough ? { video: false, sop: false, ...args.export } : args.export || {};
       const { exports: plan, skipped } = await resolveStopExport(want, s.autopilot || {}, ctx);
       const choices = videoChoices(args);
       const exported = plan.video || args.presentation ? { ...plan, ...choices } : plan;
-      const next = await deps.stop({ ...recorderTarget(s.id, ctx), export: exported });
+      const next = s.endedAt ? null : await deps.stop({ ...recorderTarget(s.id, ctx), export: exported });
+      if (next?.recording && next.sessionId === s.id && next.waitingForHelpers) {
+        return { recording: true, sessionId: s.id, saved: false, waitingForHelpers: next.waitingForHelpers, export: exported,
+          hint: 'Your Stop is noted; do not repeat it. The recording saves itself when the helpers are done: say so, and that it is not saved yet.' +
+            (args.export?.walkthrough === true ? ' Ask for the walkthrough with media.direct once status says it has ended.' : '') };
+      }
       if (next?.recording && (next.sessionId == null || next.sessionId === s.id)) throw new AgentError('conflict', next.error || 'Recording did not stop.');
       if (args.open === true) await deps.openStudio({ id: s.id });
       const walkthrough = args.export?.walkthrough === true ? await walkthroughAfterStop(s.id, ctx, choices) : null;
@@ -392,7 +515,7 @@ export function createRouter(deps, editJobs = null) {
       const recordingSummary = ended ? sessionSummary(ended, await redactorFor(ended, tabs, false, [], { summary: true }), { now: now() }) : null;
       if (recordingSummary) Object.assign(recordingSummary, await taskTabCounts(ended, tabs));
       const saved = !!(ended?.endedAt && !ended.error && !next?.error && (ended.chunkCount > 0 || ended.stepCount > 0));
-      return { recording: false, sessionId: s.id, saved, ...await screenResult(s), ...(pageGap && { pageGap }), recordingSummary, studioOpened: args.open === true, export: exported, ...(walkthrough ? { walkthrough } : {}), ...(skipped ? { exportSkipped: skipped } : {}), ...(next?.exports ? { exports: next.exports } : {}) };
+      return { recording: false, sessionId: s.id, saved, ...(s.endedAt && stopped(s)), ...await screenResult(s), ...lostVideo(ended), ...await awayNote(ended, true), ...(pageGap && { pageGap }), recordingSummary, studioOpened: args.open === true, export: exported, ...(walkthrough ? { walkthrough } : {}), ...(skipped ? { exportSkipped: skipped } : {}), ...(next?.exports ? { exports: next.exports } : {}) };
     },
 
     async takeover(args, ctx) {
@@ -416,7 +539,9 @@ export function createRouter(deps, editJobs = null) {
     async note(args, ctx) {
       const s = await liveTarget(args, ctx);
       if (!deps.note) throw new AgentError('unavailable', 'This Offview cannot store notes yet.');
-      const r = await deps.note({ ...recorderTarget(s.id, ctx), text: args.text.trim() || args.text, ...(args.title ? { title: args.title.trim() || args.title } : {}), ...(args.tabId != null ? { tabId: args.tabId } : {}) });
+      const text = chatText(args.text);
+      if (!text) throw new AgentError('bad_request', 'text is empty');
+      const r = await deps.note({ ...recorderTarget(s.id, ctx), text, ...(args.title ? { title: args.title.trim() || args.title } : {}), ...(args.tabId != null ? { tabId: args.tabId } : {}) });
       if (!r || r.ok === false || !Number.isFinite(r.ts)) throw new AgentError('not_found', 'No recorded tab to attach the note to', 'Pass tabId of a recorded tab');
       return { sessionId: s.id, ts: r.ts, t: Math.max(0, r.ts - (s.startedAt || r.ts)) };
     },
@@ -477,8 +602,8 @@ export function createRouter(deps, editJobs = null) {
       if (!args.tabIds && !args.urls) throw new AgentError('bad_request', 'Pass tabIds or urls.', 'Get ids from tabs.list, or pass URL patterns such as "mail.google.com".');
       const s = await liveTarget(args, ctx);
       if (!deps.addTabs) throw new AgentError('unavailable', 'Adding tabs is not supported by this recorder.');
-      // Ids are the caller's own claim. A URL pattern is a rule: the recorder lets it take only tabs opened after
-      // the recording started (byRule), and answers "preexisting" for the others.
+      // Only tabs opened after the recording started: the recorder answers "not_yours" for another one named by its
+      // id, and "preexisting" for one a URL pattern found (byRule).
       const ids = [...new Set(args.tabIds || [])];
       let hits = [];
       if (args.urls) {
@@ -491,8 +616,18 @@ export function createRouter(deps, editJobs = null) {
       const byId = ids.length ? await deps.addTabs({ ...target, tabIds: ids, share }) : null;
       const byRule = hits.length ? await deps.addTabs({ ...target, tabIds: hits, share, byRule: true }) : null;
       const tabs = [...(byId?.tabs || []), ...(byRule?.tabs || [])];
-      const refused = tabs.some((t) => t.outcome === 'preexisting');
-      return { ...(byId || byRule || {}), tabs, ...(refused ? { hint: 'A tab that was open before the recording started is taken only by its id: tabs.add with tabIds (ids from tabs.list).' } : {}) };
+      const refused = tabs.some((t) => t.outcome === 'preexisting' || t.outcome === 'not_yours');
+      return { ...(byId || byRule || {}), tabs, ...(refused ? { hint: ctx.agent === 'aside' ? ASIDE_TAB_HINT : `${OPEN_TAB_MESSAGE} ${OPEN_TAB_HINT}` } : {}) };
+    },
+
+    // An open tab the recording holds becomes its chat page: the chat lane shows that page, and it is recorded on
+    // until the closing reply where Offview owns the browser.
+    async 'chat.page'(args, ctx) {
+      const s = await liveTarget(args, ctx);
+      if (!deps.markChat) throw new AgentError('unavailable', 'This Offview cannot mark a chat page yet.');
+      const chat = await deps.markChat(s.id, args.tabId);
+      if (!chat) throw new AgentError('not_found', 'This recording holds no captured tab with that id.', 'Get ids from tabs.list and claim the tab with tabs.add first.');
+      return { sessionId: s.id, tabId: args.tabId, chat };
     },
 
     // The owner of a keyed recording lets one other task (by its public handle, never its key) record its tabs too,
@@ -533,6 +668,7 @@ export function createRouter(deps, editJobs = null) {
         started = !r.reused;
       }
       const r = await deps.openTab({ ...recorderTarget(s.id, ctx), callerTab: ctx.callerTab, url });
+      if (r?.code === 'not_yours') throw new AgentError('not_yours', OPEN_TAB_MESSAGE, OPEN_TAB_HINT);
       if (!r || r.ok === false) throw new AgentError(r?.code === 'owned' ? 'conflict' : 'not_found', r?.error || 'This tab could not join the recording.', r?.code === 'owned' ? 'Another task\'s recording holds this tab; open a new agent page tab.' : undefined);
       return { sessionId: s.id, tabId: Number.isInteger(r.tabId) ? r.tabId : ctx.callerTab.id, started, opened: true, ...await screenResult(s) };
     },
@@ -556,11 +692,13 @@ export function createRouter(deps, editJobs = null) {
       }
       const loose = await unclaimedInGroup(ctx);
       if (!h) return h;
+      h = { ...h, ...await videoLost(s.id) };
       if (args.check === 'pages' && !args.tabIds && ctx.callerKey && h.state !== 'stopped') {
         h = { ...h, tabCounts: await taskTabCounts(s, await deps.getTabs(s.id), h) };
       }
-      const { windowCapture, workspaceCoverage } = await screenResult(s);
-      if (workspaceCoverage) h = { ...h, workspaceCoverage };
+      const { windowCapture, workspaceCoverage, windowRequest } = await screenResult(s);
+      if (s.asideReport) h = { ...h, aside: sessionSummary(await deps.getSession(s.id), await redactorFor(s, [], false, [], { summary: true })).aside };
+      if (workspaceCoverage) h = { ...h, workspaceCoverage, ...(windowRequest && { windowRequest }) };
       const problems = loose.map((tabId) => ({ code: 'unclaimed_tab', tabId, message: 'Unclaimed tab in your group.', action: 'If it is yours, claim it with add-tabs (tabIds) or open pages through open.' }));
       // a window lane that never started (setting off, no helper) is a known limit of this recording, not a fault in it
       if (windowCapture && windowCapture.coverage !== 'recorded' && !(workspaceCoverage && windowCapture.reason)) {
@@ -572,24 +710,28 @@ export function createRouter(deps, editJobs = null) {
 
     async 'recordings.list'(args, ctx) {
       const raw = await rawAllowed(args, ctx);
-      const list = (await deps.listSessions()).filter((s) => !s.startedBy || owns(s.startedBy, ctx))
-        .sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0)).slice(0, args.limit || 20);
+      const all = await deps.listSessions();
+      const shown = all.filter((s) => !s.startedBy || owns(s.startedBy, ctx));
+      const list = shown.sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0)).slice(0, args.limit || 20);
       const recordings = await Promise.all(list.map(async (s) => sessionSummary(s,
-        await redactorFor(s, (s.hosts || []).map(h => ({ url: h.host })), raw, [], { summary: true }), { activeId: s.endedAt ? null : s.id, now: now() })));
-      return { recordings, redacted: !raw };
+        await redactorFor(s, (s.hosts || []).map(h => ({ url: h.host })), raw, [], { summary: true }), { activeId: await summaryActiveId(s, ctx), now: now() })));
+      return { recordings, hidden: all.length - shown.length, redacted: !raw };
     },
 
     async 'recording.get'(args, ctx) {
       const raw = await rawAllowed(args, ctx);
       const s = await resolveId(args.id, ctx);
-      const [tabs, steps] = await Promise.all([deps.getTabs(s.id), args.steps === false ? [] : deps.getSteps(s.id)]);
+      if (!raw && typedOverflow(s)) return overflowSummary(s, await deps.getTabs(s.id), ctx);
+      const [allTabs, allSteps] = await Promise.all([deps.getTabs(s.id), args.steps === false || leftUnfinished(s) ? [] : deps.getSteps(s.id)]);
+      const { tabs, steps } = withoutHiddenChat({ session: s, tabs: allTabs, steps: allSteps.filter(x => !isTerm(x)) });
       const R = await redactorFor(s, tabs, raw, steps, { names: args.steps !== false });
       const priv = raw ? () => false : privateTest(await deps.getSettings());
       const tabUrl = new Map(tabs.map((t) => [t.tabId, t.url || '']));
       steps.sort((a, b) => a.ts - b.ts);
       const limit = args.limit || 2000;
       const pageGap = taskPageGap(s, tabs, now());
-      const out = { recording: sessionSummary(s, R, { activeId: await isActive(s, ctx) ? s.id : null, now: now() }), tabs: tabs.map((t) => tabSummary(t, R, priv)), redacted: R.on,
+      const activeId = await summaryActiveId(s, ctx);
+      const out = { ...(leftUnfinished(s) && { notice: UNFINISHED + ' Its steps, titles and addresses are left out. ' + PERSON_ONLY }), recording: sessionSummary(s, R, { activeId, now: now(), steps: args.steps === false ? null : steps }), tabs: tabs.map((t) => tabSummary(leftUnfinished(s) ? { ...t, title: '', url: '' } : t, R, priv)), redacted: R.on,
         ...(pageGap && { pageGap }),
         ...(s.autopilot ? { autopilot: plain(s.autopilot) } : {}), ...(s.autoExport ? { autoExport: plain(s.autoExport) } : {}), ...stopped(s) };
       if (args.steps !== false) {
@@ -604,19 +746,19 @@ export function createRouter(deps, editJobs = null) {
       await exportAllowed();
       const raw = await rawAllowed(args, ctx);
       const s = await resolveId(args.id, ctx);
-      const dump = await deps.loadSession(s.id);
-      const R = await redactorFor(s, dump.tabs, raw, dump.steps);
-      const markdown = await deps.buildSop(dump, { blur: !raw, opts: R.opts || {}, isPrivate: raw ? null : privateTest(await deps.getSettings()) });
-      return { id: s.id, markdown: withTabNotice(markdown, await taskTabCounts(s, dump.tabs), !s.endedAt), redacted: !raw };
+      const dump = await deps.loadSession(s.id), covered = await coverOf(s, args);
+      const R = await redactorFor(s, dump.tabs, raw, dump.steps, { covered });
+      const markdown = await deps.buildSop(dump, { blur: !raw, covered, opts: R.opts || {}, isPrivate: raw ? null : privateTest(await deps.getSettings(), covered) });
+      return { id: s.id, markdown: withTabNotice(markdown, await taskTabCounts(s, dump.tabs), !s.endedAt), redacted: !raw && covered };
     },
 
     async 'recording.skill'(args, ctx) {
       await exportAllowed();
       const s = await resolveId(args.id, ctx);
       if (isActive(s)) throw new AgentError('conflict', 'Stop the recording before exporting a skill.');
-      const skill = await deps.buildSkill(s.id);
+      const covered = await coverOf(s, args), skill = await deps.buildSkill(s.id, { covered });
       await exportAllowed();
-      return { id: s.id, ...skill };
+      return { id: s.id, ...skill, redacted: covered };
     },
 
     async 'recording.export'(args, ctx) {
@@ -630,9 +772,10 @@ export function createRouter(deps, editJobs = null) {
       if (raw) {
         const { typed, settings, chunkLayoutRevision, startedBy, ...session } = dump.session || {};
         if (startedBy) session.startedBy = publicOwner(startedBy);
+        if (session.agents) session.agents = agentsOf(session);
         return { id: s.id, redacted: false, dump: Object.assign({}, dump, { session, steps: maskChat((dump.steps || []).filter(x => !studioOnly(x)), s) }) };
       }
-      const R = await redactorFor(s, dump.tabs, false, dump.steps);
+      const R = await redactorFor(s, dump.tabs, false, dump.steps, { names: true });
       return { id: s.id, redacted: true, dump: projectDump(dump, { R }) };
     },
 
@@ -641,9 +784,9 @@ export function createRouter(deps, editJobs = null) {
       await exportAllowed();
       const s = await resolveId(args.id, ctx);
       if (isActive(s)) throw new AgentError('conflict', 'Stop the recording before exporting a handoff.');
-      const issue = exportPrivacyIssue(s, { typed: await typedFor(s) });
-      if (issue) throw new AgentError('forbidden', issue.message);
-      return { id: s.id, html: await deps.buildHandoff(s.id), redacted: true };
+      const covered = await coverOf(s, args), issue = covered && exportPrivacyIssue(s, { typed: await typedFor(s) });
+      if (issue) throw refused(issue, s);
+      return { id: s.id, html: await deps.buildHandoff(s.id, { covered }), redacted: covered };
     },
 
     async 'recording.delete'(args, ctx) {
@@ -706,6 +849,8 @@ export function createRouter(deps, editJobs = null) {
         else next[k] = Array.isArray(args[k]) ? args[k].slice() : args[k];
         changed.push(k);
       }
+      if (typeof args.blur?.enabled === 'boolean') next.blur.chosen = true;
+      if (typeof args.blur?.amounts === 'boolean') next.studioAmounts = args.blur.amounts;
       if (!changed.length) throw new AgentError('bad_request', 'Nothing to change', 'Pass one or more of: ' + SETTABLE.join(', '));
       const P = deps.privacy;
       if (P) {
@@ -732,7 +877,7 @@ export function createRouter(deps, editJobs = null) {
     async help() { return { protocol: PROTOCOL, commands: describeCommands() }; },
   };
   let person = null;
-  Object.assign(H, mediaHandlers({ deps, resolveId, owns, agentSettings, redactorFor, privateTest, screenResult, taskTabCounts, person: (api) => { person = api; } }));
+  Object.assign(H, mediaHandlers({ deps, resolveId, owns, agentSettings, redactorFor, coverOf, privateTest, screenResult, taskTabCounts, readable, person: (api) => { person = api; } }));
 
   async function startRecording(args, ctx) {
     // “Record this”: the task's claimed pages and, from the agent page only, video of the window that page is in.
@@ -748,7 +893,7 @@ export function createRouter(deps, editJobs = null) {
       if (args.autopilot.exportVideo) videoTransport(ctx);
       await exportAllowed();
     }
-    const autopilot = await resolveAutopilot(args.autopilot || {});
+    const autopilot = await resolveAutopilot(args.autopilot || {}, !!args.browserContext);
     let follow = null;
     if (args.follow) {
       const P = deps.privacy;
@@ -763,7 +908,7 @@ export function createRouter(deps, editJobs = null) {
       checkScreen(st, args);
       return withWarning(await startResult(st, true, ctx), ctx);
     }
-    if (!ctx.callerKey) requireUnambiguous((await deps.listSessions()).filter((s) => !s.endedAt), ctx);
+    if (!ctx.callerKey) requireUnambiguous((await deps.listSessions({ icons: false })).filter((s) => !s.endedAt), ctx);
     const tab = ctx.callerTab;
     const callerGroup = tab && Number.isInteger(tab.groupId) && tab.groupId >= 0 ? tab.groupId : null;
     const explicit = args.scope || (args.tabIds ? 'tabs' : args.urls ? 'urls' : args.groupId != null ? 'group' : args.windowId != null ? 'window' : null);
@@ -776,9 +921,13 @@ export function createRouter(deps, editJobs = null) {
     let hint = null;
     if (scope === 'claim' && !ctx.opening) hint = ctx.coding
       ? 'Allow this client in Settings → Agent control to include its matching local task at Stop, even without a browser tab. Otherwise claim a tab within 2 minutes.'
-      : NO_SCOPE_HINT;
-    // An open tab enters an agent recording only by its id; "the active tab" is whatever the person is looking at.
-    if (scope === 'tab' && !args.tabIds) throw new AgentError('bad_request', 'scope "tab" needs the tab id (tabIds) for an agent recording.', 'Get ids from tabs.list, or open your pages through open.');
+      : ctx.asideTask && await deps.asideConsent?.() === true ? ASIDE_SCOPE_HINT : NO_SCOPE_HINT;
+    // Every tab a start can name is open already, so it is somebody else's: only the calling agent page is the task's.
+    const refuseOpen = (ids) => {
+      if (!ctx.opening && ids.some((id) => id !== tab?.id)) throw new AgentError('not_yours', OPEN_TAB_MESSAGE, ctx.agent === 'aside' ? ASIDE_TAB_HINT : OPEN_TAB_HINT);
+    };
+    // "The active tab" is whatever the person is looking at.
+    if (scope === 'tab' && !args.tabIds) throw new AgentError('bad_request', 'scope "tab" needs the tab id (tabIds) for an agent recording, and only the agent page can name its own.', OPEN_TAB_HINT);
     if (scope === 'group' && groupId == null) {
       if (callerGroup == null) throw new AgentError('bad_request', 'scope "group" needs groupId', 'Get group ids from tabs.list.');
       groupId = callerGroup;
@@ -796,7 +945,7 @@ export function createRouter(deps, editJobs = null) {
       ...(ctx.opening ? { opening: true } : {}),
     };
     if (scope === 'window') {
-      if (args.tabIds || args.urls || args.groupId != null) throw new AgentError('bad_request', 'Window scope cannot be combined with tabIds, urls or groupId.', 'Choose one scope. To include existing tabs, claim them by id with tabs.add after start.');
+      if (args.tabIds || args.urls || args.groupId != null) throw new AgentError('bad_request', 'Window scope cannot be combined with tabIds, urls or groupId.', 'Choose one scope. Add other tabs you open after the start with tabs.add.');
       opts.scope = 'window';
       opts.windowId = args.windowId != null ? args.windowId : null;
     } else if (scope === 'tab') {
@@ -804,6 +953,7 @@ export function createRouter(deps, editJobs = null) {
       if (args.tabIds) {
         const open = (await deps.queryTabs()) || [];
         if (!open.some((t) => t.id === args.tabIds[0])) throw new AgentError('not_found', 'No open tab with id ' + args.tabIds[0], 'Get ids from tabs.list');
+        refuseOpen([args.tabIds[0]]);
         opts.tabIds = [args.tabIds[0]];
       }
     } else if (scope === 'tabs' || scope === 'urls' || scope === 'group') {
@@ -816,6 +966,7 @@ export function createRouter(deps, editJobs = null) {
         const missing = want.filter((id) => !have.has(id));
         if (missing.length) throw new AgentError('not_found', 'No open tab with id ' + missing.join(', '), 'Get ids from tabs.list');
         ids = [...new Set(want)];
+        refuseOpen(ids);
       } else if (scope === 'urls') {
         // URL patterns are a rule: they take tabs that open after the start, never tabs that are already open
         if (!args.urls) throw new AgentError('bad_request', 'scope "urls" needs urls');
@@ -841,7 +992,8 @@ export function createRouter(deps, editJobs = null) {
     }
     if (args.screen === 'window' && opts.tabIds?.length && args.windowId != null) opts.windowId = args.windowId;
     const state = await deps.start(opts);
-    if (state?.code === 'needs-tab-id') throw new AgentError('bad_request', state.error || 'An agent recording takes an open tab only by its id.', 'Get ids from tabs.list, or open your pages through open.');
+    if (state?.code === 'upgrade-notice') throw new AgentError('forbidden', state.error);
+    if (state?.code === 'needs-tab-id') throw new AgentError('bad_request', state.error || OPEN_TAB_MESSAGE, OPEN_TAB_HINT);
     if (state && state.code === 'no-eligible-tabs') throw new AgentError('not_found', state.error, 'Choose open web pages that are not excluded; see tabs.list');
     if (state?.code === 'conflict') throw new AgentError('conflict', state.error || 'Recording could not start.');
     if (!state || !state.recording) throw new AgentError('internal', (state && state.error) || 'Recording did not start');
@@ -863,7 +1015,7 @@ export function createRouter(deps, editJobs = null) {
   async function unclaimedInGroup(ctx) {
     const g = ctx.callerTab?.groupId;
     if (ctx.via !== 'page' || !Number.isInteger(g) || g < 0) return [];
-    const live = (await deps.listSessions()).filter((x) => !x.endedAt && x.startedBy);
+    const live = (await deps.listSessions({ icons: false })).filter((x) => !x.endedAt && x.startedBy);
     if (live.filter((x) => keyed(x.startedBy)).length < 2) return [];
     const held = new Set();
     // a tab the browser replaced (discard gives it a new id) keeps its row under the first id, later ids in aliases
@@ -874,7 +1026,7 @@ export function createRouter(deps, editJobs = null) {
   // A keyed call that names no agent (a later agent-page address, say) takes the name the key's recording was
   // started with, live first, else the latest. Ownership is by key, so the name is only a label.
   async function keyAgent(key, tag) {
-    const mine = (await deps.listSessions()).filter((x) => x.startedBy && x.startedBy.agent && owns(x.startedBy, { callerKey: key, keyTag: tag }));
+    const mine = (await deps.listSessions({ icons: false })).filter((x) => x.startedBy && x.startedBy.agent && owns(x.startedBy, { callerKey: key, keyTag: tag }));
     mine.sort((a, b) => Number(!b.endedAt) - Number(!a.endedAt) || (b.startedAt || 0) - (a.startedAt || 0));
     return mine.length ? String(mine[0].startedBy.agent).slice(0, 60) : null;
   }
@@ -894,6 +1046,7 @@ export function createRouter(deps, editJobs = null) {
           if (!editJobs || !['native', 'page'].includes(via)) throw new AgentError('forbidden', 'Use the Offview bridge or agent page for this prompt.');
           const job = await editJobs.authorize(v.cmd, v.args);
           ctx.editFor = job.session.id;
+          if (PAGE_CONTENT.has(v.cmd)) await readable(job.session);
           const { editHandle, ...args } = v.args;
           const result = await H[v.cmd](args, { via, agent, editJob: job, signal: ctx.signal });
           if (!result.saved) await job.verify();
@@ -906,7 +1059,7 @@ export function createRouter(deps, editJobs = null) {
           const keyTag = callerKey && deps.keyTag ? await deps.keyTag(callerKey) : null;
           if (!agent && callerKey) agent = await keyAgent(callerKey, keyTag);
           if (!agent && via === 'page') agent = 'browser';
-          res = ok(reqId, await H[v.cmd](v.args, { via, agent, callerKey, keyTag, callerTab, asideTask: ctx.asideTask, choiceValid: ctx.choiceValid, coding: ctx.coding, signal: ctx.signal }));
+          res = ok(reqId, await H[v.cmd](v.args, { via, agent, callerKey, keyTag, callerTab, asideTask: ctx.asideTask, choiceValid: ctx.choiceValid, coding: ctx.coding, signal: ctx.signal, pageContent: PAGE_CONTENT.has(v.cmd) }));
         }
       } catch (e) {
         if (e instanceof AgentError) res = fail(reqId, e.code, e.message, e.hint,
@@ -923,5 +1076,19 @@ export function createRouter(deps, editJobs = null) {
     return res;
   }
 
-  return { handle, handlers: H, person };
+  // "offview cloud render": the same gates as any export of a recording ("Agents can export", and only a recording
+  // this caller may name, by its sessionKey for a keyed task), checked before the original is reviewed or uploaded.
+  // The upload itself still waits for the owner's approval in Offview (owner-render.js approveCloud).
+  async function cloudAuthorize(req) {
+    const agent = typeof req?.agent === 'string' ? req.agent.trim().slice(0, 60) || null : null;
+    await exportAllowed();
+    const callerKey = req?.args?.sessionKey ?? null;
+    if (callerKey !== null && checkValue(keySchema, callerKey, 'sessionKey')) throw new AgentError('bad_request', 'Pass a valid sessionKey.');
+    const keyTag = callerKey && deps.keyTag ? await deps.keyTag(callerKey) : null;
+    const s = await resolveId(req?.args?.id, { agent, callerKey, keyTag, pageContent: true });
+    if (isActive(s)) throw new AgentError('conflict', 'Stop the recording before rendering it in the cloud.');
+    return s.id;
+  }
+
+  return { handle, handlers: H, person, cloudAuthorize };
 }

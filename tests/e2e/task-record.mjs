@@ -182,7 +182,7 @@ try {
     if (process.argv[2]) await viewer.screenshot({ path: path.join(process.argv[2], label + '.png') });
   }
   assert.deepEqual(labels.sort(), ['Late', 'North', 'Parent', 'Popup', 'South']);
-  console.log('PASS offline local package, authenticated bridge, CLI, real Chromium restart: 5/5 full snapshots, clicks, Studio outcomes and parent scroll; two Claude fixture helpers, raw page warning and busy profile refusal.');
+  console.log('PASS offline private package, authenticated bridge, CLI, real Chromium restart: 5/5 full snapshots, clicks, Studio outcomes and parent scroll; two Claude fixture helpers, raw page warning and busy profile refusal.');
   const empty = call('record', 'Empty');
   const result = run(['save', empty.sessionId, '--session-key', key], {}, 1);
   assert.equal(result.saved, false);
@@ -196,15 +196,13 @@ try {
   console.log('PASS empty stop not confirmed, Codex MCP transcript-only save with two fixture helpers.');
   const workspace = call('record', 'Workspace', '--workspace');
   assert.equal(workspace.screen, 'off');
-  assert.match(workspace.recordingAlert, /Partial workspace coverage/);
-  assert.equal(mcp('status', {}).workspaceCoverage, 'partial');
+  assert.equal(workspace.recordingAlert, undefined);
+  assert.equal(mcp('status', {}).workspaceCoverage, 'pages');
   const gapWarning = call('coverage').recordingAlert;
-  assert.match(gapWarning, /Partial workspace coverage/);
   assert.match(gapWarning, /No task page/);
   const partial = mcp('stop', { id: workspace.sessionId, export: { video: false, sop: false } });
-  assert.match(partial.recordingAlert, /Partial workspace coverage/);
-  assert.match(call('show', workspace.sessionId, '--no-steps').recordingAlert, /Partial workspace coverage/);
-  console.log('PASS CLI and MCP retain the workspace limitation alongside missing page warnings.');
+  for (const r of [partial, call('show', workspace.sessionId, '--no-steps')]) assert.doesNotMatch(r.recordingAlert || '', /workspace coverage|window/i);
+  console.log('PASS CLI and MCP warn about missing pages and not about window video nobody asked for.');
 } finally {
   await ctx?.close();
   site.close();

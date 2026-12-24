@@ -1,4 +1,4 @@
-// regression (browser regression): The test operator closed Aside's window with its X while the Aside process and Offview's
+// A person closed Aside's window with its X while the Aside process and Offview's
 // worker stayed up. The recording's only tab and its window were gone, but no tabs.onRemoved reached the worker: no
 // close step, the tab stayed "live", the empty-tab clock never started. Here the worker is made to miss that event for
 // one window, which is then removed. The health watchdog, on its own alarm, must find the tab gone, record the close
@@ -66,7 +66,7 @@ try {
   const task = await tabByUrl(base + '/task');
   check('the task window has its tab', !!task && task.windowId === win.id, task);
 
-  // an agent's recording of the task tab (no idle stop, as in the live pass), and the person's own of both tabs
+  // an agent's recording of the task tab (no idle stop), and the person's own of both tabs
   const agent = await sw((id) => globalThis.ABX.sessions.start({ scope: 'tabs', tabIds: [id], startedBy: { agent: 'aside', via: 'page', callerKey: 'task' } }), task.id);
   const own = await msg({ cmd: 'start', scope: { mode: 'tabs', tabIds: [stayTab.id, task.id] }, via: 'popup' });
   check('both recordings start', !!agent?.sessionId && own?.recording === true, { agent, own });

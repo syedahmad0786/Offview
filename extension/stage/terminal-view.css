@@ -1,0 +1,53 @@
+/* The terminal keeps its own colours wherever it stands, in Studio and in a video. */
+.term-view {
+  --term-bg: #0C0C0E; --term-fg: #D6D5D0;
+  --term-0: #2F2F35; --term-1: #F2685C; --term-2: #5FCB8F; --term-3: #E5C067; --term-4: #6CB0F5; --term-5: #B79CFF; --term-6: #5CC9D6; --term-7: #C2C1BC;
+  --term-8: #7E7D82; --term-9: #FF8F85; --term-10: #86E0AD; --term-11: #F2D58A; --term-12: #94C8FF; --term-13: #CDBBFF; --term-14: #8ADFE9; --term-15: #F4F3F0;
+  position: absolute; inset: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; box-sizing: border-box; padding: .5em 0;
+  background: var(--term-bg); color: var(--term-fg); font: 400 var(--term-size, 13px)/var(--term-line, 1.54) var(--mono, 'JetBrains Mono', ui-monospace, monospace);
+  text-align: left; font-variant-ligatures: none; cursor: default;
+}
+.term-view.is-small { padding: .3em 0; }
+/* last lines in view when there are more than fit, from the top when there are fewer; never half a line */
+.term-clip { height: round(down, 100%, 1lh); overflow: hidden; display: flex; flex-direction: column-reverse; }
+.term-body { margin-bottom: auto; min-width: 0; }
+.tl-line, .term-prompt, .term-gap { padding-inline: 1em; }
+.tl-line { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* the line Offview writes above a command's output: a band sets it apart. A long command is cut under its result, and shown whole under the pointer */
+.term-prompt { --band: #19191B; position: relative; min-height: 1lh; font-weight: 500; color: var(--term-15); background: var(--band); white-space: nowrap; overflow: hidden; }
+.term-prompt:hover { white-space: pre-wrap; overflow-wrap: anywhere; }
+.term-fold { cursor: pointer; }
+.term-fold::before { content: ''; display: inline-block; width: 0; height: 0; margin-right: .5em; border: .3em solid transparent; border-left: .42em solid #94938E; border-right: 0; vertical-align: .05em; }
+.term-fold[aria-expanded="true"]::before { transform: rotate(90deg); }
+.term-fold:focus-visible { outline: 2px solid var(--term-12); outline-offset: -2px; }
+.term-prompt i { font-style: normal; color: #94938E; white-space: pre; }
+.term-name { display: inline-block; width: 24ch; max-width: 60%; height: .75em; border-radius: 4px; background: var(--term-0); vertical-align: -.05em; }
+.term-result { position: absolute; right: 0; top: 0; padding: 0 1em 0 2ch; background: linear-gradient(90deg, transparent, var(--band) 1.5ch); color: #94938E; font-weight: 400; }
+.term-result[data-state="failed"] { color: var(--term-1); }
+.term-gap { color: var(--term-8); }
+/* a covered word is a soft box here: the page's own blur cannot be seen on this ground */
+.term-view .abx-redact { filter: none; text-shadow: none; background: rgb(214 213 208 / .22); border-radius: .25em; }
+.term-view .abx-redact, .term-view .abx-redact * { color: transparent; }
+.term-sec { color: #94938E; background: #1E1E22; border-radius: .25em; }
+.term-view .tf { color: var(--f); }
+.term-view .tb { background: var(--b); }
+.term-view .tB { font-weight: 700; }
+.term-view .tD { opacity: .6; }
+.term-view .tI { font-style: italic; }
+.term-view .tU { text-decoration: underline; }
+.term-view .tS { text-decoration: line-through; }
+.term-view .tV { color: var(--b, var(--term-bg)); background: var(--f, var(--term-fg)); }
+
+/* a terminal among Studio's tiles */
+.term-tile { position: absolute; display: grid; grid-template-rows: 26px 1fr; min-width: 0; z-index: 2; }
+.term-tile.is-hidden { display: none; }
+.term-tile .term-frame { position: relative; overflow: hidden; border-radius: 8px; box-shadow: 0 0 0 1px rgb(255 255 255 / .08); }
+.term-tile .term-cap { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: #C2C1BC; }
+.term-tile .term-cap b { font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.term-tile .term-cap span { margin-left: auto; color: #94938E; white-space: nowrap; }
+.term-tile .term-cap [data-state="failed"] { color: #FF8F85; }
+/* alone in the picture: a page that was shown before it is not drawn under it */
+.st-layer.show-term > :not(.term-tile) { display: none !important; }
+.term-tile.is-bare { grid-template-rows: 0 1fr; }
+.term-tile.is-bare .term-cap { visibility: hidden; }
+.term-tile.is-bare .term-frame { border-radius: 0; box-shadow: none; }

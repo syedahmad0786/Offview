@@ -75,7 +75,7 @@ function replace(file, bytes, mode) {
 
 export function removeEmpty(dirs) {
   for (const dir of [...dirs].sort((a, b) => b.length - a.length)) {
-    try { fs.rmdirSync(dir); } catch (error) {
+    try { if (!fs.lstatSync(dir).isSymbolicLink()) fs.rmdirSync(dir); } catch (error) {
       if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(error.code)) throw error;
     }
   }
@@ -144,6 +144,11 @@ export class SetupFiles {
       if (!current?.equals(bytes) || !record.backups.length) this.backup(record, current ?? Buffer.alloc(0));
       record.launch = launch;
     } else if (changed) throw new Error('Changed since install; not overwriting ' + file);
+    if (bytes === null) {
+      record.hash = 'absent';
+      if (current) this.change(file, null);
+      return record;
+    }
     record.hash = digest(bytes);
     if (!current?.equals(bytes)) this.change(file, bytes, mode ?? record.mode);
     return record;

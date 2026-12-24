@@ -5,19 +5,16 @@
 // Settings > Usage data > What was sent and `offview telemetry show`. Nothing here can fail a recording, an export
 // or a command: every entry point catches its own errors.
 // deps: storage (chrome.storage.local-like get/set), fetch, version (string or function), nav (navigator), now?, setTimer?/clearTimer?, uuid?
-import { TOKEN, HOST, PATH, STATE_KEY, LOG_KEY, TEST_HOST_KEY, LOG_MAX, fromDiag, buildEvent, eventProblem, payloadProblem, browserFamily, osFamily } from './telemetry.js';
+import { TOKEN, HOST, PATH, STATE_KEY, LOG_KEY, LOG_MAX, fromDiag, buildEvent, eventProblem, payloadProblem, browserFamily, osFamily } from './telemetry.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const FROM = ['panel', 'cli'];
-// tests point the sender at a local stub server; only a loopback http address is ever accepted
-export const loopbackHost = (v) => (typeof v === 'string' && /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d{1,5}$/.test(v) ? v : null);
 
 export function createTelemetry({
   storage, fetch, version = '0', nav = {}, now = () => Date.now(), setTimer = setTimeout, clearTimer = clearTimeout,
-  uuid = () => crypto.randomUUID(), token = TOKEN, host = HOST, flushMs = 5000, batchMax = 20, timeoutMs = 5000, throttleMs = 600000, autoRunMs = 3600000, autoGraceMs = 15000,
+  uuid = () => crypto.randomUUID(), token = TOKEN, flushMs = 5000, batchMax = 20, timeoutMs = 5000, throttleMs = 600000, autoRunMs = 3600000, autoGraceMs = 15000,
 } = {}) {
   let state = null; // null until read from storage: treated as off
-  let testHost = null;
   let queue = [];
   let timer = null;
   const inflight = new Set(); // every request still running: off aborts them all
@@ -50,9 +47,8 @@ export function createTelemetry({
   }
   const ready = (async () => {
     try {
-      const r = await storage.get([STATE_KEY, TEST_HOST_KEY]);
+      const r = await storage.get(STATE_KEY);
       if (state === null) apply(r[STATE_KEY]);
-      testHost = loopbackHost(r[TEST_HOST_KEY]);
     } catch (e) { if (state === null) apply(null); }
   })();
 
@@ -60,7 +56,6 @@ export function createTelemetry({
   function onChanged(changes, area) {
     if (area !== 'local' || !changes) return;
     if (STATE_KEY in changes) apply(changes[STATE_KEY].newValue);
-    if (TEST_HOST_KEY in changes) testHost = loopbackHost(changes[TEST_HOST_KEY].newValue);
   }
 
   function enqueue(mapped) {
@@ -117,7 +112,7 @@ export function createTelemetry({
       const cur = (await storage.get(STATE_KEY))[STATE_KEY];
       if (!valid(cur) || cur.installId !== id || !state.enabled) { apply(cur); return; }
       const text = JSON.stringify(body);
-      const url = (testHost || host) + PATH;
+      const url = HOST + PATH;
       const ctl = new AbortController();
       inflight.add(ctl);
       const t = setTimer(() => ctl.abort(), timeoutMs);
@@ -137,8 +132,8 @@ export function createTelemetry({
     } catch (e) { /* analytics never fails anything */ }
   }
 
-  // The person's switch. from: 'panel' (Settings) or 'cli' (offview telemetry on|off).
   async function set(enabled, from) {
+    if (enabled === true && from !== 'panel') throw new Error('Only Offview Settings can enable usage data sharing.');
     await ready;
     const changedFrom = FROM.includes(from) ? from : 'panel';
     const cur = (await storage.get(STATE_KEY))[STATE_KEY];
@@ -164,7 +159,7 @@ export function createTelemetry({
     return {
       enabled: !!(state && state.enabled), inert: !token, installId: state && state.enabled ? state.installId : null,
       changedAt: (state && state.changedAt) || null, changedFrom: (state && state.changedFrom) || null,
-      host: testHost || host, waiting: queue.length, sent,
+      host: HOST, waiting: queue.length, sent,
     };
   }
 

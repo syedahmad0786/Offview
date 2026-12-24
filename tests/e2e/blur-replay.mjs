@@ -27,7 +27,7 @@ try {
   await rec.waitForTimeout(1500);
   await rec.evaluate(() => {
     const tr = document.createElement('tr');
-    tr.innerHTML = '<td class="who"><span class="sender" email="nadia@late.test" name="Nadia Iqbal">Nadia Iqbal</span></td><td class="subj"><b>Late arrival</b> <span class="snip">- Ping nadia@late.test or 0321-7654321 about 4111 1111 1111 1111</span></td><td class="when">16:20</td>';
+    tr.innerHTML = '<td class="who"><span class="sender" email="nadia@late.pk" name="Nadia Iqbal">Nadia Iqbal</span></td><td class="subj"><b>Late arrival</b> <span class="snip">- Ping nadia@late.pk or 0321-7654321 about 4111 1111 1111 1111</span></td><td class="when">16:20</td>';
     document.querySelector('#inbox tbody').prepend(tr);
   });
   await rec.waitForTimeout(500);
@@ -50,7 +50,7 @@ try {
   }, events);
   const DOC = 'window.r.iframe.contentDocument';
   const drained = async () => { await page.waitForFunction(() => window.blur.pending === 0, null, { timeout: 10000 }); await page.waitForTimeout(400); await page.waitForFunction(() => window.blur.pending === 0); };
-  const cov = () => page.evaluate(coverageInPage, { docExpr: DOC, sensitive: [...plants.sensitive, 'nadia@late.test', '0321-7654321', 'Nadia Iqbal'], clear: plants.clear, uncaught: plants.uncaught });
+  const cov = () => page.evaluate(coverageInPage, { docExpr: DOC, sensitive: [...plants.sensitive, 'nadia@late.pk', '0321-7654321', 'Nadia Iqbal'], clear: plants.clear, uncaught: plants.uncaught });
   await drained();
   let c = await cov();
   check('first build: every planted sensitive string covered, no false positives', c.sensitiveMissed.length === 0 && c.clearHit.length === 0 && c.sensitiveFound > 300, { found: c.sensitiveFound, missed: c.sensitiveMissed.slice(0, 5), clearHit: c.clearHit.slice(0, 5) });
@@ -73,7 +73,7 @@ try {
   const late = await page.evaluate((DOC) => {
     const doc = eval(DOC);
     const sn = doc.querySelector('.snip');
-    return { present: !!doc.querySelector('[email="nadia@late.test"]'), firstRow: sn && sn.textContent };
+    return { present: !!doc.querySelector('[email="nadia@late.pk"]'), firstRow: sn && sn.textContent };
   }, DOC);
   check('the row appended by an incremental event is present and covered', late.present && c.sensitiveMissed.length === 0, late);
   // play through the mutation stream and check coverage at the end

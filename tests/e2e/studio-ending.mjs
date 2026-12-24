@@ -17,6 +17,7 @@ try {
   const worker = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
   const origin = new URL('/', worker.url()).href;
   const page = await ctx.newPage(), errors = [];
+  await page.addInitScript(() => { window.__abxExportInStudio = true; });
   page.on('pageerror', e => errors.push(e.message));
   await page.goto(origin + 'settings.html');
   const [id, immediate] = await page.evaluate(async dump => {
@@ -43,7 +44,9 @@ try {
   console.log(clock);
   const samples = {};
   const pixels = (file, filter) => execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-vf', filter, '-f', 'rawvideo', '-'], { maxBuffer: 32 << 20 });
-  function decode(name) {
+  // Where the last click is in each picture. A saved cut has no conversation beside the page, so the page stands elsewhere.
+  const CLICK = { wide: [363, 846], tall: [206, 1080], cut: [645, 843] };
+  function decode(name, at = CLICK.wide) {
     const file = path.join(out, `${name}.mp4`);
     const { codec, fps, nb_frames, width, height } = ffprobe(file);
     assert.equal(codec, 'h264');
@@ -54,7 +57,7 @@ try {
     for (let i = 0; i < rgb.length; i += 3) {
       if (rgb[i] < 45 && rgb[i + 1] > 100 && rgb[i + 2] > 70) released[Math.floor(i / (96 * 96 * 3))]++;
     }
-    const [x, y] = width === 1920 ? [363, 846] : width === 1080 ? [206, 1080] : [430, 562];
+    const [x, y] = at;
     const button = pixels(file, `crop=100:100:${x - 50}:${y - 50},format=rgb24`);
     const ring = Array(nb_frames).fill(0);
     for (let i = 0; i < button.length; i += 3) {
@@ -71,7 +74,7 @@ try {
     const { file, info } = await finishExport(page, out, t, { timeoutMs: 120000 });
     assert.equal(info?.status, 'done', JSON.stringify(info));
     fs.renameSync(file, path.join(out, `${name}.mp4`));
-    decode(name);
+    decode(name, format === '9x16' ? CLICK.tall : CLICK.wide);
     await page.bringToFront();
   }
   for (const format of ['16x9', '9x16']) await video(format, format);
@@ -96,7 +99,7 @@ try {
   decode('hidden');
   assert.equal(samples.hidden.confirmed.includes(true), false);
   assert.equal(samples.hidden.click, -1);
-  assert.equal(samples.hidden.confirmed.length, 154);
+  assert.equal(samples.hidden.confirmed.length, 161); // 8691 ms, and two seconds in which the last message stands
   const cdp = await ctx.newCDPSession(page);
   async function history(name, version) {
     await page.goto(`${viewer}&edit=${version}`);
@@ -109,7 +112,7 @@ try {
     const movie = () => fs.readdirSync(downloads).find(f => f.endsWith('.mp4'));
     for (let i = 0; i < 100 && !movie(); i++) await delay(100);
     fs.renameSync(path.join(downloads, movie()), path.join(out, `${name}.mp4`));
-    decode(name);
+    decode(name, CLICK.cut);
   }
   for (const [name, ms] of [['cut', 900], ['trim', 7250]]) {
     await open(ms);
@@ -145,7 +148,7 @@ try {
       const selected = pixels(path.join(out, 'selection.mp4'), `crop=${region},format=gray`);
       assert.ok(changed(102, 108, selected) < 200, 'no messages from beyond the selection');
       const hidden = pixels(path.join(out, 'hidden.mp4'), `crop=${region},format=gray`);
-      for (const i of [126, 127, 130, 131, 153]) assert.ok(changed(i, i, hidden) < 200, `same chat with the final tab hidden at frame ${i}`);
+      for (const i of [126, 127, 130, 131, 153, 160]) assert.ok(changed(i, i, hidden) < 200, `same chat with the final tab hidden at frame ${i}`);
     }
   }
   const legacy = await page.evaluate(async id => {

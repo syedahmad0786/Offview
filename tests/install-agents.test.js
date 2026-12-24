@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AGENTS, agentFile, agentMatches, configureAgent, undoAgent } from '../agent/install-agents.mjs';
@@ -124,6 +125,40 @@ args = [
   assert.equal(undoAgent('codex', first + extra, null, win), extra);
 });
 
+test('Codex: TOML scalar forms, escaped keys and nested tables survive install and edited undo', () => {
+  const values = String.raw`when = 1979-05-27 07:32:00.999-07:00
+numbers = [0xCA_FE, 0o775, 0b1101, +inf, -inf, nan, -nan]
+text = "\U0001F680"
+[[tools.config]]
+created = 2026-12-17
+[tools.config.env]
+today = 07:32:01
+`;
+  const server = String.raw`["mcp_servers"."\U0000006fffview"]
+command = 'old'
+`;
+  const middle = '# separate server\n[mcp_servers.other]\nargs = ["\\U0001f31e"]\n';
+  const child = `[mcp_servers.'offview'.env]\nX = 'previous'\n`;
+  for (const client of [win, launch]) {
+    const crlf = s => s.replaceAll('\n', '\r\n');
+    const original = '\uFEFF' + crlf(values + server + middle + child);
+    const installed = configureAgent('codex', original, client);
+    assert.ok(installed.startsWith('\uFEFF' + crlf(values)));
+    assert.ok(installed.includes(crlf(middle)));
+    assert.ok(agentMatches('codex', installed, client));
+    const edited = installed.replace('0o775', '0o776') + '# untouched\r\n';
+    assert.equal(undoAgent('codex', edited, original, client), original.replace('0o775', '0o776') + '# untouched\r\n');
+    const first = configureAgent('codex', null, client);
+    assert.equal(undoAgent('codex', values + first, null, client), values);
+  }
+});
+
+test('Codex: an added nested table survives undo without removing its contents', () => {
+  const child = '[mcp_servers.offview.env]\nX = "new"\n';
+  const installed = configureAgent('codex', null, win);
+  assert.equal(undoAgent('codex', installed + child, null, win), child);
+});
+
 test('Codex: restore a previous section verbatim while keeping later edits and comments', () => {
   const old = `[mcp_servers.offview] # previous\ncommand = 'old'\nargs = ["prior"]\n`;
   const before = 'model = "test"\n\n';
@@ -150,19 +185,15 @@ test('Codex: refuse malformed or conflicting representations instead of appendin
 test('Aside: gated user skill uses the complete shipped task instructions, not MCP launch settings', () => {
   const skill = configureAgent('aside', null, launch);
   assert.equal(configureAgent('aside', null, null), skill);
-  const docs = fs.readFileSync(new URL('../docs/AGENT-CONTROL.md', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
-  const prompt = docs.split('For an Aside task, copy this')[1].split('```')[1].trim();
-  assert.match(skill, /^---\nname: "offview-record-this"\ndescription: .*Use only when .*record this/);
-  assert.ok(skill.includes('do not start a recording'));
-  assert.match(skill, /cmd=stop&key=KEY&agent=aside&export=walkthrough&presentation=plain/);
-  assert.match(skill, /cmd=direct&key=KEY&agent=aside&presentation=plain/);
+  assert.equal(createHash('sha256').update(skill).digest('hex'), 'b605d872b62bd15cf2f3677bee844ff951891773f94ae636cf1a547d726d17cf',
+    'the Aside instructions change only together with a live Aside run of the new text');
+  assert.doesNotMatch(fs.readFileSync(new URL('../agent/install-agents.mjs', import.meta.url), 'utf8'), /docs\//);
+  const [, name, description] = skill.match(/^---\nname: "([^"]+)"\ndescription: "(.*)"\n---\n/);
+  assert.equal(name, 'offview-record-this');
+  for (const words of ['record this', 'offview this', 'use Offview', 'record with offview', 'off view', 'ofview', 'in any capitals', 'Not for a question about Offview', 'not to open, show or export a recording that exists already', 'a quote, a refusal']) assert.ok(description.includes(words), words);
+  assert.ok(skill.length < 4000, 'a long text makes an agent slow and careless: ' + skill.length);
+  assert.match(skill, /offviewPage \+ 'stop&export=none'/);
+  assert.match(skill, /export=walkthrough&presentation=plain/);
   assert.match(skill, /presentation=guided/);
-  assert.match(skill, /cmd=open&key=KEY&start=true&screen=window&workspace=true/);
-  assert.match(skill, /cmd=start&scope=tabs&tabIds=ID&key=KEY&screen=window&workspace=true/);
-  assert.match(skill, /pages-only request, use screen=off/);
-  assert.match(skill, /command and work tabs inactive/);
-  assert.match(skill, /screen=window/);
-  assert.match(skill, /windowCapture\.frames/);
-  assert.ok(skill.endsWith(prompt + '\n'));
   assert.equal(undoAgent('aside', skill, 'previous version', launch), 'previous version');
 });

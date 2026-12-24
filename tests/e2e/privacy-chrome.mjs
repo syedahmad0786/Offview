@@ -1,4 +1,4 @@
-// Real-extension check of privacy in Offview's own chrome (REVIEW 8.9, acceptance F2/F4/F5): a tab whose title
+// Real-extension check of privacy in Offview's own chrome: a tab whose title
 // carries the account email ("Inbox (3,380) - jane.doe@example.com - Example Mail") and whose URL carries the
 // handle and a token is recorded, then every surface that shows a title, URL or step text is read with Blur on
 // (viewer filmstrip, header, cards, lanes, grid, hover preview, step log, Copy SOP; library; popup) and must not
@@ -105,7 +105,7 @@ const info = await viewer.evaluate(() => {
 const tabA = info.tabs.find((t) => t.title === TITLE);
 const tabB = info.tabs.find((t) => /reports/.test(t.url));
 check('setup: the Gmail-style tab and a second tab were recorded with their raw title and URL', !!tabA && !!tabB && tabA.firstUrl.includes(HANDLE) && tabA.firstUrl.includes(TOKEN.split('.')[0]), JSON.stringify(info.tabs.map((t) => t.title)));
-check('setup: blur is on by default', info.blurOn === true);
+check('setup: blur is off at the start, and the Blur button turns it on', info.blurOn === false && await viewer.evaluate(() => { document.querySelector('#blur').click(); return window.__abx.blurOn; }) === true);
 check('self identifiers: learned from the title for this session', info.self.includes('jane.doe') && info.self.includes(HANDLE), JSON.stringify(info.self));
 check('setup: a step names the handle path', info.steps.some((l) => l.toLowerCase().includes(HANDLE)), JSON.stringify(info.steps));
 
@@ -122,6 +122,7 @@ check('viewer (Director, mail tab on stage): no email, handle, token or secret i
 await viewer.screenshot({ path: path.join(out, 'director-mail-main-blurred.png') });
 
 // Director, other tab on stage: the mail tab is a filmstrip thumb labelled with its title
+await viewer.click('.st-strip-toggle[aria-expanded="false"]');
 await pin(tabB.id); await settle();
 const strip = await viewer.evaluate((id) => { const t = window.__abx.stage.tileFor(id); return { role: t.role, html: t.urlEl.innerHTML }; }, tabA.id);
 check('filmstrip: the mail tab label is its title, with the address hidden', strip.role === 'thumb' && /^Inbox \(3,380\) - <span class="abx-redact"/.test(strip.html) && !LEAK_RE.test(strip.html), JSON.stringify(strip).slice(0, 220));
@@ -130,7 +131,7 @@ check('viewer (Director, mail tab in the filmstrip): nothing private in the DOM'
 await viewer.screenshot({ path: path.join(out, 'director-strip-blurred.png') });
 
 // Hover preview over the mail tab's lane
-// the timeline opens collapsed to one lane (round 3): show the per-tab lanes first
+// the timeline opens collapsed to one lane: show the per-tab lanes first
 await viewer.evaluate(() => { if (window.__abx.tl.collapsed) document.getElementById('tlToggle').click(); });
 await settle(300);
 const lane = viewer.locator(`.tl-lane[data-tab="${tabA.id}"]`).first();
@@ -202,7 +203,7 @@ check('library: the renamed card shows a bar for the address, nothing private in
 await lib.screenshot({ path: path.join(out, 'library-masked.png') });
 const pop = await ctx.newPage(); watch(pop, 'popup'); await pop.setViewportSize({ width: 360, height: 600 });
 await pop.goto(E('popup.html')); await pop.waitForTimeout(1000);
-const popLast = await pop.evaluate(() => (document.querySelector('#recent') || {}).innerHTML || ''); // round 3: the three recent recordings replaced the single last-recording row
+const popLast = await pop.evaluate(() => (document.querySelector('#recent') || {}).innerHTML || ''); // the three recent recordings replaced the single last-recording row
 leaks = await leaksIn(pop);
 check('popup: the recent recording shows a bar for the address, nothing private in the DOM', /abx-mask/.test(popLast) && leaks.length === 0, leaks.slice(0, 3).join(' | '));
 await pop.screenshot({ path: path.join(out, 'popup-masked.png') });

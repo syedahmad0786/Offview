@@ -2,6 +2,7 @@
 // port: with Studio visible (native paint, the reference), with Studio in a background tab, and with Studio's window
 // minimized. The two hidden exports must draw every frame with the real page layout, match the reference, and keep
 // every privacy probe out of both the serialised markup and the decoded pixels, without focus, network or a picker.
+import { workerURL } from './worker-url.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -100,7 +101,7 @@ async function backgroundRender() {
       window.requestAnimationFrame = function (fn) { return raf.call(this, (...args) => { p.animationFrames++; return fn(...args); }); };
     });
     ctx = await nativeBrowser(profile, extension, dir);
-    await poll(async () => (await ctx.targets()).some(t => t.url === pageUrl('sw.js')), 'extension service worker');
+    await poll(async () => (await ctx.targets()).some(t => t.url === workerURL), 'extension service worker');
     const settings = await ctx.page(pageUrl('settings.html'));
     await poll(() => settings.evaluate(() => document.readyState === 'complete'), 'settings page');
     const revision = await settings.evaluate(async dump => {
@@ -108,6 +109,7 @@ async function backgroundRender() {
       const d = await db.openDB();
       return (await db.get(d, 'sessions', await db.importDump(d, dump))).sourceRevision;
     }, dump);
+    await ctx.target(pageUrl('library.html?welcome=1')); // opens by itself after install and takes the front
     const studio = await ctx.page(pageUrl('viewer.html?session=' + id));
     await studio.activate();
     await poll(() => studio.evaluate(() => !!window.__abx?.stage && !document.body.classList.contains('loading-tabs')), 'ready Studio');
@@ -129,7 +131,7 @@ async function backgroundRender() {
       chrome.windows.onCreated.addListener(() => { p.windows++; });
       chrome.windows.onFocusChanged.addListener(win => p.focusChanges.push(win));
     }, { words, controls });
-    const sw = await ctx.target(pageUrl('sw.js'));
+    const sw = await ctx.target(workerURL);
     const exportVideo = async name => {
       const downloads = ctx.downloads.length, starts = ctx.downloadStarts.length, t0 = Date.now();
       const r = await sw.evaluate(({ tab, id, revision }) => new Promise(resolve => {

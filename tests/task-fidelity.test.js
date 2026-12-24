@@ -193,10 +193,8 @@ test('a guide selection keeps the active task’s answer before the next request
   assert.match(selected(17301), /How about Venus\?[\s\S]*Venus has none\./);
 });
 
-test('the generated Aside skill calls for a visible result, then Stop alone, without player setup', () => {
+test('the generated Aside skill calls for a visible result, then Stop alone', () => {
   const skill = configureAgent('aside', null, null);
-  assert.match(skill, /Finish all substantive checks first[\s\S]*visible assistant text[\s\S]*Result:[\s\S]*separate REPL call titled exactly "Stop Offview"[\s\S]*cmd=stop&key=KEY&agent=aside&export=walkthrough/);
-  assert.match(skill, /stop early, stop immediately/);
-  assert.match(skill, /do not look for media utilities/);
-  assert.doesNotMatch(skill, /go straight to Stop|real answer after step 7/);
+  assert.match(skill, /Write the answer as normal text that starts with `Result:`[\s\S]*one separate `repl` step titled exactly "Stop Offview"[\s\S]*offviewPage \+ 'stop&export=none'/);
+  assert.match(skill, /also when the task failed, and at once when the person asks you to stop/);
 });

@@ -206,8 +206,8 @@ test('trace sources: file paths keep one folder and the name, never roots, homes
     ['/srv/certs/server.pem', null],
     ['/srv/app/api-token.txt', null],
     ['/srv/.aws/credentials', null],
-    ['reports/jane.doe@example.com.test', null],
-    ['reports/Q3 $1,200.pdf', null],
+    ['reports/jane.doe@example.com.pdf', 'reports/jane.doe@example.com.pdf'],
+    ['reports/Q3 $1,200.pdf', 'reports/Q3 $1,200.pdf'],
     ['file:///C:/x/plan.txt', 'x/plan.txt'],
     ['\\\\server\\share\\plan.txt', 'share/plan.txt'],
     ['bad\nname.txt', null],
@@ -227,7 +227,7 @@ test('trace sources: only safe http(s) page URLs from allowlisted tools, credent
   assert.deepEqual(p('https://example.com/a#section'), [{ kind: 'page', value: 'https://example.com/a', partial: true }]);
   assert.deepEqual(p('https://example.com/a?'), [{ kind: 'page', value: 'https://example.com/a', partial: true }]);
   assert.deepEqual(p('https://example.com/reset/' + 'Ab9_'.repeat(10)), [{ kind: 'page', value: 'https://example.com/', partial: true }], 'opaque token in the path');
-  assert.deepEqual(p('https://example.com/u/jane.doe%40example.com/inbox'), [{ kind: 'page', value: 'https://example.com/', partial: true }], 'an email in the path');
+  assert.deepEqual(p('https://example.com/u/jane.doe%40example.com/inbox'), [{ kind: 'page', value: 'https://example.com/u/jane.doe%40example.com/inbox' }], 'an email in the path is blur\'s to cover');
   assert.deepEqual(p('https://example.com/' + 'a/'.repeat(200)), [{ kind: 'page', value: 'https://example.com/', partial: true }], 'too long');
   for (const bad of ['ftp://example.com/x', 'javascript:alert(1)', 'file:///etc/passwd', 'data:text/html,hi', 'chrome://settings', 'example.com/x', '', 42, null]) assert.equal(p(bad), null, String(bad));
   for (const name of ['open_url', 'web_fetch', 'fetch_url']) assert.deepEqual(page(name, { url: 'https://example.com/a' }), [{ kind: 'page', value: 'https://example.com/a' }], name);
@@ -238,7 +238,7 @@ test('trace sources: only safe http(s) page URLs from allowlisted tools, credent
 test('trace sources: search queries come only from search tools\' query field, scrubbed', () => {
   const src = (name, args) => detailMessages({ kind: 'message', body: JSON.stringify(asst([call('c', name, args)])) }, 1, 1, 1, true)[0].trace.sources ?? null;
   assert.deepEqual(src('web_search', { query: 'northwind  invoices\n2026' }), [{ kind: 'search', value: 'northwind invoices 2026' }]);
-  assert.deepEqual(src('search_web', { query: 'invoices for jane.doe@example.com' }), [{ kind: 'search', value: 'invoices for [email]' }]);
+  assert.deepEqual(src('search_web', { query: 'invoices for jane.doe@example.com' }), [{ kind: 'search', value: 'invoices for jane.doe@example.com' }]);
   assert.deepEqual(src('web_search', { query: 'api_key=hunter2 docs' }), [{ kind: 'search', value: '[secret]' }]);
   assert.deepEqual(src('web_search', { query: 'open /home/alice/notes.txt' }), [{ kind: 'search', value: 'open [local file]' }]);
   for (const args of [{ query: '' }, { query: '   ' }, { query: 'x'.repeat(301) }, { q: 'northwind' }, { query: ['northwind'] }]) assert.equal(src('web_search', args), null, JSON.stringify(args).slice(0, 40));
@@ -286,4 +286,13 @@ test('trace on the shared Aside fixture: no secret, code, typed value or result 
     [5050, 'trace', 'read_file', token('call_1|fc_1'), null],
     [6000, 'action', 'repl', token('call_1|fc_1'), null],
   ], 'secret-bearing paths give no source');
+});
+
+test('commands, their output and searches are stored as they were; only what gives access is taken out', async () => {
+  const { terminalText } = await import('../agent/task-text.mjs');
+  assert.equal(terminalText('fixed in 4d03f3ee, order 10482, version 1.1.0'), 'fixed in 4d03f3ee, order 10482, version 1.1.0');
+  for (const text of ['Budget £420 for the room. Contact: Nora Ellwood, nora@brightwater.test, +44 20 7946 0958', 'type "Email=nora@brightwater.test" type "People=14"', 'paid $1,240.00 to Northwind Traders Ltd']) assert.equal(terminalText(text), text);
+  const hex = '9f2c4e8a1b7d3f60'.repeat(4), long = 'Kx9mV2pLq7Rt4Zw8Yb3N';
+  for (const [text, gone] of [['ENCRYPTION_KEY=' + hex, hex], ['SENDGRID_KEY=' + long, long], ['API key created: ' + long, long], ["page.fill('#password', '" + long + "')", long], ["getByLabel('Password').fill('" + long + "')", long],
+    ['Temporary password for nora:\n' + long, long], ['deploy --token \\\n  ' + long, long], ['htpasswd -b f nora ' + long, long], ['| nora | password | ' + long + ' |', long], ['curl -H "Authorization: Bearer HIDDEN-TOKEN-1234567890" https://x.test', 'HIDDEN'], ['login --password hunter2', 'hunter2'], ['card 4111 1111 1111 1111', '4111'], ['your code is 482913', '482913']]) assert.ok(!terminalText('nora@brightwater.test ' + text).includes(gone), text);
 });

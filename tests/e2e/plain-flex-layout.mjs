@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { setTimeout as wait } from 'node:timers/promises';
 import { mediaBrowser } from './agent-media-lib.mjs';
 import { poll } from './agent-video-browser.mjs';
+import { cliHeld } from './held-tabs.mjs';
 
 if (process.platform === 'win32') process.exit(0);
 const colors = ['#124180', '#b33723', '#197636', '#6161b3', '#ac710b', '#2c798c', '#70411c', '#6a2395', '#b32763', '#60a27b', '#352336'];
@@ -33,7 +34,7 @@ try {
   await b.settings.activate();
   await poll(() => page.evaluate(() => document.hidden && document.querySelector('article')?.offsetWidth > 200), 'hidden gallery');
   const cli = (...args) => b.cli('--session-key', 'gallery', ...args, { timeout: 120000 });
-  assert.equal((await cli('start', '--tabs', tab)).recording, true);
+  assert.equal((await cliHeld(b, 'gallery', cli, tab)).recording, true);
   await poll(async () => (await cli('health')).tabs.some(t => t.pageReady), 'recorded gallery');
   await page.evaluate(() => document.querySelector('main').classList.add('ready'));
   for (const [i, color] of colors.entries()) {

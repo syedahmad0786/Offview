@@ -4,6 +4,7 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 import { makeAgentTask } from '../fixtures/agent-task.mjs';
 import { root } from './export-lib.mjs';
+import { blurOn } from './blur-on.mjs';
 
 const ext = process.env.ABX_EXT || path.join(root, 'extension'), out = process.argv[2];
 if (out) fs.mkdirSync(out, { recursive: true });
@@ -37,6 +38,7 @@ try {
     const p = await ctx.newPage();
     p.on('pageerror', e => errors.push(e.message));
     await p.goto(origin + 'library.html');
+    await blurOn(p);
     const session = await p.evaluate(async dump => {
       const m = await import('/db.js'), db = await m.openDB();
       try { return await m.importDump(db, dump); } finally { db.close(); }

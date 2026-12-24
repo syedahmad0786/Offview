@@ -10,7 +10,7 @@ function zoomFocus(tab, from, to) {
   const { w, h } = sizeAt(tab, from);
   const inside = a => a.ts >= from && a.ts < to && Number.isFinite(a.x) && Number.isFinite(a.y) &&
     a.x >= 0 && a.x < w && a.y >= 0 && a.y < h;
-  const click = tab.clicks.find(c => inside(c) && (c.x !== 0 || c.y !== 0));
+  const click = tab.clicks.find(c => inside(c) && !c.frames);
   const rois = (tab.rois || []).filter(r => inside(r) && !r.grow && r.w > 0 && r.h > 0 && r.x + r.w <= w && r.y + r.h <= h);
   const roi = click ? roiFor({ rois }, click.ts, click.x, click.y) : rois[0];
   const fit = roi ? Math.min(w / (roi.w + 2 * CAMERA.pad), h / (roi.h + 2 * CAMERA.pad)) : CAMERA.zoom;
@@ -48,7 +48,7 @@ export function installCuts({ state, edits, seek, setPlaying, expand, undoable, 
   let base, clips, actions, model, notice, selected = -1, drag, saving = false;
   let zooms = [], activeZoom = null;
   const dirty = () => clips !== base || zooms.length > 0;
-  const length = () => tl.m.end - tl.m.start;
+  const length = () => (tl.m.recordedTo ?? tl.m.end) - tl.m.start; // a cut is made of what was recorded, not of the hold after it
   const time = t => Math.round(t - tl.m.start);
   const focus = () => view.focus({ preventScroll: true });
   const summary = () => {

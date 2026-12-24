@@ -1,4 +1,4 @@
-// Studio's inspector (regression, plan slice C): Steps | Style | Export in the right-hand column replace the Export dialog.
+// Studio's inspector: Steps | Style | Export in the right-hand column replace the Export dialog.
 // On the sample recording (3 tabs), in Chromium:
 // - at 1366x705 and 1280x800 neither the Export tab nor the Style tab scrolls, in Video and SOP, 16:9 and 9:16
 //   (scrollHeight <= clientHeight + 1; the measured numbers are printed);
@@ -139,13 +139,13 @@ const summary = await p.locator('#insExport .xd-tabs summary').innerText();
 check('folded, the tabs list reads as one line ("Tabs to include 3 of 3")', /Tabs to include\s+3 of 3/.test(summary), summary);
 await unfoldExport(p);
 const video = ['[data-kind="video"]', '[data-kind="sop"]', '[data-fmt="16x9"]', '[data-fmt="9x16"]', '[data-length="walkthrough"]', '[data-length="full"]', '[data-length="sel"]', '[data-speed="1"]', '[data-speed="2"]', '[data-speed="4"]', '[data-fps="15"]', '[data-fps="30"]', '[data-layout="director"]', '[data-layout="grid"]',
-  '[data-scene-tab="0"]', '[data-scene-tab="1"]', '[data-scene-tab="2"]', '[data-hide-tab="0"]', '[data-hide-tab="1"]', '[data-hide-tab="2"]', '[data-acted-tabs]', '[data-opt="separate"]', '#xdUnblur', '#xdPrivate', '[data-go]', '[data-close]'];
+  '[data-scene-tab="0"]', '[data-scene-tab="1"]', '[data-scene-tab="2"]', '[data-hide-tab="0"]', '[data-hide-tab="1"]', '[data-hide-tab="2"]', '[data-acted-tabs]', '[data-opt="separate"]', '#xdBlur', '#xdPrivate', '[data-go]', '[data-close]'];
 const missing = [];
 for (const s of video) if (!(await visible('#insExport ' + s))) missing.push(s);
 const texts = await p.locator('#insExport').innerText();
-for (const t of ['Sensitive details are blurred', 'Include unblurred content', 'Show text on private sites', 'Hidden tabs stay excluded from this recording’s videos until you unhide them.', 'Select active tabs', 'Export scenes as separate clips']) if (!texts.includes(t)) missing.push(t);
+for (const t of ['Names, emails and amounts are visible', 'Show text on private sites', 'Hidden tabs stay excluded from this recording’s videos until you unhide them.', 'Select active tabs', 'Export scenes as separate clips']) if (!texts.includes(t)) missing.push(t);
 await p.click('#insExport [data-kind="sop"]');
-for (const s of ['[data-range="all"]', '[data-range="sel"]', '[data-opt="shots"]', '[data-copy]', '[data-go]', '#xdUnblur', '#xdPrivate']) if (!(await visible('#insExport ' + s))) missing.push('sop ' + s);
+for (const s of ['[data-range="all"]', '[data-range="sel"]', '[data-opt="shots"]', '[data-copy]', '[data-go]', '#xdBlur', '#xdPrivate']) if (!(await visible('#insExport ' + s))) missing.push('sop ' + s);
 await p.click('#insTabStyle');
 for (const s of ['captions', 'camera', 'trail', 'titleCard']) if (!(await visible(`#insStyle [data-opt="${s}"]`))) missing.push('style ' + s);
 await p.click('#insTabExport');
@@ -215,7 +215,7 @@ await p.evaluate(() => document.activeElement?.blur());
 await p.keyboard.press('/');
 await p.waitForTimeout(200);
 check('/ goes to the Steps tab and focuses its search', await tab(p) === 'steps' && await p.evaluate(() => document.activeElement?.id === 'stepSearch'));
-// regression: the column hidden with ], E opens it for Export, then / : the column stays, its search has focus, and
+// The column hidden with ], E opens it for Export, then / : the column stays, its search has focus, and
 // the column is remembered as open (a reload keeps it)
 await p.keyboard.press('Escape');
 await p.evaluate(() => document.activeElement?.blur());
@@ -266,9 +266,9 @@ await v.click('#export'); await unfoldExport(v);
 await v.click('#insExport [data-hide-tab="2"]');
 await v.click('#insExport [data-fmt="16x9"]');
 await v.click('#insExport [data-layout="grid"]');
-await v.click('#insExport #xdUnblur');
+await v.click('#insExport #xdBlur');
 const g = await jobOf();
-check('Grid, Landscape, the tab unhidden and Include unblurred content are the job', g.job.layout === 'grid' && g.job.format === '16x9' && g.job.tabIds.length === 3 && g.job.unblurred === true, { layout: g.job.layout, format: g.job.format, tabIds: g.job.tabIds, unblurred: g.job.unblurred });
+check('Grid, Landscape, the tab unhidden and blur for this export are the job', g.job.layout === 'grid' && g.job.format === '16x9' && g.job.tabIds.length === 3 && g.job.unblurred === false, { layout: g.job.layout, format: g.job.format, tabIds: g.job.tabIds, unblurred: g.job.unblurred });
 await v.click('#export');
 await v.click('#insExport [data-kind="sop"]');
 await v.locator('#insExport [data-opt="shots"]').uncheck();
@@ -317,6 +317,8 @@ task.steps.push({ tabId: 1, ts: task.session.startedAt + 6000, kind: 'loaderror'
 const ext = process.env.ABX_EXT || path.join(root, 'extension');
 const real = await chromium.launchPersistentContext('', { channel: 'chromium', headless: true, viewport: { width: 1440, height: 900 },
   acceptDownloads: true, args: ['--disable-extensions-except=' + ext, '--load-extension=' + ext] });
+// Covers Studio's own renderers (Save as, no WebCodecs); background exports are tests/e2e/background-export.mjs.
+await real.addInitScript(() => { window.__abxExportInStudio = true; });
 try {
   const worker = real.serviceWorkers()[0] || await real.waitForEvent('serviceworker');
   const origin = new URL('/', worker.url()).href;

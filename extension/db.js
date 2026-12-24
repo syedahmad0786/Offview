@@ -3,22 +3,31 @@
 import './shared/recorder.js';
 import { planRangeTrim } from './core/storage.js';
 import { idleTabIds } from './core/summary.js';
+import { countSteps } from './core/session.js';
 import { fromCheckpoint, replayPagesAt } from './core/replay-window.js';
 import { purgeVideoStaging, videoSpoolOwner, withVideoSpoolOwner } from './core/video-spool-files.js';
 import { openScreenDB, deleteSessionScreens, countSessionScreens } from './screen/store.js';
 import { readSafeBytes, removeRecording } from './safe/files.js';
 import { purgeOwed } from './core/purges.js';
 import { withoutAuthority } from './core/authority.js';
-import { withoutPlanRepeats, taskRow } from './core/conversation.js';
+import { cleanedNote, isCleaned, lateNote } from './core/password-cleaning.js';
+import { withoutPlanRepeats, taskRow, protectedStep } from './core/conversation.js';
+import { protectedAgents, rowParts, storedAgents } from './core/agent-parts.js';
+import { fitRow } from './core/session-row.js';
+import { hiddenChatTab, withoutHiddenChat } from './core/chat-lane.js';
+import { cutTerminal, hideInOutput, isTerm } from './core/terminal.js';
 import { iconWriter, referencesIcons, withIcons } from './core/session-icons.js';
 import { bufferGap, replaySteps } from './core/buffer-gaps.js';
+import { endOf, settleDump, settleEvents, settlePage } from './core/recording-end.js';
 
 export const DB_NAME = 'afr';
 export const DB_VERSION = 6;
 export const CHUNK_GRACE_MS = 15000;
 const rec = () => globalThis.ABX.rec;
 
-export function openDB() {
+// closed: called when the browser closes the database by itself, as it does after an error on a full disk. Every later
+// use of this connection fails, so who keeps one asks for a new one.
+export function openDB(closed) {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = (e) => {
@@ -66,7 +75,8 @@ export function openDB() {
     };
     req.onsuccess = () => {
       const db = req.result;
-      db.onversionchange = () => db.close();
+      db.onversionchange = () => { db.close(); closed?.(); };
+      db.onclose = () => closed?.();
       resolve(db);
     };
     req.onerror = () => reject(req.error);
@@ -157,6 +167,8 @@ export async function editSessionRecord(db, sessionId, store, key, edit, { recor
     iconRows(tx, sessionId).onsuccess = ({ target: { result: icons } }) => {
       result = edit(cur && withIcons(store, cur, iconMap(icons)));
       if (result == null) return;
+      // the row stays small enough to be stored inline; a final recording gives up nothing of itself for that
+      if (store === 'sessions') result = fitRow(result, { final: !!cur?.summarizedAt });
       const packed = storeIcons(tx, sessionId, icons)(store, result);
       target[method](packed);
       if (store === 'sessions') pruneIcons(tx, packed, icons);
@@ -178,7 +190,7 @@ export function get(db, store, key) {
 }
 export async function createSession(db, session, key) {
   const tx = db.transaction(['sessions', 'abxEchoKeys', 'siteIcons'], 'readwrite');
-  const initial = { ...session, indexedReplay: true };
+  const initial = { ...session, indexedReplay: true, originalFields: true };
   delete initial.sourceRevision;
   delete initial.chunkLayoutRevision;
   tx.objectStore('sessions').add(storeIcons(tx, session.id)('sessions', initial));
@@ -186,19 +198,96 @@ export async function createSession(db, session, key) {
   await txDone(tx);
 }
 
-export function finalizeReplaySource(db, id) {
-  return editSessionRecord(db, id, 'sessions', id, (s) => {
-    if (!s.endedAt || s.sourceRevision || (!s.sealedAt && Date.now() - s.endedAt < CHUNK_GRACE_MS)) return null;
-    return { ...s, sealedAt: s.sealedAt || Date.now(), sourceRevision: crypto.randomUUID() };
+// Every way a recording becomes final goes through here, so what was stored before a password was typed is cleaned first.
+// complete: every page's last batch is known to be here, so nothing is waited for.
+export async function finalizeReplaySource(db, id, { complete = false } = {}) {
+  const waits = (s) => !s?.endedAt || s.sourceRevision || (!complete && !s.sealedAt && Date.now() - s.endedAt < CHUNK_GRACE_MS);
+  for (;;) {
+    const session = await get(db, 'sessions', id);
+    if (waits(session)) return null; // and never on to the write below: the wait may end in between
+    const cleaned = await cleanPasswords(db, id, session);
+    let newer = false;
+    const row = await editSessionRecord(db, id, 'sessions', id, (s) => {
+      if (waits(s)) return null;
+      newer = s.cleaning !== session.cleaning; // one more password was noted meanwhile: clean again
+      if (newer) return null;
+      cleaned.row?.(s);
+      const { cleaning, ...rest } = s;
+      return { ...rest, ...(cleaning && !cleaned.whole && { cleaning }), sealedAt: s.sealedAt || Date.now(), sourceRevision: crypto.randomUUID() };
+    });
+    if (!newer) return row;
+  }
+}
+// Before a finished recording is opened or shared: cleans it now if it is not final yet. False when a password it may
+// hold can no longer be found; whoever asked must then say so (core/password-cleaning.js).
+export async function cleanRecording(db, id) {
+  const session = await get(db, 'sessions', id);
+  if (!session?.cleaning) return true;
+  return !session.sourceRevision && !!session.endedAt && (await cleanPasswords(db, id, session)).whole;
+}
+
+// Right after Stop, long before the recording is final: a browser closed in that time loses what finds the password.
+export async function cleanStopped(db, id) {
+  const session = await get(db, 'sessions', id);
+  if (!session?.cleaning || !session.endedAt || session.sourceRevision || isCleaned(session)) return false;
+  const cleaned = await cleanPasswords(db, id, session);
+  if (!cleaned.whole) return false;
+  return !!await editSessionRecord(db, id, 'sessions', id, (s) => {
+    if (s.sourceRevision || s.cleaning !== session.cleaning) return null;
+    cleaned.row?.(s);
+    return { ...s, cleaning: cleanedNote(s.cleaning) };
   });
 }
 
-function editedSource(session, patch) {
-  return { ...session, ...patch, ...(session.sourceRevision ? { sourceRevision: crypto.randomUUID() } : {}) };
+// The marks of typed passwords the worker keeps in the browser's memory (sw.js notePasswords): { key, run, count, pages,
+// noted, lost }. A session's note is run:number. Its marks are all here when run is this run of the browser, noted[id] has
+// come to that number, and none were dropped (lost).
+export const PASSWORDS = 'offviewPasswords';
+export const passwordsOf = (state, sessionId) => Object.values(state?.pages || {}).filter((p) => p.ids.includes(sessionId)).flatMap((p) => p.marks);
+// Resolves with { row, whole }: what cleans one more row, and whether every password of the recording was known.
+async function cleanPasswords(db, id, session) {
+  const [run, number] = String(session.cleaning || '').split(':');
+  let state;
+  // the note is written a moment before its marks
+  for (let i = 0; i < 20; i++) {
+    state = (await globalThis.chrome?.storage?.session?.get(PASSWORDS))?.[PASSWORDS];
+    if (!session.cleaning || (state && state.run !== run) || state?.noted[id] >= number) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  const marks = passwordsOf(state, id);
+  const whole = !session.cleaning || isCleaned(session) || (state?.run === run && state.noted[id] >= number && !state.lost[id]);
+  if (!marks.length) return { whole };
+  // the worker has both loaded, and may not import later
+  if (!globalThis.ABX?.detect) await import('./shared/detect.js');
+  if (!globalThis.ABX.sanitize) await import('./shared/sanitize.js');
+  const { hideMarks, hideMarksIn, markSpans, mayHoldMarks } = globalThis.ABX.sanitize;
+  const row = (r) => hideMarksIn(r, marks, state.key);
+  await rewriteRows(db, id, {
+    chunk(json) {
+      if (!mayHoldMarks(json, marks, state.key)) return null;
+      const events = JSON.parse(json);
+      return row(events) ? JSON.stringify(events) : null;
+    },
+    blob(text) { const t = hideMarks(text, marks, state.key); return t === text ? null : t; },
+    row,
+    output: (rows) => hideInOutput(rows, (t) => markSpans(t, marks, state.key), (t) => hideMarks(t, marks, state.key)),
+  });
+  return { row, whole };
 }
 
-export function editReplaySource(db, id, patch) {
-  return editSessionRecord(db, id, 'sessions', id, (session) => editedSource(session, patch));
+// earlierRevisions: the revisions this one only names anew or adds messages to. An export begun from one of them may still
+// be saved (sameRecording in core/video-spool-files.js). Any other edit ends them. priorRevision: the one before this edit.
+function editedSource(session, patch, harmless = false) {
+  const { earlierRevisions = [], ...rest } = session, { sourceRevision } = session;
+  return { ...rest, ...patch, ...(sourceRevision && { sourceRevision: crypto.randomUUID(), priorRevision: sourceRevision, ...(harmless && { earlierRevisions: [...earlierRevisions, sourceRevision].slice(-50) }) }) };
+}
+
+// allow(before, after): when given, false leaves the row as it is.
+export function editReplaySource(db, id, patch, harmless, allow) {
+  return editSessionRecord(db, id, 'sessions', id, (session) => {
+    const edited = editedSource(session, patch, harmless);
+    return !allow || allow(session, edited) ? edited : null;
+  });
 }
 
 function markSourceEdited(tx, id, patch = {}) {
@@ -225,7 +314,7 @@ function markSourceEdited(tx, id, patch = {}) {
 // -> { added, duplicates, removed, full, planAt?, changed? } or null.
 export const chatSameKey = (role, text) => role + '|' + String(text ?? '').replace(/\s+/g, ' ').trim();
 const autoAside = r => r.src === 'aside' && r.task;
-export async function writeChatRows(db, sessionId, rows, { replace = false, live = false, limit = Infinity, sameText = false, guard = null, oncePlan = false, reconcileAside = false } = {}) {
+export async function writeChatRows(db, sessionId, rows, { replace = false, live = false, limit = Infinity, sameText = false, guard = null, oncePlan = false, reconcileAside = false, truncated = false } = {}) {
   const tx = db.transaction(['sessions', 'steps'], 'readwrite');
   const steps = tx.objectStore('steps');
   const out = { added: 0, duplicates: 0, removed: 0, full: false };
@@ -247,7 +336,7 @@ export async function writeChatRows(db, sessionId, rows, { replace = false, live
         const v = c.value;
         if (v.kind === 'chat') {
           if (replace && !live && v.src === 'import') drop.push(c.primaryKey);
-          else if (reconcileAside && !live && autoAside(v)) checkpoints.set(v.mid, { key: c.primaryKey, value: v });
+          else if (reconcileAside && !live && autoAside(v) && (reconcileAside === true || reconcileAside(v))) checkpoints.set(v.mid, { key: c.primaryKey, value: v });
           else {
             count++;
             if (automatic && taskRow(v)) rolling.push({ key: c.primaryKey, value: v });
@@ -302,8 +391,8 @@ export async function writeChatRows(db, sessionId, rows, { replace = false, live
         if (echoes.has(row)) drop.push(echoes.get(row));
         const { pw, ...r } = row;
         const prior = checkpoints.get(r.mid)?.value;
-        if (prior && rewrittenAt !== r.ts && prior.text === r.text && prior.intent === r.intent && prior.task === r.task && prior.opening === r.opening &&
-            JSON.stringify(prior.trace) === JSON.stringify(r.trace)) {
+        if (prior && rewrittenAt !== r.ts && prior.text === r.text && prior.maskedText === r.maskedText && prior.intent === r.intent && prior.task === r.task && prior.opening === r.opening &&
+            JSON.stringify(prior.trace) === JSON.stringify(r.trace) && JSON.stringify(rowParts(prior)) === JSON.stringify(rowParts(r))) {
           checkpoints.delete(r.mid);
           out.duplicates++;
           continue;
@@ -316,11 +405,29 @@ export async function writeChatRows(db, sessionId, rows, { replace = false, live
       for (const { key } of checkpoints.values()) drop.push(key);
       for (const k of drop) steps.delete(k);
       out.removed = drop.length;
-      if (out.removed || (out.added && !live)) tx.objectStore('sessions').put(editedSource(session, { chatRev: crypto.randomUUID() }));
+      const cut = (truncated || out.truncated) && !session.chatTruncated;
+      if (cut) session.chatTruncated = true;
+      if (out.removed || (out.added && !live) || cut) tx.objectStore('sessions').put(editedSource(session, { chatRev: crypto.randomUUID() }, !out.removed && !cut));
     };
   };
   await txDone(tx);
   return found ? out : null;
+}
+// What an agent's commands printed (core/terminal.js): rows of a recording still running, added as they are. status is
+// what Stop and status say about the terminal, kept on the session row.
+export async function writeTermRows(db, sessionId, rows, status) {
+  const tx = db.transaction(['sessions', 'steps'], 'readwrite'), steps = tx.objectStore('steps');
+  let added = null;
+  tx.objectStore('sessions').get(sessionId).onsuccess = ev => {
+    const session = ev.target.result;
+    if (!session || session.discardedAt || session.endedAt) return;
+    const now = Date.now();
+    for (const r of rows) steps.add({ ...r, sessionId, writtenAt: now });
+    added = rows.length;
+    if (status && JSON.stringify(status) !== JSON.stringify(session.terminal)) tx.objectStore('sessions').put({ ...session, terminal: status });
+  };
+  await txDone(tx);
+  return added;
 }
 export function getAll(db, store) {
   return read(db, store, s => s.getAll());
@@ -390,6 +497,43 @@ function sameBytes(a, b) {
   if (!a || !b || a.byteLength !== b.byteLength) return false;
   for (let i = 0; i < a.byteLength; i++) if (a[i] !== b[i]) return false;
   return true;
+}
+// Changes what a finished recording holds, before it is sealed. chunk(json) and blob(text) -> the new text or null;
+// row(copy) -> whether it changed the copy. Bytes that cannot be read are left alone.
+// output(rows): changes what commands printed, in place, and gives the changed rows.
+async function rewriteRows(db, sessionId, { chunk, blob, row, output }) {
+  const printed = (await getAllBySession(db, 'steps', sessionId)).filter((r) => isTerm(r) && r.op === 'out');
+  const changed = new Map((printed.length ? await output(printed) : []).map((r) => [r.run + ' ' + r.n, r.z]));
+  for (const [name, textOf, change] of [['chunks2', chunkText, chunk], ['blobs', blobText, blob]]) {
+    const keys = await done(db.transaction(name).objectStore(name).index('session').getAllKeys(IDBKeyRange.only(sessionId)));
+    for (const key of keys) {
+      const old = await get(db, name, key);
+      const text = old && await textOf(db, old, '').catch(() => null);
+      const next = text ? change(text) : null;
+      if (next == null) continue;
+      const { z, raw } = await gzip(next);
+      const tx = db.transaction(['sessions', name, 'payloads'], 'readwrite'), store = tx.objectStore(name);
+      const [session, now] = await Promise.all([done(tx.objectStore('sessions').get(sessionId)), done(store.get(key))]);
+      if (session && now) {
+        const { p, zs, f, json, text: plain, ...rest } = now;
+        store.put({ ...rest, z, raw });
+        if (p) await releasePayloads(tx, new Map([[p, 1]]));
+        tx.objectStore('sessions').put({ ...session, chunkLayoutRevision: crypto.randomUUID() });
+      }
+      await txDone(tx);
+    }
+  }
+  const tx = db.transaction(['steps', 'tabs'], 'readwrite');
+  for (const name of ['steps', 'tabs']) {
+    tx.objectStore(name).index('session').openCursor(IDBKeyRange.only(sessionId)).onsuccess = ({ target: { result: c } }) => {
+      if (!c) return;
+      const next = structuredClone(c.value), z = name === 'steps' && isTerm(next) && next.op === 'out' ? changed.get(next.run + ' ' + next.n) : null;
+      if (z) next.z = z;
+      if (row(next) || z) c.update(next);
+      c.continue();
+    };
+  }
+  await txDone(tx);
 }
 const countRef = (counts, row) => { if (row?.p) counts.set(row.p, (counts.get(row.p) || 0) + 1); };
 
@@ -500,6 +644,7 @@ export async function writeSharedChunk(db, chunk, members, blobs, graceMs) {
         row = (m) => ({ ...meta, ...own(m), p: id, zs: size });
       }
       for (const { m, s, r } of admitted) {
+        if (s.endedAt && s.cleaning) store('sessions').put({ ...s, cleaning: lateNote(s.cleaning) });
         const c = m.f ? { ...meta, ...own(m), f: m.f } : row(m);
         store('chunks2').put(c);
         if (s.indexedReplay && chunk.n > 0) {
@@ -641,7 +786,9 @@ function parseEvents(text, blobs) {
 // Portable dump with gzip decoded and blob references resolved. Accepts v0.1 sessions.
 // Progressive open (viewer): tabIds loads only those tabs' chunks (and only the blobs they reference), skipTabIds
 // leaves tabs out; blobCache (a Map) keeps decoded blob text between the calls so nothing is read twice.
-export async function loadSession(db, id, { onProgress, tabIds = null, skipTabIds = null, blobCache = null } = {}) {
+// whole keeps the page of a hidden conversation, for the recorder's own checks and never for a reader.
+// asSaved keeps the times of what was saved after Stop (core/recording-end.js), for a file that holds the original.
+export async function loadSession(db, id, { onProgress, tabIds = null, skipTabIds = null, blobCache = null, asSaved = false, whole = false } = {}) {
   const session = await get(db, 'sessions', id);
   if (!session) throw new Error('Session not found: ' + id);
   const want = tabIds ? new Set(tabIds) : null, skip = skipTabIds ? new Set(skipTabIds) : null;
@@ -693,7 +840,9 @@ export async function loadSession(db, id, { onProgress, tabIds = null, skipTabId
   steps.sort((a, b) => a.ts - b.ts);
   pageSeq = null;
   if (onProgress && !total) onProgress(1);
-  return { format: 'afr-session', version: 2, session, tabs, chunks: out, steps };
+  const rows = { format: 'afr-session', version: 2, session, tabs, chunks: out, steps };
+  const dump = whole ? rows : withoutHiddenChat(rows);
+  return asSaved ? dump : settleDump(dump);
 }
 export async function loadReplaySteps(db, id) {
   const rows = replaySteps(await getAllBySession(db, 'steps', id));
@@ -709,29 +858,40 @@ export async function loadReplaySteps(db, id) {
 
 export async function loadReplayIndex(db, session) {
   if (!session?.indexedReplay) return null;
-  const pages = (await getAllBySession(db, 'replayPages', session.id)).filter((p) => Number.isFinite(p.firstFull));
+  const stop = endOf(session), hidden = hiddenChatTab(session);
+  const saved = (await getAllBySession(db, 'replayPages', session.id)).filter((p) => Number.isFinite(p.firstFull) && p.tabId !== hidden);
+  const pages = saved.map((p) => settlePage(p, stop)), late = saved.some((p) => p.t1 > stop);
   if (!pages.length) return null;
   let start = Infinity, end = -Infinity;
   for (const p of pages) { start = Math.min(start, p.t0); end = Math.max(end, p.t1); }
-  return { session, pages, start, end };
+  return { session, pages, start, end, ...(late && { late }) };
 }
 
+// Read together: a long recording has tens of thousands of small chunks, and one wait for each of them adds up to minutes.
+const EVENT_ROWS = 32, EVENT_BYTES = 4 * 1024 * 1024;
 export async function* replayEventChunks(db, sessionId, tabIds, from, to) {
+  const end = endOf(await get(db, 'sessions', sessionId));
   let after = [sessionId];
   while (true) {
     const range = IDBKeyRange.bound(after, [sessionId, []], true, true);
-    const rows = await done(db.transaction('chunks2').objectStore('chunks2').getAll(range, 8));
+    const rows = await done(db.transaction('chunks2').objectStore('chunks2').getAll(range, EVENT_ROWS));
     if (!rows.length) return;
-    for (const c of rows) {
-      if (tabIds.has(c.tabId) && c.t1 >= from && c.t0 <= to) {
-        yield { tabId: c.tabId, events: JSON.parse(await chunkText(db, c)) };
+    const wanted = rows.filter(c => tabIds.has(c.tabId) && Math.min(c.t1, end) >= from && Math.min(c.t0, end) <= to);
+    for (let i = 0; i < wanted.length;) {
+      let n = 1;
+      for (let bytes = wanted[i].raw || EVENT_BYTES; i + n < wanted.length && (bytes += wanted[i + n].raw || EVENT_BYTES) <= EVENT_BYTES;) n++;
+      const part = wanted.slice(i, i += n), texts = await Promise.all(part.map(c => chunkText(db, c)));
+      for (const [k, c] of part.entries()) {
+        yield { tabId: c.tabId, events: settleEvents(JSON.parse(texts[k]), end) };
+        texts[k] = null;
       }
-      after = [sessionId, c.pageId, c.seq];
     }
+    const last = rows.at(-1);
+    after = [sessionId, last.pageId, last.seq];
   }
 }
 
-export async function* sopChunks(db, session) {
+export async function* sopChunks(db, session, { search = false } = {}) {
   const id = session.id;
   const layout = async () => {
     const current = await get(db, 'sessions', id);
@@ -742,19 +902,30 @@ export async function* sopChunks(db, session) {
   };
   const startLayout = await layout();
   let after = [id];
+  const cache = new Map();
+  let chars = 0;
   while (true) {
     const range = IDBKeyRange.bound(after, [id, []], true, true);
     const rows = await done(db.transaction('chunks2').objectStore('chunks2').getAll(range, 8));
     if (!rows.length) break;
-    for (const c of rows) {
-      const text = await chunkText(db, c);
+    const batch = search && rows.reduce((n, c) => n + (c.raw || Infinity), 0) <= 2 * 1024 * 1024
+      ? await Promise.all(rows.map(c => chunkText(db, c))) : null;
+    for (const [i, c] of rows.entries()) {
+      const text = batch ? batch[i] : await chunkText(db, c);
       const blobs = new Map();
-      await eachLimited([...new Set(rec().refsIn(text))], async (hash) => {
+      await eachLimited(rec().refsIn(text), async (hash) => {
+        if (cache.has(hash)) return blobs.set(hash, cache.get(hash));
         const b = await get(db, 'blobs', [id, hash]);
         if (!b) throw new Error('Missing recording data. Cannot verify SOP name masking.');
-        blobs.set(hash, await blobText(db, b, undefined));
+        const value = await blobText(db, b, undefined);
+        if (search && typeof value !== 'string') throw new Error('Missing recording data. Cannot verify SOP name masking.');
+        blobs.set(hash, value);
+        if (search && cache.size < 1024 && chars + value.length <= 4 * 1024 * 1024) {
+          cache.set(hash, value);
+          chars += value.length;
+        }
       });
-      yield { pageId: c.pageId, events: JSON.parse(rec().resolveJson(text, h => blobs.get(h))) };
+      yield { pageId: c.pageId, events: search ? parseEvents(text, blobs) : JSON.parse(rec().resolveJson(text, h => blobs.get(h))) };
       after = [id, c.pageId, c.seq];
     }
   }
@@ -763,8 +934,8 @@ export async function* sopChunks(db, session) {
   }
 }
 
-async function readPageWindow(db, p, from, to) {
-  const anchor = Math.max(p.firstFull, Math.min(from, p.t1));
+async function readPageWindow(db, p, from, to, end) {
+  const at = Math.max(p.firstFull, Math.min(from, p.t1)), anchor = at >= end ? Infinity : at;
   const lower = [p.sessionId, p.pageId, -Infinity, -Infinity];
   const store = db.transaction('chunks2').objectStore('chunks2');
   const index = store.index('checkpoint');
@@ -785,20 +956,33 @@ async function readPageWindow(db, p, from, to) {
   });
 }
 
+// A stylesheet, a picture or a font is written down when its bytes have come, seconds after the page that uses it. For a
+// page that opened just before the end of a window they come after it, and without them an icon font shows the names of
+// its icons.
+const LATE_BYTES_MS = 15000;
+const carriesBytes = ({ type, data }) => type === 5 && (data?.tag === 'abx-asset' && typeof data.payload?._data === 'string' || data?.tag === 'abx-style' && typeof data.payload?._cssText === 'string');
+
 export async function loadReplayWindow(db, index, { from, to, tabIds }) {
+  // the last window also holds what was saved after Stop
+  const end = endOf(index.session), last = to >= end ? Infinity : to;
   const records = [];
   const ids = tabIds ? new Set(tabIds) : null;
   const pages = ids ? index.pages.filter((p) => ids.has(p.tabId)) : index.pages;
   await eachLimited(replayPagesAt(pages, from, to), async (p) => {
-    const chunks = await readPageWindow(db, p, from, to);
+    const chunks = await readPageWindow(db, p, from, last, end);
     chunks.forEach((c, i) => { if (c.n > 0) records.push({ c, anchor: i === 0 }); });
+    if (!chunks.length || !(p.t1 > last && p.firstFull > last - LATE_BYTES_MS)) return;
+    const after = IDBKeyRange.bound([p.sessionId, p.pageId, last, Infinity], [p.sessionId, p.pageId, last + LATE_BYTES_MS, Infinity], true);
+    for (const c of await done(db.transaction('chunks2').objectStore('chunks2').index('pageTime').getAll(after))) if (c.n > 0) records.push({ c, late: true });
   });
+  const lateBytes = (e) => e.timestamp > last && e.timestamp <= last + LATE_BYTES_MS && carriesBytes(e);
   const need = new Set();
   let bytes = 0;
   await eachLimited(records, async (row) => {
     const c = row.c;
     bytes += storedSize(c);
     row.text = await chunkText(db, c);
+    if (row.late) row.text = row.text.includes('"abx-') ? JSON.stringify(JSON.parse(row.text).filter(lateBytes)) : '[]';
     for (const h of rec().refsIn(row.text)) need.add(h);
   });
   const blobs = new Map();
@@ -810,7 +994,7 @@ export async function loadReplayWindow(db, index, { from, to, tabIds }) {
   });
   let extraReads = 0;
   const chunks = [];
-  await eachLimited(records, async ({ c, text, anchor }) => {
+  await eachLimited(records, async ({ c, text, anchor, late }) => {
     let events = parseEvents(text, blobs);
     if (anchor) {
       events = fromCheckpoint(events, c.checkpoint);
@@ -827,8 +1011,9 @@ export async function loadReplayWindow(db, index, { from, to, tabIds }) {
         }
       }
     }
-    events = events.filter((event) => event.timestamp <= to);
-    chunks.push({ tabId: c.tabId, pageId: c.pageId, seq: c.seq, t0: events[0]?.timestamp ?? c.t0, t1: Math.min(c.t1, to), events });
+    events = settleEvents(events.filter((e) => e.timestamp <= last || lateBytes(e)).map((e) => (e.timestamp > last ? { ...e, timestamp: last } : e)), end);
+    if (late && !events.length) return;
+    chunks.push({ tabId: c.tabId, pageId: c.pageId, seq: c.seq, t0: events[0]?.timestamp ?? Math.min(c.t0, end), t1: Math.min(c.t1, to), events });
   });
   chunks.sort((a, b) => a.t0 - b.t0 || a.seq - b.seq);
   return { chunks, reads: records.length + extraReads, blobReads: need.size, bytes };
@@ -846,9 +1031,10 @@ function portableSettings(settings) {
 // A record made with a key stays marked keyed (an agent caller then needs the key, and the file holds none), and its
 // keyTag (proof of the key under this browser's secret) stays behind: a tag in a file proves nothing.
 function portableSession(session) {
-  const { typed, settings, openedAt, indexedReplay, sourceRevision, chunkLayoutRevision, pendingScreenTrim, ...copy } = withoutAuthority(session);
+  const { typed, settings, pageBlur, pageDetections, openedAt, indexedReplay, sourceRevision, earlierRevisions, priorRevision, chunkLayoutRevision, pendingScreenTrim, ...copy } = withoutAuthority(session);
   const kept = portableSettings(settings);
   if (kept) copy.settings = kept;
+  if (copy.agents) copy.agents = storedAgents(protectedAgents(copy.agents));
   const by = session?.startedBy;
   if (by && typeof by === 'object' && copy.startedBy && typeof copy.startedBy === 'object') {
     const { keyTag, ...rest } = copy.startedBy;
@@ -859,13 +1045,13 @@ function portableSession(session) {
 
 // A recording as a file holds it: no authority field in any row (core/authority.js), no device-only state.
 export function portableDump(dump) {
-  const steps = withoutAuthority(dump.steps || []);
+  const steps = withoutAuthority((dump.steps || []).map(s => protectedStep(s)));
   if (dump.session?.codeHidden || dump.session?.chatHidden) for (const s of steps) delete s.change;
   return { ...dump, session: portableSession(dump.session), tabs: withoutAuthority(dump.tabs || []), steps };
 }
 
 export async function dumpSession(db, id) {
-  return portableDump(await loadSession(db, id));
+  return portableDump(await loadSession(db, id, { asSaved: true }));
 }
 
 // Imports a version 1 or 2 dump; returns the new session id (a fresh id when it already exists).
@@ -910,10 +1096,10 @@ export async function importDump(db, dump) {
   const endedAt = Math.max(startedAt, num(dump.session.endedAt) ?? (Number.isFinite(last) ? last : startedAt));
   const session = Object.assign(portableSession(dump.session), {
     id, version: 2, indexedReplay: true, sourceRevision: crypto.randomUUID(), sealedAt: Date.now(),
-    imported: true, importedAt: Date.now(), startedAt, endedAt,
+    imported: true, importedAt: Date.now(), startedAt, endedAt, startsClear: true, // blur is off at first (core/studio-page.js blurOn)
     name: typeof dump.session.name === 'string' ? dump.session.name.slice(0, 200) : 'Imported session',
     keep: !!dump.session.keep, autoName: false,
-    bytesRaw, bytesStored, chunkCount: records.length, stepCount: steps.length, tabCount: tabs.length,
+    bytesRaw, bytesStored, chunkCount: records.length, stepCount: steps.filter(s => !isTerm(s)).length, stepsShown: countSteps(steps, dump.session), tabCount: tabs.length,
   });
   const tx = db.transaction(['sessions', 'chunks2', 'tabs', 'steps', 'replayPages', 'siteIcons'], 'readwrite');
   const pack = storeIcons(tx, id);
@@ -1071,7 +1257,7 @@ const trimCheckpoint = async (db, c) => {
   return JSON.parse(await chunkText(db, c)).find(e => e?.type === 2)?.timestamp ?? Infinity;
 };
 
-// Trim (REVIEW 8.3.6). dropIdleTabs removes tabs without interaction steps; range keeps, per page, the
+// Trim. dropIdleTabs removes tabs without interaction steps; range keeps, per page, the
 // last full snapshot at or before 'from' through 'to'. Returns { freedBytes, droppedTabs, droppedChunks }.
 export async function trimSession(db, sessionId, { dropIdleTabs = false, range = null } = {}) {
   if (!range && !dropIdleTabs) return { freedBytes: 0, droppedTabs: [], droppedChunks: 0 };
@@ -1082,14 +1268,17 @@ export async function trimSession(db, sessionId, { dropIdleTabs = false, range =
   const chunks = range ? await getAllBySession(db, 'chunks2', sessionId) : [];
   const chunkKey = c => [c.sessionId, c.pageId, c.seq];
   let keys = new Set();
+  // a range that reaches the end keeps what was saved after Stop
+  const until = !range || range.to >= endOf(await get(db, 'sessions', sessionId)) ? Infinity : range.to;
   if (range) {
     const meta = [];
     for (const c of chunks) if (!drop.has(c.tabId)) {
       meta.push({ key: chunkKey(c), pageId: c.pageId, seq: c.seq, t0: c.t0, checkpoint: await trimCheckpoint(db, c) });
     }
-    keys = new Set(planRangeTrim(meta, range.from, range.to).map(k => JSON.stringify(k)));
+    keys = new Set(planRangeTrim(meta, range.from, until).map(k => JSON.stringify(k)));
   }
   const remove = c => drop.has(c.tabId) || keys.has(JSON.stringify(chunkKey(c)));
+  const terminal = range && await cutTerminal(await getAllBySession(db, 'steps', sessionId), { from: range.from, to: until });
   const tx = db.transaction(['sessions', 'chunks', 'chunks2', 'steps', 'tabs', 'replayPages', 'payloads'], 'readwrite');
   const committed = txDone(tx);
   try {
@@ -1124,7 +1313,8 @@ export async function trimSession(db, sessionId, { dropIdleTabs = false, range =
         droppedChunks++;
         return true;
       }),
-      deleteWhere(tx, 'steps', sessionId, v => drop.has(v.tabId) || !!range && (v.ts < range.from || v.ts > range.to)),
+      deleteWhere(tx, 'steps', sessionId, v => isTerm(v) ? !!terminal && !terminal.keep(v) : drop.has(v.tabId) || !!range && (v.ts < range.from || v.ts > (v.kind === 'chat' ? range.to : until)))
+        .then(n => { for (const row of terminal?.add || []) tx.objectStore('steps').add(row); return n; }),
       drop.size ? deleteWhere(tx, 'tabs', sessionId, v => drop.has(v.tabId)) : 0,
       rebuild, committed,
     ]);

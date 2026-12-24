@@ -10,6 +10,10 @@ const consent = (set) => rig.control.evaluate((s) => chrome.runtime.sendMessage(
 const OFF = { enabled: false, allowRaw: false, allowLoosen: false, allowExport: false, autoExportVideo: false, autoExportSop: false, autoStopMinutes: 0, allowFrames: false, allowEdit: false };
 // with Agent control on, viewing frames and editing are on unless the person said no
 const ON = { ...OFF, enabled: true, allowFrames: true, allowEdit: true };
+const readBack = switches => ({
+  ...switches, asideChat: null, windowVideo: false, tabVideo: null, // not asked yet: no tab is filmed
+  claudeChat: switches.enabled ? null : false, codexChat: switches.enabled ? null : false,
+});
 const file = (change) => rig.control.evaluate(async (how) => {
   const root = await navigator.storage.getDirectory();
   const dir = await root.getDirectoryHandle('settings-v1').catch(() => null);
@@ -31,13 +35,13 @@ const old = (value) => rig.control.evaluate(async (v) => {
 
 try {
   // 1. nothing chosen yet: everything off, and no file is made by reading
-  assert.deepEqual(await consent(), OFF);
+  assert.deepEqual(await consent(), readBack(OFF));
   assert.equal(await file(), null);
 
   // 2. an earlier build's record in IndexedDB moves to the file once, and leaves IndexedDB
   await old({ enabled: true, allowRaw: true, allowLoosen: false, exportChoice: false, autoStopMinutes: 15 });
   const moved = await consent();
-  assert.deepEqual(moved, { ...ON, allowRaw: true, autoStopMinutes: 15 });
+  assert.deepEqual(moved, readBack({ ...ON, allowRaw: true, autoStopMinutes: 15 }));
   assert.ok((await file())?.size > 0, 'the file holds the record');
   assert.equal(await old(), null, 'the record left IndexedDB');
 
@@ -69,7 +73,7 @@ try {
   await cdp.detach().catch(() => {});
   assert.equal(attack.dir, 'NotFoundError', 'the page\'s own file system is not the extension\'s: ' + JSON.stringify(attack));
   assert.ok(!attack.msg || attack.msg.error || attack.msg.allowLoosen !== true, 'a change sent by a content script is not taken: ' + JSON.stringify(attack));
-  assert.deepEqual(await consent(), chosen);
+  assert.deepEqual(await consent(), readBack(chosen));
   await rig.send({ cmd: 'stop' });
   await rec.page.close();
 
@@ -78,7 +82,7 @@ try {
   await rig.hardKill();
   await rig.dropIndexedDB();
   await rig.boot();
-  assert.deepEqual(await consent(), chosen, 'the switches survive the lost store');
+  assert.deepEqual(await consent(), readBack(chosen), 'the switches survive the lost store');
   await rig.control.goto(new URL('/settings.html#agent', rig.worker.url()).href);
   await rig.control.waitForSelector('#agent-on');
   await waitFor(() => rig.control.evaluate(() => document.getElementById('agent-on').checked), 'Settings to show Agent control on');
@@ -89,17 +93,17 @@ try {
 
   // 6. a file that does not read back whole means everything off, also after a restart; choosing again repairs it
   await file('flip');
-  assert.deepEqual(await consent(), OFF, 'one changed bit: everything off');
+  assert.deepEqual(await consent(), readBack(OFF), 'one changed bit: everything off');
   await rig.restart();
-  assert.deepEqual(await consent(), OFF);
+  assert.deepEqual(await consent(), readBack(OFF));
   assert.deepEqual(await consent({ enabled: true }), { ...ON, allowExport: true }, 'turning it on again starts from nothing, not from the damaged record');
   await file('cut');
-  assert.deepEqual(await consent(), OFF, 'a file cut short: everything off');
+  assert.deepEqual(await consent(), readBack(OFF), 'a file cut short: everything off');
   assert.deepEqual(await consent({ enabled: true }), { ...ON, allowExport: true });
 
   // 7. the file gone, and nothing in IndexedDB to fall back on: off
   await file('remove');
-  assert.deepEqual(await consent(), OFF);
+  assert.deepEqual(await consent(), readBack(OFF));
   assert.equal(await file(), null);
 
   // 8. the first reads after an update and a switch turned off at the same moment: the older record is never
@@ -113,7 +117,7 @@ try {
     ]));
     assert.equal(off.enabled, false);
     await sleep(200);
-    assert.deepEqual(await consent(), OFF, 'round ' + i + ': the switch stays off');
+    assert.deepEqual(await consent(), readBack(OFF), 'round ' + i + ': the switch stays off');
     assert.equal(await old(), null);
   }
   console.log('crash-safe-consent: ok');

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { chromium } from 'playwright';
-import { root, blockedReplayAsset, finishExport, unfoldExport } from './export-lib.mjs';
+import { root, blockedReplayAsset, finishExport, unfoldExport, savedViewer } from './export-lib.mjs';
 
 const out = process.argv[2] || fs.mkdtempSync(path.join(os.tmpdir(), 'abx-scenes-'));
 fs.mkdirSync(out, { recursive: true });
@@ -36,10 +36,7 @@ const steps = [[1, 800], [2, 7000]].map(([tabId, ts]) => ({
 const recording = { format: 'afr-session', version: 1, session: { id: sessionId, name: 'Scene check', startedAt: start, endedAt: start + 9000 }, tabs, chunks, steps };
 const fixture = path.join(out, 'fixture.json');
 fs.writeFileSync(fixture, JSON.stringify(recording));
-const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'abx-scene-extension-'));
-const ext = path.join(temp, 'extension');
-fs.cpSync(path.join(root, 'extension'), ext, { recursive: true });
-fs.copyFileSync(fixture, path.join(ext, 'fixture.json'));
+const ext = path.join(root, 'extension');
 const ctx = await chromium.launchPersistentContext('', { channel: 'chromium', headless: true, viewport: null, acceptDownloads: true,
   args: ['--screen-info={0,0 1920x1080}', '--window-size=1920,1080', '--disable-extensions-except=' + ext, '--load-extension=' + ext] });
 const errors = [];
@@ -66,9 +63,10 @@ function checkSelected(file, selected, expectedFrames) {
 try {
   const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
   const page = await ctx.newPage();
+  await page.addInitScript(() => { window.__abxExportInStudio = true; });
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|ERR_|net::|favicon/.test(m.text()) && !blockedReplayAsset(m.text())) errors.push(m.text()); });
-  await page.goto(new URL('viewer.html?demo=fixture.json', sw.url()).href);
+  await page.goto(await savedViewer(ctx, sw, recording));
   await page.waitForFunction(() => window.__abx?.stage);
   const open = async () => { await page.locator('#export').click(); await page.locator('#insExport[data-open]').waitFor(); await unfoldExport(page); };
   await open();
@@ -193,5 +191,4 @@ try {
   console.log(`ok Director defaults, persistent hidden tab, two decoded clips (${clipFrames} frames) including navigation-only, site-only chapters, title cards, ${fade.length} transition frames, and indexed focus/scroll selection`);
 } finally {
   await ctx.close();
-  fs.rmSync(temp, { recursive: true, force: true });
 }

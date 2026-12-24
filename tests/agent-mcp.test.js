@@ -84,8 +84,9 @@ test('MCP: initialize, tools/list, tools/call (status, mark, sop) and errors', {
 
   const list = await c.request('tools/list', {});
   const tools = list.result.tools;
-  assert.equal(tools.length, COMMANDS.length);
+  assert.equal(tools.length, COMMANDS.length + 1, 'every command plus the owner-approved offview_clean_export');
   const byName = new Map(tools.map((t) => [t.name, t]));
+  assert.deepEqual(byName.get('offview_clean_export').inputSchema.required, ['ids']);
   for (const n of ['offview_status', 'offview_start', 'offview_stop', 'offview_mark', 'offview_list', 'offview_get', 'offview_sop', 'offview_export', 'offview_delete', 'offview_keep', 'offview_open_studio', 'offview_export_video', 'offview_settings_get', 'offview_settings_set', 'offview_diagnostics']) assert.ok(byName.has(n), n);
   assert.deepEqual(byName.get('offview_mark').inputSchema.required, ['label']);
   assert.deepEqual(byName.get('offview_export').inputSchema.required, ['out'], 'no id: this caller\'s own recording');
@@ -198,7 +199,7 @@ test('MCP: handoff requires a new local HTML file and returns only its metadata'
   const name = 'offview_handoff';
   const tool = (await c.request('tools/list', {})).result.tools.find(t => t.name === name);
   assert.deepEqual(tool.inputSchema.required, ['out']);
-  assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), ['id', 'out', 'sessionKey']);
+  assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), ['blurred', 'id', 'out', 'sessionKey', 'unblurred']);
   assert.equal(tool.annotations.readOnlyHint, false);
   const call = async args => (await c.request('tools/call', { name, arguments: { sessionKey, ...args } })).result;
   for (const invalid of [{}, { out: '-' }, { out: 'review.txt' }, { out: '../outside.html' }, { out, raw: true }, { out, unredacted: true }]) {

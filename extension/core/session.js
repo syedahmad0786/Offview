@@ -2,11 +2,15 @@
 // Pure: no DOM, no chrome APIs. Used by the viewer, the export and tests.
 import { siteName, hostOf } from './format.js';
 import { INTERACTION_KINDS } from './summary.js';
-import { screenLaneTab, screenActivity, attachSessionMarkers, automaticScreen } from './screen-model.js';
+import { attachTabVideo, hasScreenFrame, screenLaneTab, screenActivity, attachSessionMarkers, automaticScreen } from './screen-model.js';
 import { addLaneEvidence, failedSpans, verifiedEmptyLane } from './lane-health.js';
-import { chatOf, isChat, clampChat, maskChat, hasTaskChat, chatHidden } from './conversation.js';
+import { modelAgents } from './agent-parts.js';
+import { withoutHiddenChat } from './chat-lane.js';
+import { isTerm, terminalSpan, terminalsOf } from './terminal.js';
+import { protectedStep, chatOf, isChat, clampChat, maskChat, hasTaskChat, chatHidden } from './conversation.js';
 import { traceFacts } from './trace-facts.js';
 import { replaySteps } from './buffer-gaps.js';
+import { CLOSING_HOLD_MS, endOf, settleDump, settlePage, settleSteps } from './recording-end.js';
 import '../shared/styles.js';
 
 const { applyPageStyles } = globalThis.ABX.styles;
@@ -51,7 +55,7 @@ function screenDensity(tab, steps, start, end, bucket = DENS_MS) {
   return d;
 }
 
-const MINOR_KINDS = new Set(['focus', 'open', 'close', 'frozen', 'resumed', 'discarded', 'restored', 'excluded', 'gap', 'scope', 'screen', 'screen-end', 'back', 'loaderror', 'uncaptured']);
+const MINOR_KINDS = new Set(['focus', 'open', 'close', 'frozen', 'resumed', 'discarded', 'restored', 'excluded', 'gap', 'scope', 'screen', 'screen-end', 'back', 'loaderror', 'uncaptured', 'term']);
 
 export function upperBound(arr, ts, key = 'ts') {
   let lo = 0, hi = arr.length;
@@ -82,37 +86,69 @@ function replayBounds(start, end, trim) {
   return { start: from, end: Math.max(from, Math.min(trim.to, end)) };
 }
 
-function taskBounds(chat, start, end, trim, session, tabs = []) {
+const shownUntil = (t) => Math.max(t.end, t.video?.parts.at(-1).to ?? 0);
+
+// The last thing to be seen (a change of a page, a step, a printed line, a message) stands for two seconds before what is
+// played ends. Only the playing goes on: the recording is as long as it was. A cut ends where it was made.
+// hold: this model is played or made into a file, not read for a report. late: something was saved after Stop.
+function taskBounds(chat, start, end, trim, session, { tabs = [], terminals = null, steps = [], late, hold } = {}) {
+  const bounds = workBounds(chat, start, end, trim, session, tabs, terminals);
+  if (!hold && !late || trim?.to <= session?.endedAt || endOf(session) === Infinity) return bounds;
+  const pages = tabs.filter((t) => t.kind !== 'screen');
+  const seen = Math.max(...pages.map((t) => t.end), steps.findLast((s) => !isMinorStep(s))?.ts ?? 0, terminals ? terminalSpan(terminals, session)?.to ?? 0 : 0,
+    (hasTaskChat(chat) ? chat.at(-1) : chat.findLast((m) => m.src === 'post' && m.ts <= session.endedAt))?.ts ?? 0);
+  return { ...bounds, end: replayBounds(bounds.start, Math.max(bounds.end, seen + CLOSING_HOLD_MS), trim).end, playedTo: bounds.end, seen };
+}
+
+// A window or app whose video goes on to the end of the recording keeps its last picture for that moment too.
+const holdScreens = (tabs, { heldTo, recordedTo }) => (heldTo == null ? tabs : tabs.map((t) =>
+  (t.kind === 'screen' && t.end < heldTo && t.end >= recordedTo - 500 && hasScreenFrame(t, t.end - 1) ? { ...t, held: true, end: heldTo + 1, spans: [{ t0: t.start, t1: heldTo + 1 }] } : t)));
+
+function workBounds(chat, start, end, trim, session, tabs = [], terminals = null) {
+  const ran = terminals && terminalSpan(terminals, session);
+  if (ran) start = Math.min(start, ran.from);
   if (hasTaskChat(chat)) return replayBounds(Math.min(start, chat[0].ts), Math.max(end, chat.at(-1).ts, session?.endedAt || 0), trim);
   if (!session?.startedBy || !Number.isFinite(session.endedAt) || session.endedAt < start || !tabs.length || tabs.some(t => t.kind === 'screen')) return replayBounds(start, end, trim);
   const last = chat.findLast(m => m.src === 'post' && m.ts <= session.endedAt);
-  const to = Math.min(session.endedAt, Math.max(end, last?.ts ?? end));
-  return { ...replayBounds(start, to, trim), pageEnd: end };
+  const to = Math.min(session.endedAt, Math.max(end, last?.ts ?? end, ran?.to ?? end));
+  return { ...replayBounds(start, to, trim), pageEnd: end, printed: ran?.to };
 }
 
-function playbackClock({ start, end, pageEnd }, chat, tabs, steps, session) {
-  if (pageEnd == null) return { start, end, chat: clampChat(chat, start, end) };
+function playbackClock({ start, end, pageEnd, printed, playedTo = end, seen = -Infinity }, chat, tabs, steps, session) {
+  const hold = (to) => { const heldTo = Math.min(seen + CLOSING_HOLD_MS, end); return heldTo > to ? { end: heldTo, heldTo, heldFrom: Math.max(to, seen), recordedTo: to } : { end: to }; };
+  let held = hold(playedTo);
+  if (pageEnd == null) return { start, ...held, chat: clampChat(chat, start, held.end), said: chat };
   const tab = tabs.reduce((a, b) => a.end > b.end ? a : b);
   const lastSite = steps.findLast(s => s.tabId === tab.tabId && (s.kind === 'excluded' || s.kind === 'nav'));
   const blocked = session.damaged?.all || lastSite?.kind === 'excluded' || tab.status !== 'live' || tab.closedAt ||
     tab.emptyReplay || tab.errorOnly || tab.loadError || tab.failed?.some(s => s.t1 >= tab.end) ||
     tab.life.some(s => s.t0 <= end && s.t1 >= tab.end);
-  if (blocked) end = Math.max(start, Math.min(pageEnd, end));
+  if (blocked) {
+    held = hold(Math.max(start, Math.min(Math.max(pageEnd, printed ?? pageEnd), playedTo)));
+  }
+  end = held.end;
   const settle = !blocked && tab.end >= start && tab.end <= end && end < (session.trim?.to ?? Infinity);
   const visible = chat.filter(m => m.src !== 'post' || m.ts <= end);
-  return { start, end, chat: clampChat(visible, start, end), browserEnd: { ts: pageEnd, to: end, tabId: settle ? tab.tabId : null } };
+  return { start, ...held, chat: clampChat(visible, start, end), said: chat, browserEnd: { ts: pageEnd, to: end, tabId: settle ? tab.tabId : null } };
 }
 
-export function buildReplayOverview(index, records, rawSteps, { relabel, screens = [] } = {}) {
-  rawSteps = replaySteps(rawSteps);
+export function buildReplayOverview(index, records, rawSteps, { relabel, screens = [], studio = false, hold = false } = {}) {
+  const shown = withoutHiddenChat({ session: index.session, pages: index.pages, tabs: records, steps: rawSteps, screens });
+  ({ tabs: records, steps: rawSteps, screens } = shown);
+  if (shown.pages !== index.pages) index = { ...index, pages: shown.pages };
+  const stop = endOf(index.session);
+  const late = !!index.late || index.pages.some((p) => p.t1 > stop) || settleSteps(rawSteps, stop) !== rawSteps;
+  if (index.pages.some((p) => p.t1 > stop)) index = { ...index, start: Math.min(index.start, stop), end: Math.min(index.end, stop), pages: index.pages.map((p) => settlePage(p, stop)) };
+  rawSteps = rawSteps.map(s => protectedStep(s, studio));
+  rawSteps = settleSteps(replaySteps(rawSteps), stop);
   const trim = replayTrim(index.session);
   const byId = new Map(records.map((r) => [r.tabId, r]));
   const tabById = new Map();
   for (const p of index.pages) {
     let t = tabById.get(p.tabId);
     if (!t) {
-      const { url = '', title = '', favicon = '', status = 'live', errorOnly, loadError, stylesMissing, stylesMissingAt, assetsMissing } = byId.get(p.tabId) || {};
-      t = { tabId: p.tabId, start: Infinity, end: -Infinity, navs: [], spans: [], sizes: [], clicks: [], inputs: [], changes: [], events: [], actTs: [], url, title, favicon, status,
+      const { url = '', title = '', favicon = '', status = 'live', errorOnly, loadError, stylesMissing, stylesMissingAt, assetsMissing, agents } = byId.get(p.tabId) || {};
+      t = { tabId: p.tabId, start: Infinity, end: -Infinity, navs: [], spans: [], sizes: [], clicks: [], inputs: [], changes: [], events: [], actTs: [], url, title, favicon, status, ...(agents && { agents }),
         ...(errorOnly === true && { errorOnly: true }), ...(loadError && { loadError }),
         ...(stylesMissing > 0 && { stylesMissing, stylesMissingAt: stylesMissingAt || null }), ...(assetsMissing > 0 && { assetsMissing }) };
       tabById.set(p.tabId, t);
@@ -121,17 +157,19 @@ export function buildReplayOverview(index, records, rawSteps, { relabel, screens
     t.end = Math.max(t.end, p.t1);
     t.spans.push(p);
   }
-  const ordered = rawSteps.filter(s => s && Number.isFinite(s.ts) && inTrim(s.ts, trim) && !isChat(s)).sort((a, b) => a.ts - b.ts);
+  const ordered = rawSteps.filter(s => s && Number.isFinite(s.ts) && inTrim(s.ts, trim) && !isChat(s) && !isTerm(s)).sort((a, b) => a.ts - b.ts);
   const chat = maskChat(chatOf(rawSteps, trim, false, index.session), index.session);
   for (const lane of screens) {
     const t = screenLaneTab(lane, ordered, trim, chat);
     if (t) tabById.set(t.tabId, t);
   }
   const tabs = [...tabById.values()].sort((a, b) => a.start - b.start);
+  attachTabVideo(tabs, screens, trim);
   const steps = dedupeRepeatSteps(dedupeNavSteps(attachSessionMarkers(ordered, tabs).filter(s => tabById.has(s.tabId))))
     .map((s) => relabel && s.url && (s.kind === 'nav' || s.kind === 'spa') ? { ...s, label: relabel(s) || s.label } : s);
+  const terminals = terminalRows(rawSteps, trim, chat);
   const bounds = taskBounds(chat, Math.min(index.start, tabs[0]?.start ?? index.start),
-    Math.max(index.end, steps.at(-1)?.ts ?? index.start, ...tabs.map(t => t.end)), trim, index.session, tabs);
+    Math.max(index.end, steps.at(-1)?.ts ?? index.start, ...tabs.map(shownUntil)), trim, index.session, { tabs, ...terminals, steps, late, hold });
   const { start, end } = bounds;
   const byTab = new Map(tabs.map((t) => [t.tabId, []]));
   for (const s of steps) byTab.get(s.tabId).push(s);
@@ -172,12 +210,19 @@ export function buildReplayOverview(index, records, rawSteps, { relabel, screens
   for (const t of tabs) if (t.kind === 'screen') for (const a of screenActivity(t.screen)) act.push(a);
   act.sort((a, b) => a.ts - b.ts);
   const first = act.find((a) => a.w >= 1 && a.ts > start + 50);
+  const clock = playbackClock(bounds, chat, tabs, steps, index.session);
   return {
-    session: index.session, tabs, steps, act, ...playbackClock(bounds, chat, tabs, steps, index.session), ...traceRows(rawSteps, index.session, trim),
+    session: index.session, tabs: holdScreens(tabs, clock), steps, act, ...clock, ...modelAgents(index.session, tabs, byId), ...traceRows(rawSteps, index.session, trim), ...terminals,
     playStart: first && !trim && !hasTaskChat(chat) && !tabs.some(automaticScreen) ? Math.max(start, first.ts - LEAD_IN_MS) : start,
     accounting: accountTabs(records, tabs), badChunks: 0, screenSteps: screenDirectorSteps(steps),
     uncaptured: uncapturedTabs(records, tabs, trim, index.session),
   };
+}
+
+// What the agent's commands printed (core/terminal.js), only where there is any.
+function terminalRows(steps, trim, chat) {
+  const terminals = steps?.some(isTerm) ? terminalsOf(steps, { trim, chat }) : null;
+  return terminals?.list.length || terminals?.gaps.length ? { terminals } : {};
 }
 
 export function traceRows(steps, session, trim = null) {
@@ -191,7 +236,7 @@ export function buildReplayStage(overview, chunks, { from, to }) {
   const active = new Map(local.tabs.map((t) => [t.tabId, t]));
   const tabs = overview.tabs.map((t) => {
     const a = active.get(t.tabId);
-    return a ? { ...a, idx: t.idx, name: t.name, life: t.life, closedAt: t.closedAt, opensLate: t.opensLate, liveStart: t.start, liveEnd: t.end, idle: t.idle, emptyReplay: t.emptyReplay, errorOnly: t.errorOnly, loadError: t.loadError, failed: t.failed } : t;
+    return a ? { ...a, ...(t.kind === 'screen' && { end: t.end, spans: t.spans, held: t.held }), ...(t.video && { video: t.video }), idx: t.idx, name: t.name, life: t.life, closedAt: t.closedAt, opensLate: t.opensLate, liveStart: t.start, liveEnd: t.end, idle: t.idle, emptyReplay: t.emptyReplay, errorOnly: t.errorOnly, loadError: t.loadError, failed: t.failed } : t;
   });
   return { ...overview, tabs, steps, act: local.act };
 }
@@ -202,7 +247,7 @@ function rawParts(s) {
 }
 
 // Display wording for stored verbs (old recordings read the same): a field click names the field, and a typed
-// step says a value was typed, since the value itself is never stored.
+// step says a value was typed, without copying it into the step.
 export function stepParts(s) {
   const p = rawParts(s);
   if (p.verb === 'Typed in') return { ...p, verb: 'Typed a value in' };
@@ -222,7 +267,7 @@ export function stepText(s) {
   return [p.verb, p.target, p.rest].filter(Boolean).join(' ');
 }
 
-// A note (agent narration, kind 'note'): its title, else the start of its text. Text is redacted when written.
+// A note (agent narration, kind 'note'): its title, else the start of its text.
 export const NOTE_HEADLINE = 160;
 export function noteHeadline(s) {
   const title = String(s.title || s.label || '').trim();
@@ -307,8 +352,34 @@ function lifeSpans(steps, tabId, end, record, shared = []) {
   return spans;
 }
 
+// A click the browser made itself, such as the one on Search after Enter in its field, is reported at 0,0: nobody knows
+// where the pointer was, so it is not moved there.
+export const hasPlace = (p) => p.x !== 0 || p.y !== 0;
+
+// Which nodes stand inside a frame. The positions recorded there count from that frame's own corner, so they are only
+// places on the page together with it. of(id) -> the ids of the <iframe> elements around the node, the nearest first.
+export function frameScan() {
+  const inside = new Map();
+  const visit = (node, frames) => {
+    if (!node) return;
+    if (frames) inside.set(node.id, frames);
+    for (const child of node.childNodes || []) visit(child, child?.type === 0 ? [node.id, ...(frames || [])] : frames);
+  };
+  return {
+    see(e) {
+      if (e.type === EV.FullSnapshot) { inside.clear(); visit(e.data?.node, null); }
+      else if (e.type === EV.Incremental && e.data?.source === SRC.Mutation) for (const { parentId, node } of e.data.adds || []) {
+        const around = inside.get(parentId), frames = node?.type === 0 ? [parentId, ...(around || [])] : around;
+        if (frames) visit(node, frames);
+      }
+    },
+    of: (id) => inside.get(id),
+  };
+}
+
 export function buildSession(dump, opts = {}) {
-  const d = dump?.steps ? { ...dump, steps: replaySteps(dump.steps, dump.chunks) } : dump || {};
+  dump = settleDump(withoutHiddenChat(dump));
+  const d = dump?.steps ? { ...dump, steps: replaySteps(dump.steps, dump.chunks).map(s => protectedStep(s, opts.studio)) } : dump || {};
   const trim = replayTrim(d.session);
   const relabel = opts.relabel || null; // optional (step) => label for nav/spa steps
   const meta = new Map((d.tabs || []).map((t) => [t.tabId, t]));
@@ -320,7 +391,7 @@ export function buildSession(dump, opts = {}) {
     byTab.get(c.tabId).push(c);
   }
   const chat = maskChat(chatOf(d.steps, trim, false, d.session), d.session);
-  let allSteps = (d.steps || []).filter((s) => s && typeof s.ts === 'number' && inTrim(s.ts, trim) && !isChat(s)).sort((a, b) => a.ts - b.ts);
+  let allSteps = (d.steps || []).filter((s) => s && typeof s.ts === 'number' && inTrim(s.ts, trim) && !isChat(s) && !isTerm(s)).sort((a, b) => a.ts - b.ts);
   allSteps = dedupeNavSteps(allSteps);
   if (relabel) allSteps = allSteps.map((s) => ((s.kind === 'nav' || s.kind === 'spa') && s.url ? { ...s, label: relabel(s) || s.label } : s));
 
@@ -359,7 +430,9 @@ export function buildSession(dump, opts = {}) {
       if (e.type === EV.FullSnapshot && e.data) collectNonTextFields(e.data.node, nonText);
       else if (e.type === EV.Incremental && e.data && e.data.source === SRC.Mutation && e.data.adds) for (const a of e.data.adds) collectNonTextFields(a.node, nonText);
     }
+    const frames = frameScan();
     for (const e of ev) {
+      frames.see(e);
       if (e.type === EV.Meta && e.data) sizes.push({ ts: e.timestamp, w: e.data.width || 1280, h: e.data.height || 800 });
       else if (e.type === EV.Custom && e.data && e.data.tag === 'abx-roi') { const r = e.data.payload || {}; if ([r.x, r.y, r.w, r.h].every(Number.isFinite)) rois.push({ ts: e.timestamp, x: r.x, y: r.y, w: r.w, h: r.h, grow: !!r.grow }); }
       else if (e.type === EV.Incremental && e.data) {
@@ -367,7 +440,7 @@ export function buildSession(dump, opts = {}) {
         if (src === SRC.ViewportResize) sizes.push({ ts: e.timestamp, w: e.data.width, h: e.data.height });
         else if (src === SRC.MouseInteraction) {
           if (e.data.type === MI.Click || e.data.type === MI.DblClick || e.data.type === MI.TouchEnd) {
-            if (typeof e.data.x === 'number') clicks.push({ ts: e.timestamp, x: e.data.x, y: e.data.y, id: e.data.id });
+            if (typeof e.data.x === 'number') clicks.push({ ts: e.timestamp, ...(hasPlace(e.data) ? { x: e.data.x, y: e.data.y } : { x: null, y: null }), id: e.data.id, ...(frames.of(e.data.id) && { frames: frames.of(e.data.id) }) });
             interactions++;
           }
         } else if (src === SRC.Input) { if (!nonText.has(e.data.id)) inputs.push({ ts: e.timestamp, id: e.data.id }); changes.push({ ts: e.timestamp, id: e.data.id }); interactions++; }
@@ -382,7 +455,7 @@ export function buildSession(dump, opts = {}) {
       emptyReplay: !!d.session?.endedAt && verifiedEmptyLane(addLaneEvidence({}, ev)),
       spans: [...pages.values()].sort((a, b) => a.t0 - b.t0),
       title: m.title || '', firstUrl, url, name: siteName(firstUrl || url), host: hostOf(firstUrl || url),
-      favicon: m.favicon || '', status: m.status || 'live', navs, sizes, clicks, inputs, rois, changes,
+      favicon: m.favicon || '', status: m.status || 'live', ...(m.agents && { agents: m.agents }), navs, sizes, clicks, inputs, rois, changes,
       ...(m.errorOnly === true && { errorOnly: true }), ...(m.loadError && { loadError: m.loadError }),
       ...(m.stylesMissing > 0 && { stylesMissing: m.stylesMissing, stylesMissingAt: m.stylesMissingAt || null }),
       ...(m.assetsMissing > 0 && { assetsMissing: m.assetsMissing }),
@@ -394,6 +467,7 @@ export function buildSession(dump, opts = {}) {
   // Screen and app lanes (video, core/screen-lane.js): one lane per source, never idle (he chose to add it).
   for (const lane of d.screens || []) { const t = screenLaneTab(lane, allSteps, trim, chat); if (t) tabs.push(t); }
   tabs.sort((a, b) => a.start - b.start);
+  attachTabVideo(tabs, d.screens, trim);
   tabs.forEach((t, i) => { t.idx = i; t.idle = t.kind === 'screen' ? false : t.interactions === 0; });
   const tabIds = new Set(tabs.map((t) => t.tabId));
   allSteps = attachSessionMarkers(allSteps, tabs);
@@ -417,11 +491,13 @@ export function buildSession(dump, opts = {}) {
   const accounting = accountTabs(d.tabs || [], tabs);
   const uncaptured = uncapturedTabs(d.tabs || [], tabs, trim, d.session);
   if (!tabs.length) {
-    const { start, end } = hasTaskChat(chat) ? taskBounds(chat, chat[0].ts, chat.at(-1).ts, trim, d.session) : { start: 0, end: 0 };
-    return { session: d.session || { name: 'Imported session' }, tabs, steps, act, chat, ...traceRows(d.steps, d.session, trim), start, end, playStart: start, accounting, badChunks, uncaptured, raw: d };
+    const terminals = terminalRows(d.steps, trim, chat), printed = terminals.terminals && terminalSpan(terminals.terminals, d.session)?.to;
+    const { start, end } = hasTaskChat(chat) ? taskBounds(chat, chat[0].ts, chat.at(-1).ts, trim, d.session, { hold: opts.hold, steps: printed ? [{ ts: printed }] : [] }) : { start: 0, end: 0 };
+    return { session: d.session || { name: 'Imported session' }, tabs, steps, act, chat, said: chat, ...modelAgents(d.session, tabs, meta), ...traceRows(d.steps, d.session, trim), ...terminals, start, end, playStart: start, accounting, badChunks, uncaptured, raw: d };
   }
+  const terminals = terminalRows(d.steps, trim, chat);
   const bounds = taskBounds(chat, Math.min(...tabs.map(t => t.start)),
-    Math.max(...tabs.map(t => t.end), steps.at(-1)?.ts ?? 0), trim, d.session, tabs);
+    Math.max(...tabs.map(shownUntil), steps.at(-1)?.ts ?? 0), trim, d.session, { tabs, ...terminals, steps, late: d.late, hold: opts.hold });
   const { start, end } = bounds;
   const shared = recordingGaps(allSteps, d.session);
   for (const t of tabs) {
@@ -433,7 +509,8 @@ export function buildSession(dump, opts = {}) {
   const firstInteraction = act.find((a) => a.w >= 1 && a.ts > start + 50);
   const playStart = firstInteraction && !trim && !hasTaskChat(chat) && !tabs.some(automaticScreen) ? Math.max(start, firstInteraction.ts - LEAD_IN_MS) : start;
   const screenSteps = screenDirectorSteps(steps);
-  return { session: d.session || { name: 'Imported session' }, tabs, steps, act, ...playbackClock(bounds, chat, tabs, steps, d.session), ...traceRows(d.steps, d.session, trim), playStart, accounting, badChunks, screenSteps, uncaptured, raw: d };
+  const clock = playbackClock(bounds, chat, tabs, steps, d.session);
+  return { session: d.session || { name: 'Imported session' }, tabs: holdScreens(tabs, clock), steps, act, ...clock, ...modelAgents(d.session, tabs, meta), ...traceRows(d.steps, d.session, trim), ...terminals, playStart, accounting, badChunks, screenSteps, uncaptured, raw: d };
 }
 
 function screenDirectorSteps(steps) {
@@ -449,6 +526,11 @@ function screenDirectorSteps(steps) {
 export const UNCAPTURED_REASONS = Object.freeze({
   closed_early: 'Closed before recording could start',
   stopped_early: 'Recording stopped before this tab was recorded',
+  // a tab on an Aside task's own list that the recording does not have (agent/aside-tabs.js)
+  task_gone: 'Opened by the Aside task, not found among the open tabs',
+  task_unsure: 'Opened by the Aside task, not told apart from another tab at the same address',
+  task_held: 'Opened by the Aside task, held by another recording',
+  task_late: 'Opened by the Aside task just before the recording stopped',
 });
 export function uncapturedTabs(tabRecords, builtTabs = [], trim = null, session = null) {
   const built = new Set(builtTabs.map((t) => t.tabId));
@@ -474,7 +556,7 @@ export function accountTabs(tabRecords, builtTabs) {
     const gaps = observedGaps(r);
     if (gaps.length) (out.interruptions ??= []).push({ tabId: r.tabId, gaps });
     if (r.status === 'uncaptured' && UNCAPTURED_REASONS[r.uncapturedReason] && !captured.has(r.tabId)) {
-      const key = r.uncapturedReason === 'closed_early' ? 'closedEarly' : 'stoppedEarly';
+      const key = r.uncapturedReason === 'closed_early' ? 'closedEarly' : r.uncapturedReason === 'stopped_early' ? 'stoppedEarly' : 'taskMissed';
       out[key] = (out[key] || 0) + 1;
       continue;
     }
@@ -492,9 +574,10 @@ export function accountTabs(tabRecords, builtTabs) {
 
 // Veil text for a tile at clock T (null when the tab is live).
 export function veilAt(model, tab, T) {
+  if (T > model.heldFrom) T = model.heldFrom; // the last picture is held as it is
   const start = tab.liveStart ?? tab.start, end = tab.liveEnd ?? tab.end;
   if (T < start && tab.opensLate) return { kind: 'before', at: start - model.start };
-  if (tab.closedAt && T >= tab.closedAt) return { kind: 'closed' };
+  if (tab.closedAt && T >= tab.closedAt && !(tab.closedAt >= model.heldTo - CLOSING_HOLD_MS)) return { kind: 'closed' }; // closed after the last thing to be seen: that is what is held
   for (const s of tab.life) if (T >= s.t0 && (T < s.t1 || (s.open && T === s.t1))) return s.reason ? { kind: s.kind, reason: s.reason } : { kind: s.kind };
   if (T > end + 1000 && !(model.browserEnd && tab.tabId === model.browserEnd.tabId && T <= model.end)) return { kind: 'idle' };
   return null;
@@ -580,7 +663,17 @@ export function dedupeRepeatSteps(steps) {
   });
 }
 
-// Exports of private sites ("Blur all text on this site", REVIEW 8.9): a model whose steps on those sites say only
+// How many steps a recording has, wherever a number is said for it: Studio's head, the Library's card and an agent's
+// `show`. It is what was done in the pages. Chat and terminal rows are not steps, a row that only keeps the books (a
+// tab opened, a gap) is not counted, and a navigation that was reported twice is one. Studio counts its model
+// (viewer.js renderMeta); this is the same count from the stored rows. session: for its trim.
+export function countSteps(steps, session = null) {
+  const trim = replayTrim(session);
+  const rows = (Array.isArray(steps) ? steps : []).filter((s) => s && Number.isFinite(s.ts) && inTrim(s.ts, trim) && !isChat(s) && !isTerm(s)).sort((a, b) => a.ts - b.ts);
+  return dedupeRepeatSteps(dedupeNavSteps(rows)).filter((s) => !isMinorStep(s)).length;
+}
+
+// Exports of private sites ("Blur all text on this site"): a model whose steps on those sites say only
 // what kind of thing happened ("Clicked an item", "Typed in a field"), whose URLs there are reduced to the origin and
 // whose titles there are dropped. isPrivate(url) -> bool. Other tabs and steps are the same objects as before.
 const GENERIC = { click: ['Clicked', 'an item'], type: ['Typed in', 'a field'], select: ['Chose', 'an option'], toggle: ['Changed', 'a setting'], key: ['Pressed', 'a key'] };

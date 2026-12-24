@@ -7,7 +7,7 @@ import { WAITS_RULE, playWaits, changeIn } from './waits.js';
 import { hasTaskChat, taskActions, codingOnly, asideTranscript } from './conversation.js';
 import { recordedOrder } from './recorded-order.js';
 import { screenFocusAt, SCREEN_HOLD_MS } from './screen-steps.js';
-import { automaticScreen } from './screen-model.js';
+import { automaticScreen, frozenAt, hasScreenFrame, walkthroughScreens } from './screen-model.js';
 
 const TITLE_MS = 800;
 const NOTE_MS = 2500;
@@ -21,7 +21,7 @@ const HOLD_MS = 3000;
 // Waits in the walkthrough (time between moments) follow the one rule in core/waits.js: a wait where a page in the
 // video changes plays fast-forward, a wait where nothing changes on any lane in the video is left out; the dialog and
 // an agent's result say how much.
-const CHANGE_MS = WAITS_RULE.changeMs;
+const CHANGE_MS = WAITS_RULE.changeMs, NEWS_LETTERS = 3;
 const VIDEO_STEPS = new Set(['open', 'focus', 'nav', 'spa', 'click', 'type', 'key', 'select', 'toggle']);
 const VIDEO_GESTURES = new Set([MI.Click, MI.DblClick, MI.ContextMenu, MI.TouchEnd]);
 const activityKey = (tabId, ts) => `${tabId}:${Math.floor(ts / 500)}`;
@@ -42,18 +42,102 @@ export function addVideoEventActivity(buckets, tabId, events, from, to, plain) {
 }
 
 // Visible change (DOM mutations, a new snapshot) per lane in CHANGE_MS buckets: what shows a page is busy while
-// nobody acts. Not activity: it never starts a moment, picks a lane or makes a lane active.
+// nobody acts. Not activity: it never starts a moment, picks a lane or makes a lane active. A mutation that only
+// touches what the page does not draw (inside display: none, visibility: hidden or hidden, a script or a style) is
+// not a change: a wait shown for it would be a still picture. Each lane's node tree is kept per buckets map, so a tab's events may
+// arrive in several calls.
+const trees = new WeakMap();
+const UNDRAWN = new Set(['script', 'style', 'head', 'meta', 'link', 'title', 'noscript', 'template', 'base']);
+const HIDING = /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\s*(?:!important)?\s*(?:;|$)/i;
+const hidingStyle = (v) => HIDING.test(String(v || ''));
+const undrawn = (n) => n?.type === 2 && (UNDRAWN.has(String(n.tagName).toLowerCase()) || n.attributes?.hidden != null || hidingStyle(n.attributes?.style));
+function treeOf(buckets, tabId) {
+  let byTab = trees.get(buckets);
+  if (!byTab) trees.set(buckets, byTab = new Map());
+  let tree = byTab.get(tabId);
+  if (!tree) byTab.set(tabId, tree = new Map());
+  return tree;
+}
+// The letters of a text without its numbers: a clock or a counter that moves on says nothing new.
+const letters = (s) => String(s ?? '').replace(/[^\p{L}]+/gu, ' ').trim().slice(0, 400);
+const words = (n) => (undrawn(n) ? '' : n?.type === 3 ? letters(n.textContent) : [n?.tagName === 'img' ? letters(n.attributes?.alt) : '', ...(n?.childNodes || []).map(words)].join(' ').trim());
+function addNode(tree, node, parent) {
+  if (!node || !Number.isFinite(node.id)) return;
+  tree.set(node.id, { p: parent, tag: node.type === 2 && UNDRAWN.has(String(node.tagName).toLowerCase()), hidden: node.type === 2 && node.attributes?.hidden != null, style: node.type === 2 && hidingStyle(node.attributes?.style), ...(node.type === 3 && { text: letters(node.textContent) }) });
+  for (const c of node.childNodes || []) addNode(tree, c, node.id);
+}
+// whether a node is drawn: no undrawn node above it (a node never seen counts as drawn)
+function drawn(tree, id) {
+  for (let n = tree.get(id), k = 0; n && k < 400; n = tree.get(n.p), k++) if (n.tag || n.hidden || n.style) return false;
+  return true;
+}
+// The words that came to be seen under a node that was hidden until now.
+function shownWords(tree, id) {
+  // a page that shows and hides something all the time is not walked through for ever
+  if ((tree.walked = (tree.walked || 0) + tree.size) > 5e6) return '';
+  let out = '';
+  for (const [at, n] of tree) if (n.text && out.length < 400) { for (let p = n.p, k = 0; p != null && k < 400; p = tree.get(p)?.p, k++) if (p === id) { if (drawn(tree, at)) out += ' ' + n.text; break; } }
+  return out.trim();
+}
+// news: a Map that gets the letters of words that were not there before, by the node of the page they came into.
+function visibleMutation(tree, d, news) {
+  let seen = false, reveals = 0;
+  const fresh = new Set(), came = (n, id) => { while (fresh.has(id)) id = tree.get(id)?.p; if (n) news.set(id, (news.get(id) || 0) + n); };
+  for (const r of d.removes || []) { if (!seen && drawn(tree, r.id) && drawn(tree, r.parentId)) seen = true; tree.delete(r.id); }
+  for (const a of d.adds || []) {
+    if (drawn(tree, a.parentId) && !undrawn(a.node)) { seen = true; came(words(a.node).length, a.parentId); }
+    addNode(tree, a.node, a.parentId);
+    if (a.node) fresh.add(a.node.id);
+  }
+  for (const t of d.texts || []) {
+    const n = tree.get(t.id), text = letters(t.value), shown = drawn(tree, t.id);
+    if (shown) { seen = true; if (text !== n?.text) came(text.length, t.id); }
+    if (n) n.text = text;
+  }
+  for (const a of d.attributes || []) {
+    const attrs = a.attributes || {}, n = tree.get(a.id), was = drawn(tree, a.id);
+    if (n && 'hidden' in attrs) n.hidden = attrs.hidden != null;
+    // a style is its text, or (an incremental style change) an object of changed properties
+    if (n && 'style' in attrs) {
+      const st = attrs.style;
+      if (st && typeof st === 'object') { if ('display' in st || 'visibility' in st) n.style = /^none$/i.test(String(st.display || '')) || /^hidden$/i.test(String(st.visibility || '')); }
+      else n.style = hidingStyle(st);
+    }
+    const now = drawn(tree, a.id);
+    if (!seen && Object.keys(attrs).length && (was || now)) seen = true;
+    if (n && !was && now && reveals++ < 3) came(shownWords(tree, a.id).length, a.id);
+  }
+  return seen;
+}
+// A bucket also says when the most words of it came and at which node: news { ts, n, by }.
 export function addVideoChanges(buckets, tabId, events, from, to) {
+  const tree = treeOf(buckets, tabId);
   for (const e of events) {
-    if (!Number.isFinite(e?.timestamp) || e.timestamp < from || e.timestamp > to) continue;
-    if (e.type !== EV.FullSnapshot && !(e.type === EV.Incremental && e.data?.source === SRC.Mutation)) continue;
+    if (!Number.isFinite(e?.timestamp)) continue;
+    let change = false;
+    const news = new Map();
+    if (e.type === EV.FullSnapshot) {
+      tree.clear();
+      addNode(tree, e.data?.node, null);
+      change = true;
+    } else if (e.type === EV.Incremental && e.data?.source === SRC.Mutation) change = visibleMutation(tree, e.data, news);
+    if (!change || e.timestamp < from || e.timestamp > to) continue;
     const key = `${tabId}:${Math.floor(e.timestamp / CHANGE_MS)}`;
     if (!buckets.has(key)) buckets.set(key, { ts: e.timestamp, tabId });
+    const b = buckets.get(key);
+    for (const [by, n] of news) if (n >= NEWS_LETTERS && !(n <= b.news?.n)) b.news = { ts: e.timestamp, n, by };
   }
 }
 
 // Change times of the model's lanes, sorted. An indexed model carries them (videoChanges, scanned with the activity);
 // a model with its events in memory is scanned here. A screen lane's changed frames count as change.
+// (pageChanges: the same with the tab of each, of page tabs alone.)
+export function pageChanges(model) {
+  if (model.videoChanges) return [...model.videoChanges].sort((a, b) => a.ts - b.ts);
+  const buckets = new Map();
+  for (const t of model.tabs) if (t.events) addVideoChanges(buckets, t.tabId, t.events, model.start, model.end);
+  return [...buckets.values()].sort((a, b) => a.ts - b.ts);
+}
 export function videoChanges(model) {
   let list = model.videoChanges;
   if (!list) {
@@ -117,7 +201,7 @@ export function screenDirector(model) {
       priority: t.screen.source === 'agent-app' ? 2 : t.screen.surface === 'window' ? 1 : 0 };
     const out = [];
     let from = Math.max(t.start, t.screen.firstFrameAt);
-    const to = Math.min(t.end, t.screen.endedAt || t.end);
+    const to = t.held ? t.end : Math.min(t.end, t.screen.endedAt || t.end);
     for (const gap of t.screen.gaps || []) {
       if (gap.from > from && from < to) out.push({ ...base, from, to: Math.min(to, gap.from) });
       from = Math.max(from, gap.to ?? to);
@@ -319,7 +403,9 @@ export function noteCard(step) {
 }
 
 export function buildScenePlan(model, { range, tabIds, fps = 30, speed = 1, skip = false, titleCard = false, layout = 'director', notes = false, includeFailed = true, recorded = false, settle = false }) {
-  const m = selectVideoModel(model, tabIds);
+  const selected = selectVideoModel(model, tabIds);
+  const m = skip ? walkthroughScreens(selected) : selected;
+  const frozen = m !== selected;
   const dt = 1000 / fps * speed;
   // fastMs: recording time played faster than the chosen speed (the walkthrough's waits); fastFrames: its frames
   const plan = { dt, frames: 0, skippedMs: 0, failedMs: 0, fastMs: 0, fastFrames: 0, scenes: [] };
@@ -358,20 +444,21 @@ export function buildScenePlan(model, { range, tabIds, fps = 30, speed = 1, skip
   const task = hasTaskChat(m.chat);
   const linked = task && m.chat.some(c => c.task);
   const nativeAsk = linked && m.chat.some(c => c.task && c.role === 'person');
-  const monitor = layout === 'director' ? screenDirector(m) : null;
+  const coverage = layout === 'director' || frozen ? screenDirector(m) : null;
+  const monitor = layout === 'director' ? coverage : null;
   const noteSteps = notes ? m.steps.filter((s) => s.kind === 'note' && monitor?.at(s.ts) == null && (whole || s.ts >= range.from) && s.ts <= range.to &&
     !(linked && /^result$/i.test(noteHeadline(s))) && !(nativeAsk && /^task$/i.test(noteHeadline(s)))) : [];
   const moments = noteSteps.map(s => s.ts);
   if (task) moments.push(...m.chat.map(c => c.ts));
   const byTab = new Map(m.tabs.map((t) => [t.tabId, t]));
-  const keep = skip && monitor ? screenMoments(monitor.spans, byTab) : [];
+  const keep = skip && coverage ? screenMoments(coverage.spans, byTab) : [];
   const ranges = playbackRanges(range, activity, speed, skip, moments, skip ? videoChanges(m) : [], keep, recorded);
   const scale = Math.max(1, speed / 4);
   const cutFailed = !includeFailed && m.tabs.some((t) => t.failed?.length);
   const failedNow = (tabId, ts) => (cutFailed ? failedAt(byTab.get(tabId) || {}, ts) : null);
   const act = activity.filter((a) => a.w >= ACT_STEP && a.ts <= range.to && !failedNow(a.tabId, a.ts));
   const decisions = act.flatMap((a) => [{ ts: a.ts - 500 * scale }, { ts: a.ts + 2500 * scale }]);
-  if (monitor) for (const d of monitor.decisions) decisions.push(d);
+  if (coverage) for (const d of coverage.decisions) decisions.push(d);
   const actions = task ? taskActions(m).filter(a => m.tabs.some(t => t.tabId === a.tabId)) : [];
   for (const a of actions) decisions.push({ ts: a.ts });
   for (const s of m.screenSteps || []) {
@@ -379,6 +466,10 @@ export function buildScenePlan(model, { range, tabIds, fps = 30, speed = 1, skip
     if (task && s.kind === 'marker') decisions.push({ ts: s.ts + SCREEN_HOLD_MS + 1 });
   }
   for (const t of m.tabs) {
+    if (frozen) {
+      decisions.push({ ts: t.start }, { ts: t.closedAt ?? t.end });
+      for (const s of t.frozen || []) decisions.push({ ts: s.t0 }, { ts: s.t1 });
+    }
     let last = hostOf(t.firstUrl || t.url);
     for (const nav of t.navs) {
       const site = hostOf(nav.url);
@@ -386,7 +477,7 @@ export function buildScenePlan(model, { range, tabIds, fps = 30, speed = 1, skip
       last = site;
     }
   }
-  if (cutFailed) for (const t of m.tabs) for (const s of t.failed || []) decisions.push({ ts: s.t0 }, { ts: s.t1 });
+  if (cutFailed || frozen) for (const t of m.tabs) for (const s of t.failed || []) decisions.push({ ts: s.t0 }, { ts: s.t1 });
   decisions.sort((a, b) => a.ts - b.ts);
   const director = createDirector();
   const base = monitor?.fallback.tabs.length ? monitor.fallback : m;
@@ -421,14 +512,25 @@ export function buildScenePlan(model, { range, tabIds, fps = 30, speed = 1, skip
       const from = origin + frame * rdt;
       const current = actions[upperBound(actions, from) - 1];
       const screen = task && base.screenSteps?.length ? screenFocusAt(base.screenSteps, from) : null;
-      const tabId = layout === 'director' ? monitor?.at(from) ?? screen?.laneId ?? current?.tabId ?? decideTab(director, directorModel, from, { speed: speed * rate }) : null;
-      if (cutFailed) {
-        const spans = tabId != null ? [failedNow(tabId, from)] : m.tabs.map((t) => failedNow(t.tabId, from));
-        if (spans.every(Boolean)) {
+      let tabId = layout === 'director' ? monitor?.at(from) ?? screen?.laneId ?? current?.tabId ?? decideTab(director, directorModel, from, { speed: speed * rate }) : null;
+      const coveredNow = frozen && m.tabs.some(t => frozenAt(t, from));
+      let omit = false;
+      if (coveredNow) {
+        const usable = t => t && (t.kind === 'screen' ? hasScreenFrame(t, from)
+          : !t.emptyReplay && !t.errorOnly && t.start <= from && from < (t.closedAt ?? range.to) && !failedAt(t, from));
+        if (!usable(byTab.get(tabId))) {
+          const other = m.tabs.find(usable);
+          if (!other) omit = true;
+          else if (layout === 'director') tabId = other.tabId;
+        }
+      }
+      if (cutFailed || omit) {
+        const spans = omit ? [] : tabId != null ? [failedNow(tabId, from)] : m.tabs.map((t) => failedNow(t.tabId, from));
+        if (omit || spans.every(Boolean)) {
           while (j < decisions.length && decisions[j].ts <= from) j++;
           const until = Math.min(...spans.map((s) => s.t1), decisions[j]?.ts ?? Infinity);
           const skip = Math.min(n, Math.max(frame + 1, frameCeil((until - origin) / rdt))) - frame;
-          plan.failedMs += skip * rdt;
+          if (!omit) plan.failedMs += skip * rdt;
           shownMs -= skip * rdt;
           covered -= skip * dt;
           if (rate > 1) { plan.fastMs -= skip * rdt; plan.fastFrames -= skip; }
@@ -457,7 +559,7 @@ export function buildScenePlan(model, { range, tabIds, fps = 30, speed = 1, skip
         for (const ts of [decisions[j]?.ts, director.lastCut + quietShotMs(speed * rate), director.lastCut + minShotMs(speed * rate)]) {
           if (ts > from) next = Math.min(next, Math.max(frame + 1, frameCeil((ts - origin) / rdt)));
         }
-      } else if (cutFailed) {
+      } else if (cutFailed || frozen) {
         while (j < decisions.length && decisions[j].ts <= from) j++;
         if (decisions[j]?.ts > from) next = Math.min(next, Math.max(frame + 1, frameCeil((decisions[j].ts - origin) / rdt)));
       }
@@ -476,7 +578,7 @@ export function buildScenePlan(model, { range, tabIds, fps = 30, speed = 1, skip
     }
   }
   plan.skippedMs = Math.max(0, range.to - range.from - shownMs);
-  if (settle && !skip && range.to === m.end && m.browserEnd?.tabId != null) {
+  if (settle && !skip && range.to === m.end && m.heldTo == null && m.browserEnd?.tabId != null) {
     const tab = byTab.get(m.browserEnd.tabId);
     const scene = plan.scenes.at(-1), span = scene?.spans.at(-1);
     const page = tab && !tab.emptyReplay && (scene?.tabId === tab.tabId || scene?.tabId == null);
@@ -493,7 +595,17 @@ export function buildScenePlan(model, { range, tabIds, fps = 30, speed = 1, skip
     }
   }
   const failedOf = (tabId) => (!cutFailed ? [] : tabId == null ? m.tabs.flatMap((t) => t.failed || []) : byTab.get(tabId)?.failed || []);
-  return skip && whole && !monitor ? holdLanes(plan, m.tabs, range, Math.round(HOLD_MS * fps / 1000), siteOf, failedOf) : plan;
+  return skip && whole && !coverage ? holdLanes(plan, m.tabs, range, Math.round(HOLD_MS * fps / 1000), siteOf, failedOf) : plan;
+}
+
+// How many frames at the end of a plan only hold the last picture after the recording itself has ended (recordedTo).
+export function heldFrames(scene, recordedTo) {
+  let held = 0;
+  for (const { from, to, frames } of scene?.spans.toReversed() || []) {
+    if (!(to > recordedTo)) break;
+    held += Math.min(frames, Math.round(frames * (to - recordedTo) / (to - from)));
+  }
+  return held;
 }
 
 function timestamp(frame, fps) {

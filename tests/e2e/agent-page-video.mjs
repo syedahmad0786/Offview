@@ -1,8 +1,9 @@
-// Stay hidden (regression contract, superseding regression's select-before-render): an agent-page video.export with no
+// Stay hidden: an agent-page video.export with no
 // Studio tab open delivers one verified file without needs_person. The worker opens Studio UNSELECTED in the window it
 // creates tabs in, the page gets a job id at once (surface "background") and polls video.status to done; Studio is
 // never selected, no window is focused, and the agent page stays the selected tab throughout.
 // Usage: node tests/e2e/agent-page-video.mjs   (starts its own Xvfb + openbox, like the other agent video suites)
+import { workerURL } from './worker-url.mjs';
 import assert from 'node:assert/strict';
 import { cp, mkdtemp, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
@@ -46,7 +47,7 @@ let ctx;
 try {
   await cp(process.env.ABX_EXT || path.join(root, 'extension'), extension, { recursive: true });
   ctx = await nativeBrowser(path.join(dir, 'profile'), extension, dir);
-  await poll(async () => (await ctx.targets()).some((t) => t.url === pageUrl('sw.js')), 'extension service worker');
+  await poll(async () => (await ctx.targets()).some((t) => t.url === workerURL), 'extension service worker');
   const settings = await ctx.page(pageUrl('settings.html#agent'));
   await wait(settings, () => !!document.querySelector('#agent-on'), 'agent consent toggle');
   await settings.evaluate(async (dump) => {
@@ -85,7 +86,7 @@ try {
   assert.equal(r.delivery, 'viewer-requested');
   const item = await poll(() => ctx.downloads[0], 'video download', 15000);
   assert.equal(ctx.downloadStarts.length, 1, 'exactly one download');
-  assert.match(item.suggestedFilename, /^offview-recording-16x9\.(mp4|webm)$/i);
+  assert.match(item.suggestedFilename, /^offview-\d{4}-\d{2}-\d{2}-\d{4}-16x9\.(mp4|webm)$/i);
   assert.equal((await stat(item.file)).size, r.bytes);
   assert.equal(ffprobe(item.file).nb_frames, r.frames);
   assert.deepEqual(lumaScan(item.file).blacks, []);

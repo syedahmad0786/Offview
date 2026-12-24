@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ACT_STEP, buildReplayOverview, buildSession, EV, MI, SRC } from '../extension/core/session.js';
 import { createDirector, decideTab } from '../extension/core/director.js';
-import { actedTabIds, addVideoEventActivity, buildScenePlan, chapterList, selectVideoModel, videoActivity, videoRangeStart } from '../extension/core/export-scenes.js';
+import { actedTabIds, addVideoEventActivity, buildScenePlan, chapterList, heldFrames, selectVideoModel, videoActivity, videoRangeStart } from '../extension/core/export-scenes.js';
 
 const range = { from: 0, to: 14000 };
 const model = {
@@ -132,7 +132,7 @@ test('one tab changing sites starts a new chapter, not every same-site path', ()
   assert.deepEqual(plan.scenes.map(s => [s.site, s.outputFrame]), [['mail.example.test', 0], ['docs.example.test', 60]]);
 });
 
-// browser regression: two agent videos had no note cards although the notes were in the SOP. The task note was
+// Seen live in Aside: two agent videos had no note cards although the notes were in the SOP. The task note was
 // written before the first interaction (before the video's trimmed start) and the result note after the last
 // activity (inside a stretch that idle skipping jumped over), so no frame ever reached either.
 test('note cards: a note before the first activity and one after the last are both in the default cut', () => {
@@ -188,7 +188,7 @@ test('note cards: a range the person selected shows only the notes inside it', (
   assert.equal(buildScenePlan(m, { range: { from: 25000, to: 40000 }, tabIds: [8], fps: 15, skip: true, layout: 'director' }).scenes.some((s) => s.notes), false);
 });
 
-// browser regression: a one-tab recording that its idle timer stopped could not be exported at all, by the
+// Seen live in Aside: a one-tab recording that its idle timer stopped could not be exported at all, by the
 // autopilot or by hand: nothing had been interacted with, so no tab counted as acted and the default cut was empty.
 test('the default cut of a recording nobody interacted with is its captured pages', () => {
   const idle = {
@@ -212,7 +212,7 @@ test('the default cut of a recording nobody interacted with is its captured page
   assert.deepEqual(actedTabIds(many, [], [{ ts: 500, tabId: 6, w: ACT_STEP }]), [6]);
 });
 
-// browser regression: a one-tab recording of 62 s that nobody acted in exported a video of 1.5 s, too short to
+// Seen live in Aside: a one-tab recording of 62 s that nobody acted in exported a video of 1.5 s, too short to
 // read the page. Every lane of a whole-recording cut is held for 3 s of video, taken from time that idle skipping
 // had dropped; nothing more is put back.
 const holdTab = (tabId, start = 0, o = {}) => ({ tabId, idle: true, start, navs: [], firstUrl: `https://lane${tabId}.example.test/`, ...o });
@@ -257,7 +257,7 @@ test('every lane of an idle cut is shown in turn, each from where its page first
   assert.equal(plan.frames, 105);
 });
 
-// Review of 452614e: a hold must not take a later moment away from the lane that had it. Two idle pages and a note
+// A hold must not take a later moment away from the lane that had it. Two idle pages and a note
 // written at 30 s: the first page has the opening and the note's moment, the second is never shown.
 test('holds are added to the cut, they do not move its shots: an idle page keeps the moment of a later note', () => {
   const model = { start: 0, end: 62000, playStart: 0, tabs: [holdTab(5), holdTab(6)], act: [], steps: [{ ts: 30000, tabId: 0, kind: 'note', label: 'Read both tables' }] };
@@ -295,7 +295,7 @@ test('a lane acted in only at the very end gets its hold from the time before; n
   assert.deepEqual(laneFrames(all), { 5: 758, 6: 15 });
 });
 
-// Review of 49926e3: a hold must not show a page that failed to load, which the default video leaves out.
+// A hold must not show a page that failed to load, which the default video leaves out.
 test('a hold stops where its page failed to load, as the cut does', () => {
   const click = (ts, tabId) => ({ ts, tabId, kind: 'click' });
   const steps = [click(2000, 5), click(4000, 5), click(7000, 6)];
@@ -314,4 +314,14 @@ test('a hold stops where its page failed to load, as the cut does', () => {
   assert.ok(spansOf(e, 6).every((x) => x.from >= 6000 - 1e-6), JSON.stringify(spansOf(e, 6)));
   // with failed pages included, the same lane is held for its 3 s
   assert.equal(laneFrames(holdPlan(model, { includeFailed: true }))[6], 45);
+});
+
+test('the frames that only hold the last picture after the end of the recording', () => {
+  const span = (from, to, frames) => ({ from, to, frames });
+  assert.equal(heldFrames({ spans: [span(0, 4000, 60), span(4000, 6000, 30)] }, 5000), 15);
+  assert.equal(heldFrames({ spans: [span(0, 5200, 78)] }, 4800), 6);
+  assert.equal(heldFrames({ spans: [span(0, 5000, 75), span(5000, 6000, 15), span(6000, 7000, 15)] }, 5000), 30);
+  assert.equal(heldFrames({ spans: [span(0, 5000, 75)] }, 5000), 0);
+  assert.equal(heldFrames({ spans: [span(0, 5000, 75)] }, undefined), 0, 'a recording without such an end');
+  assert.equal(heldFrames(undefined, 5000), 0);
 });

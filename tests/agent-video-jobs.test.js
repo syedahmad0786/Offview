@@ -11,7 +11,7 @@ import { fakeDeps } from './agent-fakes.mjs';
 
 const id = 's1000';
 const url = `viewer.html?session=${id}`;
-const restore = 'Open the Aside window; export will continue';
+const restore = 'Show the browser window containing Offview Studio; export will continue';
 const resume = (attempt = 1) => ({ type: 'resume', attempt });
 const resumed = (attempt = 1, surface = 'person') => ({ type: 'resume', attempt, surface });
 const rendered = { status: 'done', bytes: 2000, frames: 15, mime: 'video/mp4', delivery: 'viewer-requested',

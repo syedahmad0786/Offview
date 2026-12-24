@@ -51,7 +51,7 @@ await check('popup: recording shows REC, live stats and a Stop button', async ()
   assert.equal((await calls(page, 'stop')).length, 1);
   assert.deepEqual(errors, []); await ctx.close();
 });
-// v1 round 3: Only this window became the This window scope (the old check here clicked that switch).
+// Only this window became the This window scope (the old check here clicked that switch).
 await check('popup: each scope sends exactly its tabs to start, and the choice is remembered', async () => {
   const want = {
     all: { mode: 'all' },
@@ -253,7 +253,7 @@ await check('popup: quality and strict privacy save to abxSettings immediately',
   assert.equal(await page.locator('input[data-key="maskAllInputs"]').count(), 0, 'typed text masking cannot be turned off');
   await ctx.close();
 });
-await check('settings: Record canvas saves immediately and warns (moved from the popup in round 3)', async () => {
+await check('settings: Record canvas saves immediately and warns (moved from the popup)', async () => {
   const { page, ctx } = await open('settings.html', 'idle');
   await advanced(page, 'recording');
   await page.locator('#opt-recordCanvas').check({ force: true }); await page.waitForTimeout(150);
@@ -430,7 +430,7 @@ await check('library: ? opens the cheat sheet; welcome stays until dismissed', a
 });
 await check('library: empty, error and loading states', async () => {
   let { page, ctx } = await open('library.html', 'empty');
-  // round 3: Studio starts nothing; the empty state points to the control panel and the shortcut
+  // Studio starts nothing; the empty state points to the control panel and the shortcut
   assert.match(await page.locator('#content').innerText(), /No recordings yet/);
   assert.match(await page.locator('#content').innerText(), /control panel/);
   assert.doesNotMatch(await page.locator('#content').innerText(), /[Cc]lick the Offview icon|[Rr]ight-click/);
@@ -536,7 +536,7 @@ await check('settings: hash opens the section and nav marks it current', async (
   await ctx.close();
 });
 
-// ---------------- privacy (REVIEW 8.9): names, sites and the current tab go through the detectors ----------------
+// ---------------- privacy: names, sites and the current tab go through the detectors ----------------
 const PRIVATE = /jane\.doe|janedoe|1234567|eyJzdWIi/i;
 const domLeaks = (page) => page.evaluate((src) => { const m = document.documentElement.outerHTML.match(new RegExp('.{0,50}(?:' + src + ').{0,20}', 'i')); return m ? m[0] : ''; }, PRIVATE.source);
 await check('library: an address or phone in a recording name is a bar, never in the DOM', async () => {

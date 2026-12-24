@@ -48,7 +48,7 @@ test('overview replay requires a source revision, and revealed or online jobs ne
   assert(key);
   x.recordingRevision = 'revision-b';
   assert.notEqual(await exportJobKey(x), key);
-  for (const flag of ['unblurred', 'showPrivate', 'separate']) {
+  for (const flag of ['showPrivate', 'separate']) {
     x.job[flag] = true;
     assert.equal(await exportJobKey(x), null);
     delete x.job[flag];
@@ -63,4 +63,34 @@ test('a page replay revision cannot resume an export that includes screen pixels
   assert.ok(await exportJobKey(x));
   x.model.tabs.push({ tabId: -1, kind: 'screen', events: [] });
   assert.equal(await exportJobKey(x), null);
+});
+
+test('an export without blur resumes only with the same choices, of the same recording', async () => {
+  const plain = () => { const x = input(); x.job.unblurred = x.job.withVideo = true; x.model.session.sourceRevision = 'one'; x.settings.blur = { terms: [] }; return x; };
+  const long = () => {
+    const x = plain();
+    x.recordingRevision = 'one';
+    Object.assign(x.model.tabs[0], { events: [], video: { laneId: -1, frames: 40, parts: [{ from: 1234, to: 5678, kind: 'video' }] } });
+    return x;
+  };
+  for (const make of [plain, long]) {
+    const key = await exportJobKey(make());
+    assert.match(key, /^[a-f0-9]{64}$/);
+    assert.equal(await exportJobKey(make()), key);
+    for (const [name, update] of Object.entries({
+      'with blur': (x) => { delete x.job.unblurred; delete x.job.withVideo; },
+      'only what is hidden by hand': (x) => { delete x.job.unblurred; x.job.handOnly = true; },
+      'another word': (x) => { x.settings.blur.terms.push('Nolan'); },
+      'another site': (x) => { x.settings.privateSites.push('another.test'); },
+      'an edited recording': (x) => { x.model.session.sourceRevision = 'two'; },
+      ...(make === long ? {
+        'less tab video': (x) => { x.model.tabs[0].video.parts[0].to--; },
+        'no tab video': (x) => { delete x.model.tabs[0].video; },
+      } : { 'another message': (x) => { x.model.chat = [{ role: 'user', text: 'More' }]; } }),
+    })) {
+      const changed = make();
+      update(changed);
+      assert.notEqual(await exportJobKey(changed), key, name);
+    }
+  }
 });

@@ -17,7 +17,7 @@ Object.assign(process.env, {
   CLAUDE_CONFIG_DIR: path.join(root, '.claude'), CODEX_HOME: path.join(root, '.codex'),
 });
 const aside = new DatabaseSync(process.env.OFFVIEW_ASIDE_DB);
-aside.exec('CREATE TABLE bayside_events(session TEXT, seq INTEGER, at INTEGER, kind TEXT, body TEXT, PRIMARY KEY(session, seq))');
+aside.exec('PRAGMA journal_mode=WAL; CREATE TABLE bayside_events(session TEXT, seq INTEGER, at INTEGER, kind TEXT, body TEXT, PRIMARY KEY(session, seq))');
 const post = aside.prepare('INSERT INTO bayside_events VALUES (?,?,?,?,?)');
 const rig = await createRig();
 const url = p => new URL('/' + p, rig.worker.url()).href;
@@ -204,12 +204,19 @@ async function asideTask() {
   for (const i of [1, 2]) assert.match(await page.innerText('#tabs'), new RegExp('Compare table ' + i));
   const { rows } = await rig.data(id);
   const { tabId } = rows.tabs.find(t => t.title?.includes('OrionA'));
+  // A place is hidden by hand only after Stop. The words of one that stands in the row all the same are covered here too.
+  const store = list => page.evaluate(async ([id, list]) => {
+    const { openDB } = await import('./db.js'), t = (await openDB()).transaction('sessions', 'readwrite'), rows = t.objectStore('sessions');
+    rows.get(id).onsuccess = ({ target }) => rows.put({ ...target.result, blurNodes: list });
+    await new Promise((done, no) => { t.oncomplete = done; t.onerror = no; });
+  }, [id, list]);
   for (const text of ['Kardalick', 'OrionA']) {
     assert.ok((await page.innerText('body')).includes(text));
-    await rig.send({ cmd: 'session.blurNodes', id, blurNodes: [{ nodeId: 7, tabId, text }] });
+    assert.deepEqual(await rig.send({ cmd: 'session.blurNodes', id, blurNodes: [{ nodeId: 7, tabId, text }] }), { refused: 'live' });
+    await store([{ nodeId: 7, tabId, text }]);
     await page.waitForFunction(s => !document.body.innerText.includes(s) && document.querySelector('#tabs .abx-mask'), text, { timeout: 5000 });
   }
-  await rig.send({ cmd: 'session.blurNodes', id, blurNodes: [] });
+  await store([]);
   await page.waitForFunction(() => document.querySelector('#tabs').innerText.includes('OrionA'));
   assert.equal((await rig.data(id)).rows.steps.length, rows.steps.length);
   await picture(page, 'aside-live');

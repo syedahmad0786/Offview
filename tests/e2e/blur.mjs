@@ -76,7 +76,7 @@ try {
   let cov = await coverage();
   check('every planted sensitive string is covered', cov.sensitiveMissed.length === 0 && cov.sensitiveFound > 0, { found: cov.sensitiveFound, missed: cov.sensitiveMissed.slice(0, 10) });
   check('no false-positive string is blurred', cov.clearHit.length === 0 && cov.clearOk > 0, { ok: cov.clearOk, hit: cov.clearHit.slice(0, 10) });
-  check('documented limit: unmarked free-text name is not caught', cov.uncaught.every((u) => !u.covered), cov.uncaught);
+  check('an unmarked free-text name with a common given name is caught', cov.uncaught.length > 0 && cov.uncaught.every((u) => u.covered), cov.uncaught);
   const els = await page.evaluate((d) => {
     const doc = eval(d), w = doc.defaultView;
     const f = (sel) => [...doc.querySelectorAll(sel)].map((e) => w.getComputedStyle(e).filter);
@@ -229,7 +229,7 @@ try {
   // 8. document replacement the way the replayer rebuilds on a full snapshot / seek: close, open, append a new tree
   // The replacement is 5x the inbox (1,000 rows) so its rescan cannot finish inside the synchronous budget
   // and the export guard has to cover the gap.
-  const base = fs.readFileSync(path.join(root, 'tests/fixtures/blur-inbox.html'), 'utf8').replace('Spoke with Zainab Malik', 'Call Sara Ahmed (sara@ahmed.test) on +971 50 123 4567');
+  const base = fs.readFileSync(path.join(root, 'tests/fixtures/blur-inbox.html'), 'utf8').replace('Spoke with Zainab Malik', 'Call Sara Ahmed (sara@ahmed.pk) on +971 50 123 4567');
   const rowsHtml = base.slice(base.indexOf('<tbody>') + 7, base.indexOf('</tbody>'));
   const html = base.replace('</tbody>', rowsHtml.repeat(4) + '</tbody>');
   const rb = await page.evaluate(({ d, html }) => {
@@ -252,7 +252,7 @@ try {
     const t = [...doc.querySelectorAll('dd')].find((x) => x.textContent.includes('Sara'));
     const hl = w.CSS.highlights.get('abx-blur');
     const covered = (s) => { const n = t.firstChild, i = n.data.indexOf(s); return [...hl].some((r) => r.isPointInRange(n, i) && r.isPointInRange(n, i + s.length)); };
-    return { sara: covered('Sara Ahmed'), email: covered('sara@ahmed.test'), phone: covered('+971 50 123 4567'), avatar: w.getComputedStyle(doc.querySelector('.avatar img')).filter };
+    return { sara: covered('Sara Ahmed'), email: covered('sara@ahmed.pk'), phone: covered('+971 50 123 4567'), avatar: w.getComputedStyle(doc.querySelector('.avatar img')).filter };
   }, DOC);
   check('blur survives a document replacement (close/open/append)', rb.replaced && afterMicrotask.rebuilds >= 1 && cov.sensitiveMissed.length === 0 && cov.clearHit.length === 0 && rbExtra.email && rbExtra.phone && rbExtra.sara && rbExtra.avatar.startsWith('blur'), { ...rb, ...afterMicrotask, missed: cov.sensitiveMissed.length, ...rbExtra });
   check('export guard blurs the whole rebuilt document until its rescan drains', afterMicrotask.pending > 0 && afterMicrotask.guardFilter.startsWith('blur'), afterMicrotask);

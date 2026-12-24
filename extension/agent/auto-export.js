@@ -11,6 +11,7 @@
 // stops at needs_person, because Studio may already have requested the download.
 // No chrome.* calls here: the service worker passes them through configureAutoExport(deps).
 import { AgentError } from './protocol.js';
+import { leftUnfinished } from '../core/password-cleaning.js';
 import { DEFER_MS, hasAutomaticScreen } from './video.js';
 import { videoChoices } from '../core/export-cut.js';
 
@@ -62,7 +63,7 @@ const alarmName = (id) => AUTO_EXPORT_ALARM + id;
 
 function wanted(s) {
   const a = s && s.autopilot;
-  return !!a && typeof a === 'object' && (a.exportVideo === true || a.exportSop === true);
+  return !leftUnfinished(s) && !!a && typeof a === 'object' && (a.exportVideo === true || a.exportSop === true);
 }
 
 // Writes one part of session.autoExport if check(current part) passes; returns the written part or null.

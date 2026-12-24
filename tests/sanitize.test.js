@@ -25,8 +25,8 @@ function snapshot() {
 }
 const inc = (data) => ({ type: 3, data });
 
-test('full snapshot: values, textarea text and editable text never survive; page text and button labels do', () => {
-  const s = createSanitizer({ strict: false });
+test('Strict full snapshot: values, textarea text and editable text never survive; page text and button labels do', () => {
+  const s = createSanitizer({ strict: true });
   const ev = s.event(snapshot());
   const j = JSON.stringify(ev);
   assert.ok(!j.includes('Zebra') && !j.includes('Quartz') && !j.includes('4711'), j);
@@ -37,8 +37,8 @@ test('full snapshot: values, textarea text and editable text never survive; page
   assert.ok(j.includes('jane.doe@example.com'), 'outside Strict, attributes other than value are page content');
 });
 
-test('mutations: a value attribute synced from typing, textarea and editable text, input events', () => {
-  const s = createSanitizer({ strict: false });
+test('Strict mutations: a value attribute synced from typing, textarea and editable text, input events', () => {
+  const s = createSanitizer({ strict: true });
   s.event(snapshot());
   const evs = [
     inc({ source: 0, texts: [], removes: [], adds: [], attributes: [{ id: 10, attributes: { value: TYPED } }] }),
@@ -71,12 +71,59 @@ test('text added inside a blocked element (Strict blocks editors) is emptied', (
   assert.equal(txt.data.texts[0].value, '');
 });
 
-test('a node whose type turns into a field later loses its value too', () => {
+test('page originals preserve fields and editors but never password, card, hidden or unknown field values', () => {
+  const s = createSanitizer();
+  const full = snapshot();
+  const body = full.data.node.childNodes[1].childNodes[0].childNodes;
+  for (const [i, attrs] of [{ type: 'password' }, { autocomplete: 'section-blue billing CC-NUMBER' }, { autocomplete: 'cc-csc' }].entries()) {
+    body.push({ type: 2, id: 30 + i, tagName: 'input', attributes: { ...attrs, value: 'sensitive' } });
+  }
+  s.event(full);
+  assert.equal((JSON.stringify(full).match(/Zebra Quartz/g) || []).length, 4);
+  assert.doesNotMatch(JSON.stringify(full), /sensitive|csrf-secret/);
+  const change = attrs => s.event(inc({ source: 0, attributes: attrs }));
+  const input = id => s.event(inc({ source: 5, id, text: TYPED })).data.text;
+  for (const id of [10, 11]) assert.equal(input(id), TYPED);
+  for (const id of [19, 30, 31, 32, 999]) assert.equal(input(id), '');
+  change([{ id: 30, attributes: { type: 'text' } }]);
+  assert.equal(input(30), '');
+  const ev = change([{ id: 10, attributes: { value: TYPED } }, { id: 11, attributes: { autocomplete: 'cc-csc', value: 'sensitive' } }]);
+  assert.equal(ev.data.attributes[0].attributes.value, TYPED);
+  assert.doesNotMatch(JSON.stringify(ev), /sensitive/);
+  assert.equal(input(11), '');
+  const text = s.event(inc({ source: 0, texts: [{ id: 15, value: TYPED }] }));
+  assert.equal(text.data.texts[0].value, TYPED);
+});
+
+test('a node whose type turns into a password field later loses its value too', () => {
   const s = createSanitizer({ strict: false });
   s.event(snapshot());
-  const e = inc({ source: 0, texts: [], removes: [], adds: [], attributes: [{ id: 18, attributes: { type: 'text', value: TYPED } }] });
+  const e = inc({ source: 0, texts: [], removes: [], adds: [], attributes: [{ id: 18, attributes: { type: 'password', value: TYPED } }] });
   s.event(e);
   assert.ok(!JSON.stringify(e).includes('Zebra'));
+});
+
+test('a password reveal stays protected through a fresh snapshot of the same field', () => {
+  const field = { type: 'password', getAttribute: () => null };
+  const s = createSanitizer({ field: id => id === 10 ? field : null });
+  const input = () => s.event(snapshot()).data.node.childNodes[1].childNodes[0].childNodes[0].attributes;
+  assert.equal(input().value, undefined);
+  field.type = 'text';
+  assert.equal(input().value, undefined);
+  assert.equal(s.event(inc({ source: 5, id: 10, text: TYPED })).data.text, '');
+});
+
+test('a revealed password is still known to a sanitizer made later, and says so by node id', () => {
+  const field = { type: 'password', getAttribute: () => null };
+  const secrets = new WeakSet();
+  const make = () => createSanitizer({ secrets, field: id => id === 10 ? field : null });
+  make().event(snapshot());
+  field.type = 'text';
+  const s = make();
+  assert.equal(s.event(snapshot()).data.node.childNodes[1].childNodes[0].childNodes[0].attributes.value, undefined);
+  assert.equal(s.event(inc({ source: 5, id: 10, text: TYPED })).data.text, '');
+  assert.equal(s.secret(10), true);
+  assert.equal(s.secret(18), false);
 });
 
 test('protected snapshots omit destinations but retain links, labels and unrelated SVG/media URLs', () => {
@@ -263,4 +310,20 @@ test('encoded echoes: keep the matching decoded form when plus-as-space is not a
   const { scrubEncoded } = globalThis.ABX.sanitize;
   const scrub = (t) => t.replace('first+private string', '[typed]');
   assert.equal(scrubEncoded('We posted first+private%20string', scrub), 'We posted [typed]');
+});
+
+test('an element the page itself gives the marks of an empty box keeps its content', () => {
+  const { createSanitizer } = globalThis.ABX.sanitize;
+  const s = createSanitizer({ leftOut: (id) => id === 5 });
+  const box = (id, childNodes) => ({ type: 2, id, tagName: 'div', attributes: { rr_width: '1px', rr_height: '1px' }, childNodes });
+  const ev = { type: 2, timestamp: 1, data: { node: { type: 0, id: 1, childNodes: [box(3, [{ type: 3, id: 4, textContent: 'kept' }]), box(5, [])] } } };
+  s.event(ev);
+  const [page, left] = ev.data.node.childNodes;
+  assert.equal(page.childNodes[0].textContent, 'kept');
+  assert.deepEqual(page.attributes, {});
+  assert.equal(left.attributes.rr_width, '1px');
+  const add = { type: 3, timestamp: 2, data: { source: 0, texts: [], removes: [], attributes: [{ id: 3, attributes: { rr_width: '0px' } }], adds: [{ parentId: 5, nextId: null, node: { type: 3, id: 6, textContent: 'K' } }] } };
+  s.event(add);
+  assert.equal(add.data.adds[0].node.textContent, '');
+  assert.ok(!JSON.stringify(add.data.attributes).includes('rr_width'));
 });

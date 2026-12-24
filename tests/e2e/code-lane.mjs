@@ -8,6 +8,8 @@ import { promisify } from 'node:util';
 import { chromium } from 'playwright';
 import { fixtureLog, writeLog, thread, key } from '../coding-fixture.mjs';
 import { makeLongFixture, START } from '../../perf/long-fixture.mjs';
+import { holdTabs } from './held-tabs.mjs';
+import { blurOn } from './blur-on.mjs';
 
 if (process.platform === 'win32') process.exit(0);
 const run = promisify(execFile);
@@ -57,6 +59,7 @@ try {
   const settings = await ctx.newPage();
   await settings.goto(url('settings.html#agent'));
   await settings.waitForSelector('#agent-on');
+  await blurOn(settings);
   await settings.evaluate(async () => {
     const { writeRecords } = await import('/safe/files.js');
     const { encodeRecord } = await import('/core/safe-format.js');
@@ -74,13 +77,14 @@ try {
   await task.goto(`http://127.0.0.1:${server.address().port}/`);
   const tabId = await settings.evaluate(async u => (await chrome.tabs.query({ url: u }))[0].id, task.url());
   const askUrl = url('aside-permission.html?agent=codex');
-  const popup = ctx.waitForEvent('page', { predicate: p => p.url() === askUrl });
-  const start = await cli('start', '--tab', String(tabId));
-  const ask = await popup;
+  const ask = await ctx.newPage();
+  await ask.goto(askUrl);
   await ask.waitForSelector('#allow');
   assert.match(await ask.innerText('main'), /code changes with nearby lines/);
   await ask.click('#allow');
   await settings.waitForFunction(async () => (await chrome.runtime.sendMessage({ cmd: 'agent.consent' })).codexChat === true);
+  const start = await cli('start');
+  await holdTabs(worker, key, tabId);
   await task.bringToFront();
   await task.fill('input', typed);
   await task.click('button');

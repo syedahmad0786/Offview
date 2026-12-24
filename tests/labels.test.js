@@ -3,23 +3,23 @@ import assert from 'node:assert/strict';
 import '../extension/shared/labels.js';
 
 const { labelFromDescriptor: lab, cap } = globalThis.ABX.labels;
-const TOVAN = 'Click here to switch AI Suite New Ask AI Launchpad Agency Dashboard Contacts Conversations Calendars Opportunities Payments';
+const AHMAD = 'Click here to switch AI Suite New Ask AI Launchpad Agency Dashboard Contacts Conversations Calendars Opportunities Payments';
 
-test("the test container click never becomes a label from its text", () => {
+test("a click on a whole container never becomes a label from its text", () => {
   const s = lab({ kind: 'click', el: null, own: { tag: 'div', text: '' }, context: {} });
   assert.equal(s.label, 'Clicked in the page');
   assert.ok(!s.label.includes('Click here'));
   // the extractor passes own text only when it is short; even if it passes the long text, it is not used
-  const s2 = lab({ kind: 'click', el: null, own: { tag: 'div', text: TOVAN }, context: { role: 'navigation' } });
+  const s2 = lab({ kind: 'click', el: null, own: { tag: 'div', text: AHMAD }, context: { role: 'navigation' } });
   assert.equal(s2.label, 'Clicked in navigation');
   assert.deepEqual([s2.verb, s2.target], ['Clicked in', 'navigation']);
   assert.ok(!/switch|Launchpad|Suite/.test(JSON.stringify(s2)));
 });
 
 test('a long multi-line text inside an interactive wrapper is not used either', () => {
-  const s = lab({ kind: 'click', el: { tag: 'div', role: 'button', text: TOVAN.split(' ').join('\n') }, context: { heading: 'Agency' } });
+  const s = lab({ kind: 'click', el: { tag: 'div', role: 'button', text: AHMAD.split(' ').join('\n') }, context: { heading: 'Agency' } });
   assert.equal(s.label, 'Clicked in Agency');
-  const s2 = lab({ kind: 'click', el: { tag: 'a', text: TOVAN }, context: { label: 'Sub-account switcher' } });
+  const s2 = lab({ kind: 'click', el: { tag: 'a', text: AHMAD }, context: { label: 'Sub-account switcher' } });
   assert.equal(s2.label, 'Clicked in Sub-account switcher');
 });
 
@@ -95,12 +95,12 @@ test('short own text is used; context falls back to landmark label, role, then t
 
 test('strict privacy redacts target and context', () => {
   const redact = (t) => t.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, (m) => '•'.repeat(m.length));
-  const s = lab({ kind: 'click', el: { tag: 'a', text: 'tovan@example.com' } }, { redact });
-  assert.ok(!s.label.includes('tovan@'));
-  assert.ok(!s.target.includes('tovan@'));
+  const s = lab({ kind: 'click', el: { tag: 'a', text: 'ahmad@example.com' } }, { redact });
+  assert.ok(!s.label.includes('ahmad@'));
+  assert.ok(!s.target.includes('ahmad@'));
 });
 
-test('round 3 item 14: a cryptic name attribute is not used as the field name', () => {
+test('a cryptic name attribute is not used as the field name', () => {
   assert.equal(lab({ kind: 'click', el: { tag: 'input', type: 'text', nameAttr: 'q' } }).target, 'Search');
   assert.equal(lab({ kind: 'type', el: { tag: 'input', type: 'tel', nameAttr: 'p1' } }).target, 'Phone');
   assert.equal(lab({ kind: 'type', el: { tag: 'input', type: 'text', nameAttr: 'x' } }).target, 'a field');

@@ -67,6 +67,9 @@ export function helperFixture() {
       const reply = fields => emit({ type: 'screen', v: 1, id: m.id, ...fields });
       if (m.op === 'start') {
         matches(m.target).then(found => {
+          if (found.length === 1 && hold[found[0].id]?.widgets === 3 && m.target.proof !== 'b'.repeat(32)) {
+            return reply({ op: 'ended', reason: 'unavailable', code: 'ambiguous', endedAt: Date.now() });
+          }
           if (found.length !== 1 || !frames.green) return reply({ op: 'ended', reason: 'unavailable', endedAt: Date.now() });
           const s = { windowId: found[0].id, seq: 0, last: 0, gap: false, facts: m.cover === true, covered: false };
           streams.set(m.id, s);

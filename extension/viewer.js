@@ -1,6 +1,8 @@
 // Offview replay editor: loads a session, drives the stage on one clock, step log, timeline,
 // blur, keyboard, and opens the export (lazy-loaded) on demand.
 import './shared/words.js';
+import './shared/given-names.js';
+import './shared/place-names.js';
 import { buildReplayOverview, buildReplayStage, buildSession, stepText, stepParts, isMinorStep, upperBound, urlAt, veilAt, traceRows, privateModel } from './core/session.js';
 import { LONG_REPLAY_MS, replayWindow } from './core/replay-window.js';
 import { esc, fmtTime, fmtTimecode, fmtDate, fmtBytes } from './core/format.js';
@@ -8,14 +10,18 @@ import { Stage, faviconHtml, buildSplit, defaultCreateReplayer } from './stage/s
 import { isReplayOffline } from './stage/replay-policy.js';
 import { withScreenLanes, screenDB } from './screen/replayer.js';
 import { getLanes } from './screen/store.js';
+import { partLabel } from './core/tab-video.js';
+import { UNFINISHED } from './core/password-cleaning.js';
 import { modelWindowReceipt, COVERED_LABEL } from './core/window-coverage.js';
+import { studioAsideNotice } from './agent/aside-tabs.js';
 import { createBlurEditor } from './screen/blur-editor.js';
 import { MAX_SCREEN_MASKS } from './core/screen-blur.js';
 import { Timeline } from './viewer-timeline.js';
 import { installCuts } from './viewer-cuts.js';
 import { ChatPanel } from './viewer-chat.js';
 import { TracePanel } from './viewer-trace.js';
-import { chatOf, hasTaskChat, maskChat, codingOnly, codingRow, taskLabel, taskActions } from './core/conversation.js';
+import { recordedEnd } from './core/recording-end.js';
+import { protectedStep, studioWords, chatOf, hasTaskChat, maskChat, codingOnly, codingRow, taskLabel, taskActions } from './core/conversation.js';
 import { icon } from './ui/icons.js';
 import { BRAND_MARK } from './ui/brand.js';
 import { mountShell } from './ui/shell.js';
@@ -24,9 +30,10 @@ import { applyShortcut } from './ui/shortcut.js';
 import { mountSafeNotice, marksHtml } from './ui/safe-notice.js';
 import { recordingBytes, diskScale } from './core/storage.js';
 import { recordingFiles } from './ui/storage-files.js';
-import { redactHtml, redactPlain } from './ui/mask.js';
+import { modelOpts, redactHtml, redactPlain } from './ui/mask.js';
 import { blurOptions, sessionSelfTerms as selfTermsOf, sessionSiteWords as siteWordsOf, studioSopMarkdown } from './core/studio-sop.js';
-import { studioPageOptions } from './core/studio-page.js';
+import { editableBlur, handHidden, hiddenWords, mediaKey, recordingBlur, studioPageOptions, textsOf, uncovered } from './core/studio-page.js';
+import { blurPanel } from './viewer-blur.js';
 import { accountDisplayNames, priorPageNames } from './core/names.js';
 import { excludeVideoLanes, noteCard } from './core/export-scenes.js';
 import { addLaneEvidence, failedAt, failedText, tileReplayIssue, verifiedEmptyLane, STYLES_MISSING_TEXT } from './core/lane-health.js';
@@ -37,6 +44,7 @@ import { installEdits } from './viewer-edits.js';
 import { keyAction, isMacPlatform, modKeys } from './core/viewer-keys.js';
 import { createCommandMenu } from './ui/command-menu.js';
 import { createUndoStack, actionToast } from './ui/undo.js';
+import { hideRefusal } from './core/session-row.js';
 import { RecordingNotFound, openFailureKind, openFailureCopy } from './core/open-failure.js';
 
 const diagLog = installDiag('viewer');
@@ -45,19 +53,23 @@ const isExt = !!(globalThis.chrome && chrome.runtime && chrome.runtime.id);
 const $ = (s) => document.querySelector(s);
 const P = globalThis.ABX && ABX.privacy;
 const params = new URLSearchParams(location.search);
+const demo = !isExt && location.protocol === 'http:' ? params.get('demo') : null;
 // export=video (the one-click "Export video" of the Library and the control panel) starts the default video export
 // once; any other value opens the Export dialog. The address loses it at once, so a reload never repeats it.
 const exportIntent = params.get('export');
+// export=clean&owner=TOKEN: the owner approved offview video ID --clean --per-lane; this tab starts it and is closed.
+const cleanToken = exportIntent === 'clean' ? params.get('owner') : null;
 if (exportIntent != null) {
   const u = new URL(location.href);
   u.searchParams.delete('export');
+  u.searchParams.delete('owner');
   history.replaceState(history.state, '', u);
 }
 
 const state = {
   model: null, stage: null, tl: null, T: 0, playing: false, speed: 1, mode: 'director', pinned: null,
   skip: true, camera: true, trail: true, group: 'time', query: '', settings: P ? P.withDefaults({}) : null,
-  blurOn: true, blurMod: null, blurs: new Map(), blurPick: false, sel: null, sessionId: null, db: null, prefs: {},
+  blurOn: false, blurMod: null, blurs: new Map(), blurPick: false, sel: null, sessionId: null, db: null, prefs: {},
   collapsed: new Set(), kbIndex: -1, selectedMarker: -1, exporting: false, layout: null,
   trimRetry: null,
   removedLanes: new Set(), sourceModel: null, stageSource: null,
@@ -71,6 +83,7 @@ let pendingTrim = null; // a trim waiting out its Undo window (scheduleTrim)
 mountShell();
 $('#mDirector').innerHTML = icon('clapperboard', 16) + '<span class="lbl">Director</span>';
 $('#mGrid').innerHTML = icon('layout-grid', 16) + '<span class="lbl">Grid</span>';
+$('#mTask').innerHTML = icon('panel-left', 16) + '<span class="lbl">Task</span>';
 const IS_MAC = isMacPlatform();
 // "Switched to this tab" rows are left out of the step list: the timeline shows them as lane changes.
 const unlisted = (s) => s.kind === 'focus';
@@ -127,30 +140,43 @@ state.toast = toast;
 // Every tab title, URL and step text the viewer shows goes through here (or attrText for attributes),
 // so Reveal (B) toggles all of it together. Blurred matches never reach the DOM (ui/mask.js).
 function textHtml(text) {
-  if (state.blurOn) return redactHtml(text, blurOpts(), 'abx-redact');
+  if (state.blurOn || byHand().words) return redactHtml(text, displayOptions(), 'abx-redact');
   return esc(text);
 }
+const modelHtml = label => state.blurOn || byHand().words ? redactHtml(label, modelOpts(label, displayOptions()), 'abx-redact') : esc(label);
 function attrText(text) {
-  return state.blurOn ? redactPlain(text, blurOpts()) : String(text ?? '');
+  return state.blurOn || byHand().words ? redactPlain(text, displayOptions()) : String(text ?? '');
 }
 // Detector options; one object per change of settings, learned names or self identifiers, so the compiled
 // patterns are reused across calls. self: identifiers of the account owner, local to this session.
 let optsCache = null;
 function blurOpts(settings = state.settings, session = state.model?.session) {
   const b = settings?.blur || { amounts: false, names: true, terms: [] };
-  const key = textVersion() + '|' + JSON.stringify(b);
+  const key = textVersion() + '|' + JSON.stringify([b, settings?.studioAmounts, session?.pageBlur?.categories?.amounts, session?.pageBlur?.overrides]);
   const nodes = session?.blurNodes;
   if (optsCache && optsCache.key === key && optsCache.nodes === nodes) return optsCache.opts;
-  const opts = blurOptions(settings, { knownNames: state.knownNames || [], self: state.selfTerms || [],
+  const opts = blurOptions(settings, { session, knownNames: state.knownNames || [], self: state.selfTerms || [],
     site: state.siteWords, typed: state.typed, blurNodes: nodes || [] });
   optsCache = { key, nodes, opts };
   return opts;
 }
-function pageBlurOpts() { return studioPageOptions(blurOpts(), state.settings, state.model?.session); }
+function pageBlurOpts() {
+  const base = blurOpts();
+  if (!state.blurOn) return optsCache.hand ??= uncovered(base, byHand().overrides);
+  return optsCache.page ??= studioPageOptions(base, state.settings, state.model?.session);
+}
+function displayOptions() { return !state.blurOn || editableBlur(state.model?.session) ? pageBlurOpts() : blurOpts(); }
+// What stays hidden with blur off, and whether a tab's own video may be shown.
+const byHand = () => handHidden(state.settings, state.model?.session);
+function realVideo(tabId) {
+  if (state.blurOn || byHand().hides(tabId)) return false;
+  const tab = state.privateView && state.model.tabs.find(t => t.tabId === tabId);
+  return !tab || ![tab.url, tab.firstUrl, ...tab.navs.map(n => n.url)].some(isPrivateUrl);
+}
 function textVersion() { return (state.knownNames ? state.knownNames.size : 0) + ':' + (state.selfTerms ? state.selfTerms.size : 0); }
-// Self identifiers (REVIEW 8.9): account emails in this session's tab titles and URLs. Derived at load, never stored.
+// Self identifiers: account emails in this session's tab titles and URLs. Derived at load, never stored.
 function sessionSelfTerms(m) { return selfTermsOf(m, globalThis.ABX && ABX.detect); }
-// Host labels of every page in the session ("google", "gemini"): never blurred as learned words (REVIEW 8.9).
+// Host labels of every page in the session ("google", "gemini"): never blurred as learned words.
 function sessionSiteWords(m) { return siteWordsOf(m, globalThis.ABX && ABX.detect); }
 function learnAccountNames(tabs) {
   const read = attrs => {
@@ -188,7 +214,7 @@ function mergeDictionaries(model) {
   const opts = pageBlurOpts();
   for (const b of [...state.blurs.values(), pv.blur]) b?.setOptions(opts);
 }
-// Keyed tags of what was typed in this session (REVIEW 8.9): page text that matches is blurred. Never the values.
+// Keyed tags of what was typed in this session: page text that matches is blurred. Never the values.
 async function sessionTyped(m) {
   const t = m.session && m.session.typed;
   const db = state.db;
@@ -233,8 +259,8 @@ async function loadPrefs() {
   if (P && !state.disposed) state.settings = P.withDefaults(r[P.SETTINGS_KEY]);
   return r.abxViewer || {};
 }
-const MODE_KEY = 'abx.viewerMode.' + (params.get('session') || params.get('demo') || '');
-const validMode = (m) => (m === 'grid' || m === 'director' ? m : null);
+const MODE_KEY = 'abx.viewerMode.' + (params.get('session') || demo || '');
+const validMode = (m) => (m === 'grid' || m === 'director' || m === 'task' ? m : null);
 function modeFromUrl() { return validMode(params.get('mode')); }
 function sessionMode() { try { return validMode(sessionStorage.getItem(MODE_KEY)); } catch (e) { return null; } }
 function savePrefs(patch) {
@@ -245,11 +271,11 @@ function savePrefs(patch) {
 }
 
 async function loadDump() {
-  const demo = params.get('demo');
   if (demo) {
     showLoading('<span>Loading recording…</span>', 0.2);
-    const res = await fetch(demo);
-    return res.json();
+    const dump = await (await fetch(demo)).json();
+    if (dump.session) dump.session.startsClear = true; // read like an import
+    return dump;
   }
   if (!isExt) return null;
   const dbm = await import('./db.js');
@@ -271,6 +297,8 @@ async function loadDump() {
   const lanesP = screenDB().then((db) => getLanes(db, id)).catch((e) => { console.warn('screen lanes unavailable', e); return []; });
   const session = await dbm.get(db, 'sessions', id);
   if (!session) throw new RecordingNotFound(id);
+  // what Studio shows and exports is read now: a password typed while recording is taken out of it first
+  if (session.cleaning && session.endedAt) state.unfinished = !(await dbm.cleanRecording(db, id).catch(() => false));
   if ((session?.endedAt || Date.now()) - session?.startedAt >= LONG_REPLAY_MS && session?.indexedReplay) {
     const index = await dbm.loadReplayIndex(db, session);
     if (index) {
@@ -282,7 +310,7 @@ async function loadDump() {
   const load0 = dbm.loadSession || dbm.dumpSession;
   const load = async (...a) => { const d = await load0(...a); return { ...d, screens: await lanesP }; };
   const progress = (p) => showLoading(`<span>Decompressing ${Math.round(p * 100)}%</span>`, p);
-  // Progressive open (round 3): the tab of the first action first, so the stage shows content at once; the other
+  // Progressive open: the tab of the first action first, so the stage shows content at once; the other
   // tabs' chunks load behind it (state.rest) and the filmstrip, timeline and steps fill in.
   const mainId = requestedTab ?? await firstActionTab(dbm, id);
   if (state.disposed) return null;
@@ -407,9 +435,10 @@ async function completeLoad(relabelOpts) {
   state.chat?.setModel(state.model);
   if (atInitialTime && params.get('pane') === 'chat') state.chat?.setOpen(true, false);
   const T = atInitialTime ? initialTime(model) : state.T;
-  if (T !== state.T) {
+  const requested = atInitialTime && Number.isFinite(requestedTime);
+  if (T !== state.T || requested) { // a moment that was asked for: the Director chose from the first tab alone and picks again
     state.T = T;
-    state.stage.seek(state.T, { exact: atInitialTime && Number.isFinite(requestedTime) });
+    state.stage.seek(state.T, { exact: requested });
     const main = state.stage.tiles.get(state.stage.mainId);
     if (state.stage.pinned == null && main?.tab.start > T) startDirectorOnFirstTab(model);
   }
@@ -440,7 +469,7 @@ function loadAfterFirstFrame(relabelOpts) {
     if (state.disposed) return;
     state.firstAt = performance.now();
     await completeLoad(relabelOpts);
-    if (!state.disposed && exportIntent) openExport(null, { oneClick: exportIntent === 'video' });
+    if (!state.disposed && exportIntent) openExport(null, { oneClick: exportIntent === 'video' || (cleanToken ? 'clean' : false) });
   })();
   const wait = () => {
     if (state.disposed) { document.removeEventListener('visibilitychange', hidden); return; }
@@ -498,7 +527,7 @@ const viewerReady = (async function boot() {
     mode: modeFromUrl() || sessionMode() || 'director', speed: state.prefs.speed || 1,
     skip: state.prefs.skip !== false, camera: state.prefs.camera !== false, trail: state.prefs.trail !== false, group: state.prefs.group || 'time',
   });
-  state.blurOn = !state.settings || state.settings.blur.enabled !== false;
+  state.blurOn = state.settings?.blur.enabled === true;
   renderBlurButton();
   let dump, model, relabelOpts, typed, fallback = false;
   try {
@@ -508,6 +537,7 @@ const viewerReady = (async function boot() {
       const relabel = await relabeler();
       if (state.disposed) return;
       relabelOpts = relabel ? { relabel: (s) => relabel(s.url, s.kind) } : {};
+      relabelOpts.studio = relabelOpts.hold = true;
       if (dump.index) {
         model = buildReplayOverview(dump.index, dump.tabs, dump.steps, { ...relabelOpts, screens: dump.screens });
         state.replay.range = currentWindow(initialTime(model), model);
@@ -542,10 +572,19 @@ const viewerReady = (async function boot() {
   }
   try { if (sessionStorage.getItem(CHECK_KEY) === state.sessionId) sessionStorage.removeItem(CHECK_KEY); } catch (e) { /* storage blocked */ }
   state.model = state.sourceModel = model;
+  for (const [key, value] of model.session?.pageDetections || []) {
+    if (key.startsWith('names:') && ABX.detect.studioName(value)) state.knownNames.add(value);
+  }
+  state.blurOn = recordingBlur(state.settings, model.session).enabled;
+  renderBlurButton();
   initTrim();
+  if (history.state?.studioChanged) {
+    history.replaceState({ ...history.state, studioChanged: null }, '');
+    toast('This recording had changed. Studio now shows its current state.');
+  }
   state.typed = typed;
   mergeDictionaries(model);
-  state.privateView = !!state.prefs.privateView;
+  state.privateView = model.session?.pageBlur?.privateView ?? !!state.prefs.privateView;
   textSeen = textVersion() + ':' + state.blurOn;
   const s = model.session || {};
   $('#name').value = s.name || 'Untitled session';
@@ -555,7 +594,7 @@ const viewerReady = (async function boot() {
   }
   document.title = (s.name || 'Session') + ' · Offview';
   renderMeta(1);
-  // F9: the same backend-agnostic scale as the library
+  // The same backend-agnostic scale as the library
   if (isExt) Promise.all([chrome.runtime.sendMessage({ cmd: 'storage' }), chrome.runtime.sendMessage({ cmd: 'sessions' })]).then(async ([r, list]) => {
     if (state.disposed || !r || r.error) return;
     const files = await recordingFiles(Array.isArray(list) ? list.map((x) => x.id) : [state.sessionId]);
@@ -563,6 +602,7 @@ const viewerReady = (async function boot() {
     renderMeta(diskScale(r.usage, Array.isArray(list) ? list.reduce((a, x) => a + recordingBytes(x, files.get(x.id)), 0) : r.sessionsBytes));
   }).catch(() => {});
   $('#marks').innerHTML = marksHtml(s);
+  if (state.unfinished) sayUnfinished();
   if (!state.rest) renderAccounting();
   if (!model.tabs.length && s.damaged?.all) {
     nothingLeft(s);
@@ -605,7 +645,7 @@ const viewerReady = (async function boot() {
     mountCuts();
   }).catch(() => {});
   if (state.rest) loadAfterFirstFrame(relabelOpts);
-  else if (exportIntent) openExport(null, { oneClick: exportIntent === 'video' });
+  else if (exportIntent) openExport(null, { oneClick: exportIntent === 'video' || (cleanToken ? 'clean' : false) });
 })();
 
 let diskK = 1, diskFile = null;
@@ -613,15 +653,15 @@ function renderMeta(k) {
   if (k != null) diskK = k;
   const m = state.model, s = m.session || {};
   const steps = m.steps.filter((x) => !isMinorStep(x)).length;
-  $('#meta').textContent = codingOnly(m) ? `${fmtTime(m.end - m.start)} · ${taskLabel(m.chat)} · ${m.chat.length} message${m.chat.length === 1 ? '' : 's'}`
-    : [fmtTime(m.end - m.start), state.rest || document.body.classList.contains('loading-tabs') ? 'loading tabs…' : `${m.tabs.length} tab${m.tabs.length === 1 ? '' : 's'}`, steps ? `${steps} step${steps === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
+  $('#meta').textContent = codingOnly(m) ? `${fmtTime(recordedEnd(m) - m.start)} · ${taskLabel(m.chat)} · ${m.chat.length} message${m.chat.length === 1 ? '' : 's'}`
+    : [fmtTime(recordedEnd(m) - m.start), state.rest || document.body.classList.contains('loading-tabs') ? 'loading tabs…' : `${m.tabs.length} tab${m.tabs.length === 1 ? '' : 's'}`, steps ? `${steps} step${steps === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
   $('#meta').title = [s.startedAt ? fmtDate(s.startedAt) : '', s.bytesStored ? fmtBytes(Math.round(recordingBytes(s, diskFile) * diskK)) + ' on disk' : ''].filter(Boolean).join(' · ');
 }
 
 // No model (error, empty): the editor controls around the message do nothing, so take them out of reach.
 function disableEditor() {
   for (const el of document.querySelectorAll('.tl > :not(.tl-trim-recovery), .steps')) el.inert = true;
-  for (const id of ['#export', '#blur', '#blurMenu', '#mDirector', '#mGrid', '#aspect button']) for (const b of document.querySelectorAll(id)) b.disabled = true;
+  for (const id of ['#export', '#blur', '#blurMenu', '#mDirector', '#mGrid', '#mTask', '#aspect button']) for (const b of document.querySelectorAll(id)) b.disabled = true;
   document.body.classList.add('no-model');
 }
 
@@ -645,18 +685,22 @@ function mountStage() {
   state.stageSource = m;
   if (state.replay) state.replay.initial = null;
   state.stage = new Stage($('#stage'), m, {
-    mode: state.mode, speed: state.speed, camera: state.camera, trail: state.trail, textHtml, attrText,
+    mode: state.mode, speed: state.speed, camera: state.camera, trail: state.trail, textHtml, modelHtml, attrText, words: row => studioWords(row, state.blurOn),
     taskActions: indexedTaskActions(),
-    settings: state.settings,
+    settings: state.settings, blurOn: () => state.blurOn, whole: () => state.model,
     excludeAutoCut: t => (t.emptyReplay || t.errorOnly) && ![t.firstUrl, t.url, ...t.navs.map(n => n.url)].some(isPrivateUrl),
     replayCanvas: !!(m.session && m.session.settings && m.session.settings.recordCanvas),
+    originalFields: !!m.session?.originalFields,
     createReplayer: withScreenLanes(defaultCreateReplayer, { sessionId: state.sessionId, boxes: screenBoxes, onUnreadable: (e) => { recheck(e); } }),
+    pictures: { sessionId: state.sessionId, shown: realVideo },
     strip: { open: state.layout.stripOpen, h: state.layout.stripH },
     onStrip: (st) => { state.layout.stripOpen = st.open; state.layout.stripH = st.h; saveLayout(); },
     onActivate: (tabId) => {
       if (state.blurPick) return;
-      if (state.mode === 'grid') { setMode('director'); pin(tabId); } else pin(tabId);
+      if (tabId === state.stage.talk?.tabId) { setMode('director'); if (!state.stage.beside) chatBeside(); }
+      else if (state.mode === 'grid') { setMode('director'); pin(tabId); } else pin(tabId); // in the Task view the tab becomes the large one
     },
+    onChat: () => chatBeside(),
     onReplayer: (tab, r) => attachBlur(tab, r),
     onRebuild: (tab) => { const b = state.blurs.get(tab.tabId); if (b && b.rescan) b.rescan(); },
     onReplayerGone: (tab) => { const b = state.blurs.get(tab.tabId); if (b) { try { b.detach(); } catch (e) { /* */ } state.blurs.delete(tab.tabId); } },
@@ -736,9 +780,10 @@ function mountTimeline() {
         seekChat(m.ts, chatIndex);
       }
     },
+    onTerminal: () => { setMode('director'); state.stage.setBeside(false); state.stage.terminals.toggle(true); },
     onChat: () => {
       if (state.chat && !state.chat.isOpen) state.chat.toggle();
-      if (state.stage.task) {
+      if (state.stage.weave) {
         setMode('director');
         if (state.pinned != null) pin(state.pinned);
         const chat = state.model.chat;
@@ -748,7 +793,7 @@ function mountTimeline() {
     textHtml, attrText,
   });
   state.chat = new ChatPanel({ main: $('.vm'), pane: $('#conv'), list: $('#convList'), toggle: $('#convToggle'), source: $('#convSrc'), count: $('#convN'), aside: $('#convAside') },
-    state.model, { onSeek: seekChat, onStep: (s) => jumpToStep(s), textHtml, stepHtml, follow: () => true,
+    state.model, { words: row => studioWords(row, state.blurOn), onSeek: seekChat, onStep: (s) => jumpToStep(s), textHtml, stepHtml, follow: () => true,
       onAgent: selectAgent,
       onChange: index => showChange(state.trace.allEdits.findIndex(m => m.codeIndex === index)),
       ...(state.sessionId && globalThis.chrome?.runtime?.id && !state.model.chat?.some(codingRow) ? { importAside } : {}) });
@@ -927,6 +972,9 @@ function tick(now) {
         if (m.chat[j - 1] && (!prev || prev.ts < m.chat[j - 1].ts)) prev = m.chat[j - 1];
         if (m.chat[j] && (!next || next.ts > m.chat[j].ts)) next = m.chat[j];
       }
+      const said = state.stage.terminals.around(state.T);
+      if (said.prev && (!prev || prev.ts < said.prev.ts)) prev = said.prev;
+      if (said.next && (!next || next.ts > said.next.ts)) next = said.next;
       if (next && (!prev || state.T - prev.ts > 1500) && next.ts - state.T > 2500 / Math.min(state.speed, 2)) {
         const limit = state.stage.monitor?.spans.reduce((to, s) => s.from > state.T ? Math.min(to, s.from) : to, end);
         state.T = Math.min(limit ?? end, Math.max(state.T, next.ts - 700));
@@ -959,7 +1007,7 @@ function renderNoteCard() {
   for (let i = upperBound(steps, state.T) - 1; i >= 0 && state.T - steps[i].ts <= 6000; i--) {
     if (steps[i].kind === 'note') { note = steps[i]; break; }
   }
-  const card = note && noteCard(note);
+  const card = note && noteCard(studioWords(note, state.blurOn));
   const taskNote = card && /^task$/i.test(card.title) && state.model.chat?.some(m => m.role === 'person' && m.task);
   const show = !!card && !taskNote && !state.stage.o.plain && state.T - note.ts <= Math.max(4000, card.ms) && !state.stage.monitor?.at(state.T);
   const key = show ? `${note.ts}|${state.model.steps.indexOf(note)}|${textSeen}` : '';
@@ -1150,8 +1198,15 @@ function jumpToStep(s) {
   else seek(s.ts + 250, false);
 }
 
+// The chat in a column beside the work. A pinned chat page would leave no work to show beside it.
+function chatBeside() {
+  const { stage } = state;
+  if (state.pinned != null && state.pinned === stage.talk?.tabId) { state.pinned = null; stage.setPinned(null); }
+  stage.setBeside(!stage.beside);
+}
+
 function pin(tabId) {
-  state.pinned = state.pinned === tabId && state.mode === 'director' ? null : tabId;
+  state.pinned = state.pinned === tabId && state.mode !== 'grid' ? null : tabId;
   state.stage.setPinned(state.pinned);
 }
 
@@ -1159,6 +1214,11 @@ function setMode(m, quiet) {
   m = validMode(m) || 'director';
   state.mode = m;
   if (state.stage) state.stage.setMode(m);
+  // The Task view holds the conversation itself: Studio's own pane steps aside and comes back after it.
+  if (state.chat) {
+    if (m === 'task' && state.chat.isOpen) { state.chatAside = true; state.chat.setOpen(false, false); }
+    else if (m !== 'task' && state.chatAside) { state.chatAside = false; state.chat.setOpen(true, false); }
+  }
   if (m === 'grid' && state.stage) { state.pinned = null; state.stage.setPinned(null); }
   syncModeSwitch();
   if (!quiet) { try { sessionStorage.setItem(MODE_KEY, m); } catch (e) { /* storage blocked */ } }
@@ -1166,7 +1226,7 @@ function setMode(m, quiet) {
 // The Director/Grid switch always shows the mode the stage is really in (read back from the stage).
 function syncModeSwitch() {
   const m = (state.stage && state.stage.mode) || state.mode;
-  for (const [id, v] of [['#mDirector', 'director'], ['#mGrid', 'grid']]) {
+  for (const [id, v] of [['#mDirector', 'director'], ['#mGrid', 'grid'], ['#mTask', 'task']]) {
     const b = $(id);
     if (b && b.getAttribute('aria-pressed') !== String(m === v)) b.setAttribute('aria-pressed', String(m === v));
   }
@@ -1355,10 +1415,11 @@ function renderAccounting() {
   const missing = a.registered - a.captured;
   const interrupted = a.interruptions?.length || a.uncaptured;
   const hasBreak = state.model.tabs.some(t => t.life.length);
-  const alert = warning || interrupted || missing || hasBreak;
+  const aside = studioAsideNotice(state.model.session.asideReport);
+  const alert = warning || interrupted || missing || hasBreak || aside;
   b.classList.toggle('hidden', !alert && !capture);
   const label = warning ? (capture.coverage === 'missing' ? 'No window video' : 'Check window video')
-    : interrupted ? 'Capture interrupted' : missing ? `${missing} not captured` : hasBreak ? 'Capture gaps' : 'Recording sources';
+    : interrupted ? 'Capture interrupted' : missing ? `${missing} not captured` : hasBreak ? 'Capture gaps' : aside ? 'Check Aside task' : 'Recording sources';
   b.innerHTML = icon(alert ? 'triangle-alert' : 'layers', 16) + label;
   b.classList.toggle('has-gaps', !!alert);
   b.onclick = () => { renderSources(); $('#accPop').showModal(); };
@@ -1376,12 +1437,14 @@ function renderSources() {
     row(`${name(tabId)}<small>Attachment interrupted</small>`, interval(from, to))));
   const reasons = { gap: 'Recorder buffer gap', frozen: 'Frozen by browser', discarded: 'Discarded by browser', covered: COVERED_LABEL };
   for (const t of m.tabs) for (const span of t.life) {
-    if (reasons[span.kind]) gaps.push(row(`${name(t.tabId)}<small>${t.kind === 'screen' && span.kind === 'gap' ? 'Window minimized' : reasons[span.kind]}</small>`, interval(span.t0, span.t1)));
+    const windowGap = span.reason === 'identity' ? 'Waiting for window confirmation' : 'Window minimized';
+    if (reasons[span.kind]) gaps.push(row(`${name(t.tabId)}<small>${t.kind === 'screen' && span.kind === 'gap' ? windowGap : reasons[span.kind]}</small>`, interval(span.t0, span.t1)));
   }
   const counts = [['Could not start or resume capture', a.uncaptured], ['Frozen before capture', a.frozen],
     ['Discarded before capture', a.discarded], ['Excluded sites', a.excluded], ['Not web pages', a.unsupported],
     ['Closed before recording could start', a.closedEarly], ['Recording stopped before the tab was recorded', a.stoppedEarly], ['No replay captured', a.empty]];
   const starter = m.session.startedBy;
+  const aside = studioAsideNotice(m.session.asideReport);
   const capture = modelWindowReceipt(m);
   const frames = l => `${l.frames} saved frame${l.frames === 1 ? '' : 's'}${l.lastFrameAt ? ` · last at ${fmtTimecode(l.lastFrameAt - origin)}` : ''}${l.gaps ? ` · gaps: ${l.gaps}` : ''}`;
   $('#sourcesBody').innerHTML = `<p>${starter ? `Started by agent${starter.agent ? ` · ${textHtml(starter.agent)}` : ''}` : 'Recording starter not identified'}</p>
@@ -1389,8 +1452,11 @@ function renderSources() {
       ${starter.screen === 'window' ? row('Browser window', frames(capture)) : ''}
       ${(capture.appRequests || starter.screen === 'app') && !capture.apps.length ? row('App window', 'No frames saved') : ''}
       ${capture.apps.map((l, i) => row(`App window ${i + 1}`, frames(l))).join('')}</ul></section>` : ''}
+    ${aside ? `<section><h3>Aside task</h3><p>${textHtml(aside)}</p></section>` : ''}
     <section><h3>Recorded gaps</h3>${gaps.length ? `<p>Activity may be missing during these intervals.</p><ul>${gaps.join('')}</ul>` :
       (capture && capture.coverage !== 'recorded' ? '<p>Missing footage may have no recorded interval.</p>' : '<p>No gap interval reported. Older recordings may not track interruptions.</p>')}</section>
+    ${m.tabs.some(t => t.video) ? `<section><h3>Tab pictures</h3><p>At every other time a tab shows its rebuilt page. With blur on, all of it does.</p><ul>${m.tabs.filter(t => t.video).flatMap(t =>
+      t.video.parts.map(p => row(`${name(t.tabId)}<small>${esc(partLabel(p))}</small>`, interval(p.from, p.to)))).join('')}</ul></section>` : ''}
     <section><h3>Replay captured · ${a.captured} of ${a.registered} tabs</h3><ul>
     ${m.tabs.map(t => row(name(t.tabId), t.kind === 'screen' && !t.screen.frames ? 'No frames saved' : t.idle ? 'No interaction observed' : 'Replay available')).join('')}
     ${(m.uncaptured || []).filter(u => u.reason).map(u => `<li data-uncaptured="${u.reason}"><span>${textHtml(u.name)}<small>${textHtml(u.label)}</small></span><b>Not captured</b></li>`).join('')}
@@ -1453,7 +1519,7 @@ new ResizeObserver(() => paintLogWindow()).observe(logEl);
 function stepHtml(s) {
   const p = stepParts(s);
   if (p.target) return `<span class="v">${textHtml(p.verb)}</span> <b>${textHtml(p.target)}</b>${p.rest ? ' <span class="v">' + textHtml(p.rest) + '</span>' : ''}`;
-  return textHtml(stepText(s));
+  return textHtml(stepText(studioWords(s, state.blurOn)));
 }
 
 function buildLog() {
@@ -1576,6 +1642,7 @@ $('#gTab').onclick = () => { state.group = 'tab'; $('#gTab').setAttribute('aria-
 $('#play').onclick = () => setPlaying(!state.playing);
 $('#mDirector').onclick = () => setMode('director');
 $('#mGrid').onclick = () => setMode('grid');
+$('#mTask').onclick = () => setMode('task');
 $('#speed').addEventListener('click', (e) => { const b = e.target.closest('button[data-s]'); if (b) setSpeed(Number(b.dataset.s)); });
 $('#skip').onchange = (e) => { state.skip = e.target.checked; savePrefs({ skip: state.skip }); };
 $('#camera').onchange = (e) => { state.camera = e.target.checked; state.stage.setOptions({ camera: state.camera }); savePrefs({ camera: state.camera, export: { ...state.prefs.export, camera: state.camera } }); syncStyle(); exportPane?.refresh(); };
@@ -1660,7 +1727,21 @@ $('#copySop').onclick = () => copySop();
 $('#export').onclick = () => openExport();
 $('#blur').onclick = () => setBlur(!state.blurOn);
 $('#cmdkOpen').onclick = () => commandMenu.open();
-setupBlurPopover();
+let savingBlur = Promise.resolve();
+const onDetect = blurPanel(state, {
+  change: applyPageBlur,
+  privateView(on) {
+    state.privateView = on;
+    if (editableBlur(state.model.session)) applyPageBlur(recordingBlur(state.settings, state.model.session));
+    else savePrefs({ privateView: on });
+    syncPrivate();
+  },
+  pick() { setBlurPick(true); },
+  saveItems(items) {
+    state.model.session.pageDetections = items;
+    if (isExt && state.sessionId) chrome.runtime.sendMessage({ cmd: 'session.pageDetections', id: state.sessionId, items }).catch(() => {});
+  },
+});
 
 function stepJump(dir) {
   const steps = state.model.steps.filter((s) => !isMinorStep(s));
@@ -1683,11 +1764,16 @@ nameEl.addEventListener('change', async () => {
   if (before) undoable({ label: 'Rename', undo: () => renameTo(before), redo: () => renameTo(name) }, 'Renamed');
   else toast('Renamed');
 });
+let savingName = Promise.resolve();
 async function renameTo(name) {
   try {
-    await chrome.runtime.sendMessage({ cmd: 'session.rename', id: state.sessionId, name });
+    const saved = chrome.runtime.sendMessage({ cmd: 'session.rename', id: state.sessionId, name });
+    savingName = saved.catch(() => {});
+    const row = await saved;
+    if (!row || row.error) throw new Error('The name could not be saved.');
     if (state.disposed) return false;
     state.model.session.name = name;
+    takeRevision(state.model.session, row);
     document.title = name + ' · Offview';
     if (document.activeElement !== nameEl) nameEl.value = name;
     return true;
@@ -1706,8 +1792,9 @@ const ACTIONS = {
   back1: () => seek(state.T - 1000), forward1: () => seek(state.T + 1000),
   prevStep: () => stepJump(-1), nextStep: () => stepJump(1),
   start: () => seek(state.model.start), end: () => seek(state.model.end),
-  director: () => setMode('director'), grid: () => setMode('grid'),
-  unpin: () => { state.pinned = null; state.stage.setPinned(null); },
+  director: () => setMode('director'), grid: () => setMode('grid'), task: () => setMode('task'),
+  unpin: () => { state.pinned = null; state.stage.setPinned(null); state.stage.setBeside(false); },
+  chatBeside: () => { if (state.stage.talk) { setMode('director'); chatBeside(); } },
   in: () => { const s = state.sel || { to: state.model.end }; state.tl.setSelection({ from: state.T, to: Math.max(state.T + 300, s.to) }); },
   out: () => { const s = state.sel || { from: state.model.start }; state.tl.setSelection({ from: Math.min(s.from, state.T - 300), to: state.T }); },
   escape: () => {
@@ -1791,6 +1878,7 @@ function viewerCommands() {
     { group: 'Privacy', label: 'Blur options', ic: 'shield', words: ['private', 'sites'], enabled: has && !!$('#blurPop'), run: () => $('#blurPop').showPopover() },
     { group: 'View', label: 'Director', ic: 'clapperboard', keys: ['D'], enabled: has, run: ACTIONS.director },
     { group: 'View', label: 'Grid', ic: 'layout-grid', keys: ['G'], enabled: has, run: ACTIONS.grid },
+    { group: 'View', label: 'Task view', ic: 'panel-left', words: ['agents', 'subagents', 'conversation', 'chat'], enabled: has, run: ACTIONS.task },
     { group: 'View', label: 'Landscape video (16:9)', ic: 'monitor', words: ['aspect', 'shape', 'wide'], enabled: has && state.prefs.export?.format === '9x16', run: () => setAspect('16x9') },
     { group: 'View', label: 'Vertical video (9:16)', ic: 'smartphone', words: ['aspect', 'shape', 'portrait', 'shorts', 'reels'], enabled: has && state.prefs.export?.format !== '9x16', run: () => setAspect('9x16') },
     { group: 'View', label: state.layout?.frame ? 'Hide the export frame (bigger page)' : 'Show the export frame', ic: 'maximize', words: ['frame', 'preview', 'canvas', 'wysiwyg', 'what you see'], enabled: has, run: () => setFrameShown(!state.layout.frame) },
@@ -1919,6 +2007,20 @@ for (const input of document.querySelectorAll('#insStyle input[data-opt]')) inpu
   exportPane?.refresh();
 };
 
+// Said once on opening, so before anything can be exported or shared from here.
+function sayUnfinished() {
+  state.unfinished = false;
+  const d = document.createElement('dialog');
+  d.id = 'unfinished'; d.className = 'dlg'; d.setAttribute('aria-labelledby', 'unfinishedTitle'); d.setAttribute('aria-describedby', 'unfinishedText');
+  d.innerHTML = `<div class="dlg-head"><h2 id="unfinishedTitle">Read this before you share</h2></div>
+    <div class="dlg-body"><p id="unfinishedText">${esc(UNFINISHED)} Check its pages and messages before you export or share it.</p></div>
+    <div class="dlg-foot"><button type="button" class="btn btn-ink" autofocus>Continue</button></div>`;
+  d.querySelector('button').onclick = () => d.close();
+  d.addEventListener('close', () => d.remove());
+  document.body.appendChild(d);
+  d.showModal();
+}
+
 function openCheatsheet() {
   let d = $('#cheat');
   if (!d) {
@@ -1948,53 +2050,78 @@ function attachBlur(tab, r) {
     if (!doc || !doc.documentElement) { if (n < 40) setTimeout(() => tryAttach(n + 1), 50); return; }
     try {
       const nodes = () => (state.model.session.blurNodes || []).filter((b) => b.tabId === tab.tabId).map((b) => r.getMirror().getNode(b.nodeId)).filter(Boolean);
-      const b = state.blurMod.createBlur(doc, { opts: pageBlurOpts(), knownNames: state.knownNames, selfTerms: state.selfTerms, blurNodes: nodes, onAccount: refreshAccount, full: state.privateView && isPrivateUrl(urlAt(tab, state.T)) });
-      b.setEnabled(state.blurOn);
+      const b = state.blurMod.createBlur(doc, { opts: pageBlurOpts(), knownNames: state.knownNames, selfTerms: state.selfTerms, blurNodes: nodes,
+        onDetect, mediaId: el => mediaKey(state.model.tabs.find(t => t.tabId === tab.tabId) || tab, state.T, r.getMirror().getId(el)), onAccount: refreshAccount, full: state.privateView && isPrivateUrl(urlAt(tab, state.T)) });
+      r.on('event-cast', e => {
+        if (e.type === 3 && e.data?.source === 5) b.field(r.getMirror().getNode(e.data.id));
+      });
+      b.setEnabled(state.blurOn || byHand().any);
       state.blurs.set(tab.tabId, b);
     } catch (e) { console.warn('blur attach failed', e); }
   };
   tryAttach();
 }
 
+function applyPageBlur(pageBlur) {
+  const session = state.model.session;
+  session.pageBlur = { ...pageBlur, chosen: true, privateView: state.privateView };
+  optsCache = null;
+  showBlur(pageBlur.enabled);
+  saveBlurEdit({ cmd: 'session.pageBlur', pageBlur: session.pageBlur });
+}
+
+// Studio's own edit gives the recording a new revision. It stands for what Studio shows only when nothing else changed
+// in between; otherwise Export reads the recording again.
+function takeRevision(session, { sourceRevision, priorRevision }) {
+  if (sourceRevision && session.sourceRevision === priorRevision) session.sourceRevision = sourceRevision;
+}
+
+function saveBlurEdit(patch) {
+  if (!isExt || !state.sessionId) { if (exportPane) closeInspector(); return; }
+  inBlurOrder(() => sendBlurEdit(patch));
+}
+// One blur edit after the other, each from what the one before left. Export waits for them (openExport).
+function inBlurOrder(edit) {
+  if (exportPane) closeInspector();
+  savingBlur = savingBlur.catch(() => {}).then(edit);
+  savingBlur.catch(() => toast('Blur changes could not be saved. Try again before exporting.', 'triangle-alert'));
+  return savingBlur.catch(() => {});
+}
+// -> why the worker refused it, null once it is saved
+async function sendBlurEdit(patch) {
+  if (!isExt || !state.sessionId) return null;
+  const session = state.model.session, reply = await chrome.runtime.sendMessage({ ...patch, id: state.sessionId });
+  if (reply?.refused) return reply.refused;
+  if (!reply || reply.error || reply.saved === false) throw new Error('Blur changes could not be saved.');
+  takeRevision(session, reply);
+  return null;
+}
+const NOT_HIDDEN = {
+  size: 'This place holds too much text to hide at once. Hide smaller parts of it.',
+  room: 'This recording has no room left to hide more. Leave the tab out of the export instead.',
+  live: 'This recording is still running. Stop it first, then hide this place.',
+};
+
 function setBlur(on) {
+  const session = state.model?.session;
+  if (editableBlur(session)) applyPageBlur({ ...recordingBlur(state.settings, session), enabled: on });
+  else { if (exportPane) closeInspector(); showBlur(on); }
+  toast(on ? 'Blur on.' : editableBlur(session) ? 'Blur off in Studio and your exports.' : 'Blur off.', on ? 'eye-off' : 'eye');
+}
+
+function showBlur(on) {
   state.blurOn = on;
-  for (const b of state.blurs.values()) b.setEnabled(on);
+  const opts = pageBlurOpts(), any = on || byHand().any;
+  for (const b of [...state.blurs.values(), pv.blur]) { b?.setOptions(opts); b?.setEnabled(any); }
   renderBlurButton();
   refreshText();
   if (state.stage) for (const t of state.stage.tiles.values()) if (t.ovl) t.ovl.bubbleKey = '';
-  toast(on ? 'Blur on. Sensitive details are hidden on replay.' : 'Revealed. Exports stay blurred unless you opt out.', on ? 'eye-off' : 'eye');
 }
 
 function renderBlurButton() {
   const b = $('#blur');
   b.setAttribute('aria-pressed', String(state.blurOn));
-  b.innerHTML = state.blurOn ? icon('eye-off', 16) + '<span class="lbl">Blur on</span>' : icon('eye', 16) + '<span class="lbl">Revealed</span>';
-}
-
-// Blur options: per-site full blur in the viewer, and plainly what the detectors do not catch.
-function setupBlurPopover() {
-  const btn = $('#blurMenu'), pop = $('#blurPop');
-  if (!btn || !pop) return;
-  btn.innerHTML = icon('chevron-down', 16);
-  pop.innerHTML = `<h3>Blur on replay</h3>
-    <p>Locally recorded pages blur recognized names, company names, emails and currency amounts according to Settings. Phone numbers, addresses and IDs can be visible. Imports use stricter rules. Password fields stay hidden.</p>
-    <label class="opt"><span class="txt"><b>Blur all text on private sites</b><span>Apply full blur to suggested sites in Studio and its local recording videos. Sites you add in Settings stay fully blurred in exports.</span></span>
-      <span class="switch"><input type="checkbox" id="privateView"><span class="track"></span></span></label>
-    <p class="pop-miss"><b>Not caught:</b> names in plain text that the page does not mark up, handles that differ from your email address,
-    text inside images, video and canvas, and a typed value that a page shows in another form (for example re-spelled or split differently).
-    Add words that must always be hidden in <a href="settings.html#privacy">Settings › Privacy</a>, or press X and click an element.</p>`;
-  const sw = pop.querySelector('#privateView');
-  sw.checked = state.privateView;
-  sw.onchange = () => { state.privateView = sw.checked; savePrefs({ privateView: state.privateView }); syncPrivate(); };
-  pop.addEventListener('beforetoggle', (e) => {
-    const open = e.newState === 'open';
-    btn.setAttribute('aria-expanded', String(open));
-    if (open) {
-      sw.checked = state.privateView;
-      const r = btn.getBoundingClientRect();
-      Object.assign(pop.style, { left: Math.max(8, Math.min(innerWidth - 348, r.right - 340)) + 'px', top: (r.bottom + 8) + 'px' });
-    }
-  });
+  b.innerHTML = state.blurOn ? icon('eye-off', 16) + '<span class="lbl">Blur on</span>' : icon('eye', 16) + '<span class="lbl">Blur off</span>';
 }
 
 let pickToast = null;
@@ -2058,11 +2185,7 @@ function saveScreenBoxes(all) {
   s.screenBlur = all;
   for (const t of state.stage.tiles.values()) if (t.r && t.r.isScreen) t.r.redraw();
   if (pv.replayer && pv.replayer.isScreen) pv.replayer.redraw();
-  if (isExt && state.sessionId) {
-    chrome.runtime.sendMessage({ cmd: 'session.screenBlur', id: state.sessionId, boxes: all })
-      .then((r) => { if (!r || r.error) toast('Blur boxes could not be saved', 'triangle-alert'); })
-      .catch(() => toast('Blur boxes could not be saved', 'triangle-alert'));
-  }
+  saveBlurEdit({ cmd: 'session.screenBlur', boxes: all });
   return true;
 }
 
@@ -2082,22 +2205,25 @@ async function onStageClickForBlur(e) {
   const nodeId = tile.r.getMirror().getId(el);
   const text = (el.textContent || el.getAttribute('alt') || '').trim().slice(0, 80);
   const tabId = tile.tab.tabId;
-  const node = { tabId, nodeId, text };
-  const setNode = (on, target = state.stage?.tileFor(tabId)?.r?.getMirror().getNode(nodeId)) => {
-    const list = state.model.session.blurNodes || [];
-    state.model.session.blurNodes = on ? (list.includes(node) ? list : list.concat([node])) : list.filter((x) => x !== node);
-    const blur = state.blurs.get(tabId);
+  const node = { tabId, nodeId, text, words: hiddenWords(textsOf(el)) };
+  // Saved first, covered then: a place that was refused looks as it did, and nothing of it is kept.
+  const setNode = (on) => inBlurOrder(async () => {
+    const { session } = state.model, before = session.blurNodes || [], same = (x) => JSON.stringify(x) === JSON.stringify(node);
+    if (on && before.some(same)) return false; // hidden already
+    const list = on ? before.concat([node]) : before.filter((x) => !same(x));
+    // whether the recording has stopped by now only the worker knows
+    const refused = hideRefusal(session, { ...session, endedAt: session.endedAt ?? 0, blurNodes: list }) || await sendBlurEdit({ cmd: 'session.blurNodes', blurNodes: list });
+    if (state.disposed) return false;
+    if (refused) { toast(NOT_HIDDEN[refused], 'triangle-alert'); return false; }
+    session.blurNodes = list;
+    const target = state.stage?.tileFor(tabId)?.r?.getMirror().getNode(nodeId), blur = state.blurs.get(tabId);
     if (target && blur) on ? blur.blurElement?.(target) : blur.unblurElement?.(target);
     const opts = pageBlurOpts();
-    for (const b of [...state.blurs.values(), pv.blur]) b?.setOptions(opts);
-    saveBlurNodes();
+    for (const b of [...state.blurs.values(), pv.blur]) { b?.setOptions(opts); b?.setEnabled(state.blurOn || byHand().any); }
     refreshText();
-  };
-  setNode(true, el);
-  undoable({ label: 'Blur element', standalone: true, undo: () => setNode(false), redo: () => setNode(true) }, 'Blurred for this session', 'eye-off');
-}
-function saveBlurNodes() {
-  if (isExt && state.sessionId) chrome.runtime.sendMessage({ cmd: 'session.blurNodes', id: state.sessionId, blurNodes: state.model.session.blurNodes }).catch(() => {});
+    return true;
+  });
+  if (await setNode(true)) undoable({ label: 'Blur element', standalone: true, undo: () => setNode(false), redo: () => setNode(true) }, 'Blurred for this session', 'eye-off');
 }
 
 // ---------- hover preview ----------
@@ -2144,16 +2270,18 @@ function renderPreview(tab, t, scr) {
     } else {
       // the same replayer as the stage's: with offline replay on, the page's links, hints and frames that would reach
       // a recorded site are taken out of the events first
-      pv.replayer = defaultCreateReplayer(tab, root, { speed: 1, offline: isReplayOffline(state.settings), replayCanvas: !!state.model?.session?.settings?.recordCanvas });
+      pv.replayer = defaultCreateReplayer(tab, root, { speed: 1, offline: isReplayOffline(state.settings),
+        originalFields: !!state.model?.session?.originalFields, replayCanvas: !!state.model?.session?.settings?.recordCanvas });
     }
     pv.tabId = tab.tabId;
     pv.root = root;
     pv.fresh = true;
-    if (state.blurMod && state.blurOn && tab.kind !== 'screen') pv.blurTimer = setTimeout(() => {
+    if (state.blurMod && (state.blurOn || byHand().any) && tab.kind !== 'screen') pv.blurTimer = setTimeout(() => {
       try {
         const d = pv.replayer.iframe.contentDocument;
         const nodes = () => (state.model.session.blurNodes || []).filter(b => b.tabId === tab.tabId).map(b => pv.replayer.getMirror().getNode(b.nodeId)).filter(Boolean);
-        pv.blur = state.blurMod.createBlur(d, { opts: pageBlurOpts(), knownNames: state.knownNames, selfTerms: state.selfTerms, blurNodes: nodes, onAccount: refreshAccount, full: state.privateView && isPrivateUrl(urlAt(tab, t)) });
+        pv.blur = state.blurMod.createBlur(d, { opts: pageBlurOpts(), knownNames: state.knownNames, selfTerms: state.selfTerms, blurNodes: nodes,
+          mediaId: el => mediaKey(tab, t, pv.replayer.getMirror().getId(el)), onAccount: refreshAccount, full: state.privateView && isPrivateUrl(urlAt(tab, t)) });
         pv.blur.setEnabled(true);
       } catch (e) { /* */ }
     }, 60);
@@ -2224,17 +2352,27 @@ addEventListener('pagehide', (e) => { if (!e.persisted) teardown(); });
 async function copySop() {
   if (!state.model) return;
   if (document.body.classList.contains('loading-tabs')) { toast('Still loading the other tabs…', 'triangle-alert'); return; }
-  // Copy SOP is an export: steps on private sites say only what kind of action happened (REVIEW 8.9). Its term set is
+  // Copy SOP is an export: steps on private sites say only what kind of action happened. Its term set is
   // the agent's too (core/names.js): names learned over the whole recording plus what this view has learned.
   // The Library card and the control panel's recent list use the same path (core/studio-sop.js).
   let md, steps, failedLeftOut;
-  try { ({ md, steps, failedLeftOut } = await studioSopMarkdown(state, blurOpts(), { isPrivate: isPrivateUrl, D: globalThis.ABX?.detect, range: state.sel })); }
+  try { ({ md, steps, failedLeftOut } = await studioSopMarkdown(state, blurOpts(), { covered: state.blurOn, D: globalThis.ABX?.detect, range: state.sel,
+    isPrivate: state.blurOn || state.privateView ? isPrivateUrl : url => !!P?.privateFor(url, { ...state.settings, privateSuggested: false }) })); }
   catch (e) { toast(e.message, 'triangle-alert'); return; }
   if (state.disposed) return;
   try { await navigator.clipboard.writeText(md); toast(`SOP copied · ${steps} steps${failedLeftOut ? ' · pages that failed to load left out' : ''}`, 'copy'); }
   catch (e) { toast('Clipboard is blocked here. Use Export > SOP.', 'triangle-alert'); }
 }
 
+// Another page or an agent changed the recording since it was read here (its name, its blur, a message, a trim).
+async function changedElsewhere() {
+  if (!isExt || !state.sessionId || !state.db) return false;
+  const known = state.model.session?.sourceRevision;
+  const { get } = await import('./db.js');
+  const row = await get(state.db, 'sessions', state.sessionId);
+  // read before it was finished: it has its first revision now, or was edited after that
+  return !!row?.sourceRevision && row.sourceRevision !== known && !!(known || row.priorRevision);
+}
 async function openExport(agentVideo, { oneClick = false, range } = {}) {
   if (!state.model || state.exporting || state.preparingExport) return;
   if (!agentVideo && !oneClick && exportPane) { if (!panesOpen()) { panesForExport = true; setPanesOpen(true); } showInspectorTab('export'); if (range) exportPane?.refresh({ range }); return; }
@@ -2243,7 +2381,19 @@ async function openExport(agentVideo, { oneClick = false, range } = {}) {
   if (document.body.classList.contains('loading-tabs')) { toast('Still loading the other tabs…', 'triangle-alert'); return; }
   setPlaying(false);
   state.preparingExport = true;
+  let waiting;
   try {
+    if (!agentVideo) {
+      await savingName;
+      await savingBlur;
+      if (!state.replay && oneClick !== 'clean' && await changedElsewhere()) {
+        const u = new URL(location.href);
+        u.searchParams.set('export', oneClick ? 'video' : 'open');
+        history.replaceState({ ...history.state, studioChanged: true }, '', u);
+        location.reload();
+        return;
+      }
+    }
     const h = { textHtml, blurOpts, savePrefs, toast, setPlaying, Stage, diag: diagLog.log, flushDiag: diagLog.flush };
     if (agentVideo) {
       const settings = P.withDefaults((await chrome.storage.local.get(P.SETTINGS_KEY))[P.SETTINGS_KEY]);
@@ -2286,7 +2436,7 @@ async function openExport(agentVideo, { oneClick = false, range } = {}) {
           store.loadReplaySteps(state.db, state.sessionId),
           screenDB().then(db => getLanes(db, state.sessionId)),
         ]);
-        model = buildReplayOverview(index, tabs, steps, { screens });
+        model = buildReplayOverview(index, tabs, steps, { screens, hold: true });
         const typed = await sessionTyped(model);
         if (model.session.typed?.h?.length && !typed) throw new Error('The typed-text privacy key is unavailable.');
         self = new Set([...state.selfTerms, ...sessionSelfTerms(model)]);
@@ -2297,7 +2447,7 @@ async function openExport(agentVideo, { oneClick = false, range } = {}) {
       if (activity?.revision !== session.sourceRevision) {
         const { addVideoChanges, addVideoEventActivity } = await import('./core/export-scenes.js');
         const tabIds = new Set(model.tabs.filter(t => t.kind !== 'screen').map(t => t.tabId));
-        toast('Checking recorded tab activity…');
+        if (!agentVideo) { waiting = mod.preparingBar('Reading the recording…'); waiting.cancel.remove(); }
         let layout = session.chunkLayoutRevision;
         for (let attempt = 0; attempt < 2; attempt++) {
           const buckets = new Map(), changes = new Map(), evidence = new Map();
@@ -2337,7 +2487,8 @@ async function openExport(agentVideo, { oneClick = false, range } = {}) {
       }
       return mod.startAgentVideo(state, h, agentVideo);
     }
-    if (oneClick) mod.startDefaultVideo(state, h);
+    if (oneClick === 'clean') await mod.startOwnerClean(state, h, cleanToken);
+    else if (oneClick) mod.startDefaultVideo(state, h);
     else {
       if (!panesOpen()) { panesForExport = true; setPanesOpen(true); }
       exportPane?.close();
@@ -2351,7 +2502,7 @@ async function openExport(agentVideo, { oneClick = false, range } = {}) {
     if (agentVideo) return { status: agentVideo.signal.aborted ? 'cancelled' : 'failed' };
     if (!state.disposed) toast(e.message || 'The export could not be prepared.', 'triangle-alert');
   }
-  finally { state.preparingExport = false; }
+  finally { state.preparingExport = false; waiting?.root.remove(); }
 }
 
 function matchingAgentRecording(session, revision) {
@@ -2373,13 +2524,13 @@ async function refreshAsideTurn(id) {
   const { get, getAllBySession } = await import('./db.js');
   const session = await get(state.db, 'sessions', id);
   if (!session || session.trim || session.discardedAt || session.chatRev === state.model.session.chatRev) return;
-  const steps = await getAllBySession(state.db, 'steps', id);
+  const steps = (await getAllBySession(state.db, 'steps', id)).map(s => protectedStep(s, true));
   if (state.disposed) return;
   const chat = maskChat(chatOf(steps, null, false, session), session);
   const facts = traceRows(steps, session);
   for (const m of new Set([state.sourceModel, state.stageSource, state.model])) {
     m.session = session;
-    m.chat = chat;
+    m.chat = m.said = chat;
     m.traceRows = facts.traceRows;
     m.end = Math.max(m.end, chat.at(-1)?.ts ?? 0);
   }
@@ -2389,14 +2540,14 @@ async function refreshAsideTurn(id) {
 }
 
 if (isExt) chrome.runtime.onMessage.addListener((msg, sender) => {
-  if (msg?.cmd === 'aside.turn' && sender.id === chrome.runtime.id && sender.url === chrome.runtime.getURL('sw.js')) refreshAsideTurn(msg.id).catch(console.warn);
+  if (msg?.cmd === 'aside.turn' && sender.id === chrome.runtime.id && sender.url === chrome.runtime.getURL(chrome.runtime.getManifest().background.service_worker)) refreshAsideTurn(msg.id).catch(console.warn);
 });
 
 async function runAgentVideo(id, revision, signal, { deferred, onDetailToast, onBackground, surface, onScreen, choices } = {}) {
   await viewerReady;
   signal.throwIfAborted();
   if (videoBusy() || (!deferred && deferredVideo)) return { reason: 'busy' };
-  if (state.sessionId !== id || params.has('demo') || !state.model || state.disposed) return { reason: 'stale' };
+  if (state.sessionId !== id || demo || !state.model || state.disposed) return { reason: 'stale' };
   await finishTabLoad?.();
   signal.throwIfAborted();
   const store = await import('./db.js');
@@ -2408,7 +2559,7 @@ async function runAgentVideo(id, revision, signal, { deferred, onDetailToast, on
 }
 
 if (isExt && window === window.top) chrome.runtime.onConnect.addListener(port => {
-  if (port.name !== VIDEO_PORT || port.sender?.id !== chrome.runtime.id || port.sender?.url !== chrome.runtime.getURL('sw.js')) return;
+  if (port.name !== VIDEO_PORT || port.sender?.id !== chrome.runtime.id || port.sender?.url !== chrome.runtime.getURL(chrome.runtime.getManifest().background.service_worker)) return;
   const ctl = new AbortController();
   port.onDisconnect.addListener(() => ctl.abort());
   port.onMessage.addListener(async function run({ id, revision, allowDefer, onScreen, choices } = {}) {

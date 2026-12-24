@@ -9,14 +9,20 @@ import { installDiag } from './ui/diag-client.js';
 import { applyShortcut } from './ui/shortcut.js';
 import { liveDiskBytes, diskScale } from './core/storage.js';
 import { redactHtml, redactPlain } from './ui/mask.js';
-import { inScope, normalizeScope, scopeLabel } from './core/scope.js';
+import { inScope, normalizeScope, scopeAlso, scopeLabel } from './core/scope.js';
 import { isEligibleTab, isWebTab } from './core/eligible.js';
 import { screenSourceType, sizePerMinute } from './core/screen-lane.js';
 import { renderHealthBlock } from './ui/health-block.js';
 import { exportVideoPath, quickActionsHtml, runCopySop } from './ui/quick-actions.js';
 import { agentRows, renderAgentRows } from './ui/agent-rows.js';
 import { mountSafeNotice } from './ui/safe-notice.js';
+import { RELOAD_TEXT, RELOAD_TITLE, openExtensionsPage, workerMissing } from './ui/worker-missing.js';
+import { mountUpgradeNotice } from './ui/upgrade-notice.js';
+import { mountFilmQuestion } from './ui/film-question.js';
 import { mountShareControl } from './screen/share-control.js';
+import { mountExportJobs } from './ui/export-jobs.js';
+import { recordingTime } from './core/summary.js';
+import { HOST_NAME } from './core/legacy.js';
 
 installDiag('popup');
 
@@ -33,6 +39,7 @@ let chosen = new Set();     // Choose tabs selection
 let pickerOpen = false;
 let busy = false;
 let actionError = '';
+let noWorker = false;
 let screens = [];           // screen and app lanes of the current recording (screen.list)
 let health = null;          // the worker's recording health (core/health.js), only while recording
 let agents = null;          // live agent recordings ({ cmd: 'agents.live' }), each with its own health
@@ -100,7 +107,7 @@ function storageFull() {
 }
 function elapsed() {
   const st = stats && stats.state;
-  if (st && st.startedAt) return Date.now() - st.startedAt;
+  if (st?.startedAt) return recordingTime(st, st.recording).durationMs;
   return (stats && stats.durationMs) || 0;
 }
 
@@ -169,6 +176,21 @@ function renderScope() {
   });
   renderPicker();
   renderScreenOpt();
+  renderAlso();
+}
+
+// Besides the tabs chosen above: the Aside task log and Aside window video the person allowed in Settings.
+let also = null;
+async function loadAlso() {
+  const [c, helper] = await Promise.all([send({ cmd: 'agent.consent' }), send({ cmd: 'screen.native' })]);
+  also = scopeAlso(c && !c.error ? c : {}, helper?.available === true);
+  renderAlso();
+}
+function renderAlso() {
+  const p = $('scope-also');
+  const html = also ? '<b>Also recorded, whatever tabs you choose:</b> ' + esc(also) : '';
+  if (p.innerHTML !== html) p.innerHTML = html;
+  p.classList.toggle('hidden', !html);
 }
 
 function screenCost() {
@@ -275,6 +297,14 @@ function renderState() {
 
 function renderError() {
   const err = $('err');
+  if (noWorker) {
+    err.classList.remove('hidden');
+    if (err.dataset.sig === 'no-worker') return;
+    err.dataset.sig = 'no-worker';
+    err.innerHTML = icon('triangle-alert', 16) + '<div><b>' + RELOAD_TITLE + '</b><span>' + RELOAD_TEXT + '</span></div>' +
+      '<button type="button" class="btn btn-sm" id="err-extensions" aria-label="Open Extensions page">Open</button>';
+    return;
+  }
   const msg = actionError || stats?.state?.error;
   const full = !actionError && storageFull();
   const detail = actionError ? '' : full
@@ -291,6 +321,7 @@ function renderError() {
 
 $('err').addEventListener('click', async (e) => {
   if (e.target.closest('#err-link')) { e.preventDefault(); openPage('settings.html#storage'); }
+  if (e.target.closest('#err-extensions')) return void openExtensionsPage();
   const retry = e.target.closest('#err-retry');
   if (retry) {
     retry.disabled = true;
@@ -339,17 +370,17 @@ function renderActions() {
     $('anyway').innerHTML = icon('circle-dot', 16) + 'Record anyway';
     $('anyway').disabled = busy || !scopeRequest();
   } else if (recording()) {
-    btn.className = 'btn btn-lg btn-rec pp-go';
+    btn.className = 'btn btn-lg pp-stop pp-go';
     html = icon('square', 16) + '<span>Stop</span>';
     btn.setAttribute('aria-label', settings.openViewerOnStop ? 'Stop and open the replay' : 'Stop recording');
   } else {
-    btn.className = 'btn btn-lg btn-primary pp-go';
+    btn.className = 'btn btn-lg btn-rec pp-go';
     html = icon('circle-dot', 16) + '<span>Record</span>';
   }
   if (btn.innerHTML !== html) btn.innerHTML = html;
   const hint = $('hint-text');
   let text = '';
-  if (!stats) text = statsReady ? 'Waiting for recording status…' : '';
+  if (!stats) text = noWorker ? '' : statsReady ? 'Waiting for recording status…' : '';
   else if (!recording() && !full && !req) text = settings.recordScope === 'tabs' ? 'Tick at least one tab that can be recorded.' : 'Open a recordable web page or choose another scope.';
   else text = recording() ? 'Stop from anywhere:' : 'Start from anywhere:';
   if (hint.textContent !== text) hint.textContent = text;
@@ -468,7 +499,7 @@ function renderRecent() {
   const html = list.length ? list.map((s) => {
     const name = String(s.name || '').trim();
     const shown = (s.autoName ? name.replace(/\s+·\s+[^·]*\d[^·]*$/, '') : name) || 'Untitled recording';
-    const dur = (s.endedAt || s.startedAt) - s.startedAt;
+    const { durationMs: dur } = recordingTime(s);
     const hosts = s.hosts?.length ? s.hosts : [null];
     const date = fmtDate(s.startedAt);
     const tabs = s.tabCount ? tabWords(s.tabCount) : '';
@@ -480,6 +511,7 @@ function renderRecent() {
       '<span class="qa-status" aria-hidden="true"></span>' +
       icon('chevron-right', 16) + '</button>' + (live ? '' : quickActionsHtml(s, null, { icon, esc, cls: 'pp-quick', compact: true, name: redactPlain(shown, {}) })) + '</li>';
   }).join('') : '<li class="pp-none">No recordings yet. Record, then find them here and in Studio.</li>';
+  $('recent-note').classList.toggle('hidden', live || !list.length);
   const box = $('recent');
   if (box.dataset.sig === html) return;
   box.dataset.sig = html;
@@ -797,10 +829,29 @@ function tick() {
   renderUndo();
 }
 
+function popupProof() {
+  return new Promise(resolve => {
+    const port = chrome.runtime.connectNative(HOST_NAME);
+    const timer = setTimeout(() => { port.disconnect(); resolve(null); }, 4000);
+    port.onDisconnect.addListener(() => {
+      void chrome.runtime.lastError;
+      clearTimeout(timer);
+      resolve(null);
+    });
+    port.onMessage.addListener(m => {
+      if (m.type !== 'window-parent') return;
+      clearTimeout(timer);
+      setTimeout(() => port.disconnect(), 15000);
+      resolve(m.proof);
+    });
+    port.postMessage({ type: 'window-parent' });
+  }).catch(() => null);
+}
+
 async function taskChoices() {
   if (!chrome.extension.getViews({ type: 'popup' }).includes(window)) return;
   const { id: windowId } = await chrome.windows.getCurrent();
-  const send = (action, token) => chrome.runtime.sendMessage({ cmd: 'agent', choice: { action, windowId, token } });
+  const send = (action, token, proof) => chrome.runtime.sendMessage({ cmd: 'agent', choice: { action, windowId, token, proof } });
   const choices = (await send('list'))?.result?.choices;
   if (!choices?.length) return;
   document.body.classList.add('is-choosing');
@@ -814,21 +865,27 @@ async function taskChoices() {
   if (choices.some(c => c.video)) {
     $('choice-note').textContent = 'Match the number shown in Aside. Only tasks waiting in this window appear here. With window video, Offview also films this browser window: everything visible in it, including what you type.';
   }
-  for (const { number, token, video } of choices) {
+  for (const { number, token, video, windowOnly } of choices) {
     const row = document.createElement('li');
     row.className = 'pp-agent-head';
     for (const action of ['record', 'cancel']) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = action === 'record' ? 'btn btn-primary' : 'btn btn-ghost';
+      if (action === 'record') button.disabled = !!$('upgrade-notice');
       button.textContent = action === 'record' ? `Record task ${number}${video ? ' with window video' : ''}` : 'Cancel';
+      if (windowOnly) button.textContent = action === 'record' ? `Record window for task ${number}` : 'Pages only';
       if (action === 'cancel') button.setAttribute('aria-label', `Cancel task ${number}`);
       button.addEventListener('click', async event => {
         if (!event.isTrusted || !navigator.userActivation.isActive) return;
         for (const b of row.children) b.disabled = true;
-        const response = await send(action, token).catch(() => null);
+        if (video && action === 'record') button.textContent = 'Keep open while checking…';
+        const proof = video && action === 'record' ? await popupProof() : null;
+        const response = (await chrome.windows.getCurrent()).id === windowId && await send(action, token, proof).catch(() => null);
         row.setAttribute('role', 'status');
         row.textContent = !response?.ok ? `Task ${number} unavailable. Check its status in Aside.`
+          : response.result.windowOnly ? response.result.verified ? `Window verified for task ${number}.` : `Task ${number} continues without verified window video.`
+          : response.result.verified === false ? `Recording task ${number}. Window video not verified.`
           : response.result.cancelled ? `Task ${number} cancelled.` : `Recording task ${number}.`;
         fit();
       });
@@ -842,11 +899,17 @@ async function taskChoices() {
 
 async function init() {
   $('brand').innerHTML = BRAND_MARK + '<span>Offview</span>';
+  await mountUpgradeNotice($('upgrade'), { onChange: pending => {
+    for (const button of $('choice-list').querySelectorAll('.btn-primary')) button.disabled = pending;
+    if (document.body.classList.contains('is-ready')) { checkStretch(); fit(); }
+  } });
   if (!await taskChoices().catch(() => false)) await initPanel();
 }
 
 async function initPanel() {
+  mountFilmQuestion($('film'), { onChange: fit }).catch(() => {});
   mountShareControl($('window-recorder'), $('window-recorder-state'), true).then(fit);
+  mountExportJobs($('exports-block'), $('exports'), { max: 2 }).then(fit);
   $('studio').insertAdjacentHTML('afterbegin', icon('library', 16));
   $('go-settings').innerHTML = icon('settings', 16);
   $('go-settings').addEventListener('click', () => openStudio({ page: 'settings' }));
@@ -867,18 +930,34 @@ async function initPanel() {
   const open = new Set(allTabs().map((t) => t.id));
   chosen = new Set([...chosen].filter((id) => open.has(id)));
   if (!savedSelection && eligible(tab)) chosen.add(tab.id);
+  await loadAlso().catch(() => {});
   await refresh(true);
   document.body.classList.add('is-ready');
   checkStretch();
-  setInterval(refresh, 1000);
+  // a round is left out while the one before is still waiting for its answers: a slow worker is not asked faster than
+  // it answers. A round that has no answer after ten seconds no longer holds the next one back.
+  let refreshing = 0;
+  setInterval(() => {
+    if (Date.now() - refreshing < 10000) return;
+    const began = refreshing = Date.now();
+    refresh().catch(() => {}).finally(() => { if (refreshing === began) refreshing = 0; });
+  }, 1000);
   setInterval(tick, 250);
-  setInterval(() => loadWindows().then(() => {
+  setInterval(() => Promise.all([loadWindows(), recording() ? null : loadAlso().catch(() => {})]).then(() => {
     if (!recording()) { renderScope(); renderActions(); fit(); }
   }), 3000);
+  chrome.runtime.onMessage.addListener((m) => { if (m?.screenChanged) void loadAlso().catch(() => {}); });
   chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'session' && changes.abxAgentBridge) void loadAlso().catch(() => {});
     if (area !== 'local' || !changes[P.SETTINGS_KEY]) return;
     settingsChanged(changes[P.SETTINGS_KEY].newValue);
   });
 }
 
 init();
+void workerMissing().then(missing => {
+  if (!missing) return;
+  noWorker = statsReady = true;
+  document.body.classList.add('is-ready');
+  render();
+});

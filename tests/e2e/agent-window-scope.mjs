@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { mediaBrowser, pageUrl } from './agent-media-lib.mjs';
 import { poll } from './agent-video-browser.mjs';
+import { holdIn } from './held-tabs.mjs';
 
 const b = await mediaBrowser({ name: 'agent-window', dumps: [], allowLoopback: true });
 const site = createServer((req, res) => {
@@ -37,8 +38,8 @@ try {
   const existing = await open(task, 'existing');
   await open(task, 'unclaimed');
   const key = { sessionKey: 'existing-page' };
-  const first = await call('start', { ...key, tabIds: [existing.id] });
-  assert.deepEqual(first.result.scope.tabIds, [existing.id]);
+  const first = await call('start', key);
+  await holdIn(b.ctx, key.sessionKey, existing.id);
   const person = await b.ctx.page(base + 'personal-input', { newWindow: true });
   await poll(() => person.evaluate(() => document.hasFocus() && !!document.querySelector('input')), 'foreground input');
   const front = await ctl.evaluate(async () => {
@@ -75,8 +76,8 @@ try {
     const label = key.sessionKey || 'unkeyed';
     const unrelated = await open(front, 'personal-' + label);
     const work = await open(task, 'work-' + label);
-    const added = await call('tabs.add', { ...key, tabIds: [existing.id] });
-    assert.equal(added.result.tabs[0].outcome, 'added');
+    assert.equal((await call('tabs.add', { ...key, tabIds: [existing.id] })).result.tabs[0].outcome, 'not_yours');
+    await holdIn(b.ctx, key.sessionKey, existing.id);
     await checkFocus();
     await change(unrelated, 'personal-update');
     await change(work, 'new-task-update');

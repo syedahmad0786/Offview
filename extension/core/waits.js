@@ -1,4 +1,4 @@
-// The walkthrough's one rule for waiting time (regression; first written for Studio's export in Offview#40), shared
+// The walkthrough's one rule for waiting time (first written for Studio's export), shared
 // by Studio's scene plan (core/export-scenes.js) and the director (core/story.js). Pure.
 //   A wait where a page in the video changes (a page loading, a list filling) is kept and plays fast-forward: about
 //   8x, at least 2 s and at most 6 s of video.
@@ -35,4 +35,40 @@ export function changeIn(times) {
     while (lo < hi) { const k = (lo + hi) >> 1; if (times[k] <= from) lo = k + 1; else hi = k; }
     return lo < times.length && times[lo] < to;
   };
+}
+
+// The parts of one wait in which pages change. spans: [{ lane, from, to }], what each change needs on its own lane.
+// Changes no more than join ms apart are one part whichever tabs they come from: tabs that change at the same time
+// neither cut each other into slivers nor take turns on screen. A part is shown on one lane: the one that changes for
+// most of it, the wait's own lane first when equal. fits(lane, from, to): whether a lane may be shown for that time; a
+// part never grows past what one of its lanes may show. -> [{ lane, from, to, changed: [lanes] }] in time order.
+export function changeParts(spans, { lane, join, minMs = 0, fits = () => true }) {
+  const first = (a, b) => Number(b === lane) - Number(a === lane) || a - b;
+  const shownOn = (list, from, to) => {
+    const ms = new Map(), end = new Map();
+    for (const s of list) {
+      ms.set(s.lane, (ms.get(s.lane) || 0) + Math.max(0, s.to - Math.max(s.from, end.get(s.lane) ?? -Infinity)));
+      end.set(s.lane, Math.max(s.to, end.get(s.lane) ?? -Infinity));
+    }
+    return [...ms.keys()].sort((a, b) => ms.get(b) - ms.get(a) || first(a, b)).find((l) => fits(l, from, to));
+  };
+  const parts = [];
+  for (const span of [...spans].sort((a, b) => a.from - b.from || first(a.lane, b.lane))) {
+    const last = parts.at(-1);
+    if (last && span.from - last.to <= join) {
+      const list = [...last.list, span], to = Math.max(last.to, span.to), on = shownOn(list, last.from, to);
+      if (on != null) { Object.assign(last, { list, to, lane: on }); continue; }
+    }
+    const from = last ? Math.max(span.from, last.to) : span.from;
+    if (span.to > from) parts.push({ lane: span.lane, from, to: span.to, list: [span] });
+  }
+  return parts.filter((p) => p.to - p.from >= minMs).map(({ list, ...p }) => ({ ...p, changed: [...new Set(list.map((s) => s.lane))].sort((a, b) => a - b) }));
+}
+
+// The stretches of a clip in which its page had not failed to load. A sliver is not shown.
+const FAILED_PART_MS = 500;
+export function withoutFailed(clip, failed = []) {
+  let parts = [clip];
+  for (const x of failed) parts = parts.flatMap((p) => (x.to <= p.from || x.from >= p.to ? [p] : [{ ...p, to: x.from }, { ...p, from: x.to }].filter((q) => q.to - q.from >= FAILED_PART_MS)));
+  return parts;
 }

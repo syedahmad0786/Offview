@@ -4,14 +4,13 @@
 // Minified identifiers inside the vendored libraries (e.g. __rrweb_original__) are fine.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { sourceFiles } from './source-files.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard'], { cwd: root, encoding: 'utf8' })
-  .split('\n').filter(Boolean).filter((f) => fs.existsSync(path.join(root, f)));
+const files = sourceFiles(root, true).filter(f => fs.existsSync(path.join(root, f)));
 const WORD = /rrweb/i;
 const TEXT = /\.(js|mjs|cjs|json|html|css|md|txt|svg|yml|yaml)$/i;
 
@@ -119,6 +118,9 @@ test('extension code references no remote URLs', () => {
       if (!/https?:\/\//.test(line)) return;
       if (allowed.some((re) => re.test(line))) return;
       if ((documented.get(f) || []).includes(line.trim())) { used.push(f); return; }
+      // The welcome sample is a recording of made-up pages: its addresses are data, not code, and every one must be on
+      // a reserved .test host, which no network can reach.
+      if (f === 'extension/samples/task-sample.json' && [...line.matchAll(/https?:\/\/([^/"\\\s:]+)/g)].every((m) => /\.test$/.test(m[1]))) return;
       hits.push(`${f}:${i + 1}`);
     });
   }

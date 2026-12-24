@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { mediaBrowser } from './agent-media-lib.mjs';
+import { mediaBrowser, unclaimedTab } from './agent-media-lib.mjs';
 import { poll } from './agent-video-browser.mjs';
+import { cliHeld } from './held-tabs.mjs';
 
 if (process.platform === 'win32') process.exit(0);
 const server = http.createServer((req, res) => {
@@ -25,8 +26,8 @@ const call = (...args) => b.cli('--session-key', 'parcel-routing', ...args);
 try {
   const page = await b.ctx.page(`http://parcels.test:${server.address().port}/orders`);
   await poll(() => page.evaluate(() => !!document.querySelector('button')), 'order form');
-  const { tabId } = (await call('tabs')).tabs.find(t => t.title === 'Parcel routing');
-  const start = await call('start', '--tabs', String(tabId));
+  const tabId = await unclaimedTab(b.settings, page, 'Parcel routing', call);
+  const start = await cliHeld(b, 'parcel-routing', call, tabId);
   assert.equal(start.tabs[0].outcome, 'added');
   await call('say', 'Which branch handles this order?', '--role', 'person', '--kind', 'instruction');
   await wait(900);

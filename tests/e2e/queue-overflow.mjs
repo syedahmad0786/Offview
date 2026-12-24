@@ -18,7 +18,7 @@ const instrumented = source
       skipped = true;
       return false;
     }`)
-  .replace('queue.addStep(Object.assign({ ts: lastStepAt }, s));', `$&
+  .replace('queue.addStep(Object.assign({ ts: lastStepAt }, s, actingFrame > 0 && { frame: actingFrame }));', `$&
     if (s.kind === 'click' && location.pathname !== '/healthy') {
       for (let i = 0; i < 4; i++) {
         queue.push({ type: 5, timestamp: lastStepAt, data: { tag: 'test', payload: 'x'.repeat(9000) } });

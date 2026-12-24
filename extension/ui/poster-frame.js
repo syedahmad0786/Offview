@@ -6,6 +6,9 @@
 // policy, the replay library and the replayed documents out of the Library page and is thrown away when idle.
 // Nothing is stored: each picture goes back to the Library as JPEG bytes and lives in its memory only.
 import '../shared/privacy.js';
+import '../shared/words.js';
+import '../shared/given-names.js';
+import '../shared/place-names.js';
 import '../shared/detect.js';
 import { openDB, get, getAllBySession, loadReplayIndex, loadReplayWindow } from '../db.js';
 import { buildReplayOverview } from '../core/session.js';

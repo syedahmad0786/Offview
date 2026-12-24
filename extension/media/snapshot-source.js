@@ -1,4 +1,4 @@
-// Frame source v2 for agent media (regression on the regression seam): the real page layout instead of text rows.
+// Frame source v2 for agent media: the real page layout instead of text rows.
 // The recorded lane is replayed in a hidden, offline frame of the media page with the same replayer and mask rules
 // Studio uses, scanned by the Studio privacy scanner (stage/blur.js), serialised by core/dom-snapshot.js into one
 // self-contained SVG (bars where text was marked, no URL that loads, no script), decoded in the background
@@ -6,16 +6,19 @@
 // document and in the inactive-tab fallback alike.
 //
 // Stricter than a person's export, as the text-row source was: names are always scanned, typed-text matching is
-// strict, URLs in page text are barred, inline raster images are left out, and a site the person keeps private is not
-// replayed at all. Prices and amounts follow the person's setting, as the agent's step text and video do.
+// strict, URLs in page text are barred, inline raster images are left out while blur is on, and a site the person keeps private is not
+// replayed at all. Companies are always scanned; prices and amounts follow the recording's blur choice from Studio
+// (core/studio-page.js agentAmounts), as the agent's step text and video do.
 // A frame that cannot be staged, scanned, serialised, decoded or verified is reported as omitted, never shown.
 import '../shared/privacy.js';
 import '../shared/detect.js';
 import { createSnapshotter, inlineFontFaces, SnapshotError } from '../core/dom-snapshot.js';
 import { createBlur } from '../stage/blur.js';
 import { defaultCreateReplayer } from '../stage/stage.js';
+import { picturesIn } from '../stage/replay-scroll.js';
+import { recordedCanvasPng } from '../stage/replay-canvas.js';
 import { applyReplayPolicy } from '../stage/replay-policy.js';
-import { EV, MI, SRC, buildReplayStage, upperBound, urlAt } from '../core/session.js';
+import { EV, MI, SRC, buildReplayStage, frameScan, hasPlace, upperBound, urlAt } from '../core/session.js';
 import { deadline } from './deadline.js';
 import { omitted } from './omissions.js';
 
@@ -23,14 +26,15 @@ const WINDOW_MS = 120_000;
 const KEEP = 2;            // replayed pages held at once (each is a whole document)
 const MARK = 32, CELL = MARK / 4;
 const SIDE_MAX = 4096;
-const LIMITS = { readMs: 30_000, stageMs: 3000, scanMs: 10_000, decodeMs: 8000, setupMs: 5000 };
+const LIMITS = { readMs: 30_000, stageMs: 3000, scanMs: 10_000, decodeMs: 8000, setupMs: 5000, againMs: 30_000 };
 // Marked elements (avatars, name fields, click-to-blur) get the export's look, not the viewer's softer one.
 const HARD_CSS = '::highlight(abx-blur){color:transparent !important;text-shadow:none !important;background-color:#D8D1C4 !important}\n' +
   '[data-abx-blur="text"],[data-abx-blur="text"] *{color:transparent !important;-webkit-text-fill-color:transparent !important;text-shadow:none !important;background-color:#D8D1C4 !important;border-radius:3px}\n' +
   '[data-abx-blur]:not([data-abx-blur="text"]){filter:blur(18px) !important}';
 const URL_TEXT = /(?:\b[a-z][-a-z0-9+.]*:\/\/|\b(?:mailto|data|javascript|blob|file):|\/\/(?=\w)|\bwww\.)[^\s<>"'`]+|[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)+(?=[:/?#])[^ \t\r\n<>"'`]*/giu;
-// A picture the page carried inside itself (an inline PNG, JPEG, GIF or WebP) is content no detector has read: it
-// is left out of agent pictures, as it was from the text rows. Vector icons and gradients stay.
+// A picture the page carried inside itself, or that was saved with it (a PNG, JPEG, GIF or WebP), is content no detector
+// has read: with blur on it is left out of agent pictures, as it was from the text rows. Vector icons and gradients
+// stay. Without blur the pictures show, as in every other export, except what the person hid by hand.
 const RASTER = /data:image\/(?!svg\+xml)[a-z0-9.+-]+[;,][^"')\s&\\]*/gi;
 const BLANK = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 const PAUSED = /(?:^|\s)rrweb-paused(?=\s|$)/g;
@@ -83,9 +87,15 @@ function sandboxDecoder() {
     // -> { picture, release() }
     async decode(markup, width, height, signal) {
       if (frame && (pictures >= DECODER.pictures || chars >= DECODER.chars)) close();
-      if (!frame) { ready = open(); decoder.opened++; }
-      try { await deadline(ready, signal, LIMITS.setupMs, 'The picture decoder did not start.'); }
-      catch (e) { close(); throw e; }
+      for (let late = 0; ; late++) {
+        if (!frame) { ready = open(); decoder.opened++; }
+        try { await deadline(ready, signal, decoder.opened === 1 ? LIMITS.setupMs : LIMITS.againMs, 'The picture decoder did not start.'); break; }
+        catch (e) {
+          close();
+          // One that is late now and then, on a busy computer, costs no picture. Where none has started yet, this page decodes.
+          if (signal?.aborted || late >= 2 || decoder.opened === 1) throw e;
+        }
+      }
       pictures++; chars += markup.length;
       const id = ++serial;
       const reply = new Promise((resolve) => { pending = resolve; });
@@ -227,13 +237,16 @@ function obscuredCenter(w) {
 
 // model: replay overview; read({ from, to, tabIds }) -> { chunks }; settings, blur: as the text-row source takes them.
 // Throws when this renderer cannot run here at all; the caller then uses the text-row source.
-export async function openSnapshotSource({ model, settings, blur, read, signal }) {
+export async function openSnapshotSource({ model, settings, blur, read, signal, ownerRender = false }) {
   const D = globalThis.ABX?.detect, P = globalThis.ABX?.privacy;
   if (!D?.findAll || !P?.privateFor || typeof globalThis.rrweb?.Replayer !== 'function' || !globalThis.OffscreenCanvas || !document.body) {
     throw new SnapshotError('unavailable');
   }
   const tabs = new Map(model.tabs.filter((t) => t.kind !== 'screen').map((t) => [t.tabId, t]));
   const captureSettings = model.session?.settings || null;
+  const replayCanvas = ownerRender && !!captureSettings?.recordCanvas;
+  // without blur only what the person hid by hand is covered (core/studio-page.js uncovered)
+  const bare = !!blur.pageBlur;
   const terms = new Set(blur.terms || []);
   const maskIds = new Map(), requireExisting = new Map();
   for (const mask of model.session?.blurNodes || []) {
@@ -244,7 +257,7 @@ export async function openSnapshotSource({ model, settings, blur, read, signal }
     else requireExisting.get(mask.tabId).add(mask.nodeId);
   }
   const knownNames = new Set(blur.knownNames || []), selfTerms = new Set(blur.self || []);
-  const scan = { ...blur, terms: [...terms], names: true, amounts: !!blur.amounts, typedStrict: true };
+  const scan = { ...blur, terms: [...terms], names: true, companies: true, amounts: !!blur.amounts, typedStrict: true };
 
   applyReplayPolicy(document);
   const stage = document.createElement('div');
@@ -329,7 +342,7 @@ export async function openSnapshotSource({ model, settings, blur, read, signal }
     resetTrack(w);
     return w;
   }
-  function resetTrack(w) { w.at = 0; w.meta = ''; w.point = null; w.click = null; w.scrolledAt = -Infinity; w.loaded = false; }
+  function resetTrack(w) { w.frames = frameScan(); w.at = 0; w.meta = ''; w.point = null; w.click = null; w.scrolledAt = -Infinity; w.loaded = false; }
 
   // The pointer, the last click, scrolling and the address the page was recorded under, from the events up to t.
   function track(w, t) {
@@ -337,6 +350,7 @@ export async function openSnapshotSource({ model, settings, blur, read, signal }
     w.last = t;
     for (; w.at < w.events.length && w.events[w.at].timestamp <= t; w.at++) {
       const e = w.events[w.at], d = e.data;
+      w.frames.see(e);
       if (e.type === EV.Meta) {
         const url = typeof d?.href === 'string' ? d.href : '';
         if (url !== w.meta) w.loaded = false;
@@ -344,12 +358,12 @@ export async function openSnapshotSource({ model, settings, blur, read, signal }
       } else if (e.type === EV.FullSnapshot) { w.point = w.click = null; w.loaded = true; }
       else if (e.type === EV.Incremental && d) {
         if (d.source === SRC.Scroll) w.scrolledAt = e.timestamp;
-        else if (d.source === SRC.MouseInteraction && finite(d.x) && finite(d.y)) {
-          w.point = { x: d.x, y: d.y };
-          if ([MI.Click, MI.DblClick, MI.TouchEnd].includes(d.type)) w.click = { ...w.point, ts: e.timestamp };
+        else if (d.source === SRC.MouseInteraction && finite(d.x) && finite(d.y) && hasPlace(d)) {
+          w.point = w.frames.of(d.id) ? null : { x: d.x, y: d.y }; // a place inside a frame is not one on the page
+          if (w.point && [MI.Click, MI.DblClick, MI.TouchEnd].includes(d.type)) w.click = { ...w.point, ts: e.timestamp };
         } else if ((d.source === SRC.MouseMove || d.source === SRC.TouchMove) && Array.isArray(d.positions)) {
           const p = d.positions.at(-1);
-          if (finite(p?.x) && finite(p?.y)) w.point = { x: p.x, y: p.y };
+          if (finite(p?.x) && finite(p?.y)) w.point = w.frames.of(p.id) ? null : { x: p.x, y: p.y };
         }
       }
     }
@@ -375,6 +389,7 @@ export async function openSnapshotSource({ model, settings, blur, read, signal }
       k.observer = new MutationObserver(k.consume);
       k.observer.observe(doc, { childList: true, characterData: true, attributes: true, attributeOldValue: true, subtree: true });
       doc.addEventListener('load', () => { k.revision++; }, true);
+      doc.fonts?.addEventListener('loadingdone', () => { k.revision++; });
       try { k.root = w.r.getMirror().getId(doc); } catch { k.root = null; }
     }
     k.consume(k.observer.takeRecords());
@@ -400,12 +415,13 @@ export async function openSnapshotSource({ model, settings, blur, read, signal }
   function privacyFor(b) {
     const check = (text) => {
       const found = b.check(text).map((m) => ({ start: m.start, end: m.end }));
+      if (bare) return found;
       for (const m of D.namesNearEmails ? D.namesNearEmails(text) : []) found.push({ start: m.start, end: m.end });
       for (const m of text.matchAll(URL_TEXT)) found.push({ start: m.index, end: m.index + m[0].length });
       return found;
     };
     return {
-      full: false, ranges: (node) => b.ranges(node), check,
+      full: false, originalFields: bare, ranges: (node) => b.ranges(node), check,
       verify: (node, data) => check(data).map((m) => [m.start, m.end]),
       masked: (el) => el.hasAttribute('data-abx-blur'),
     };
@@ -427,7 +443,7 @@ export async function openSnapshotSource({ model, settings, blur, read, signal }
       w.root = document.createElement('div');
       w.root.style.cssText = 'position:absolute;left:0;top:0';
       stage.appendChild(w.root);
-      w.r = defaultCreateReplayer(w.tab, w.root, { offline: true, speed: 1 });
+      w.r = defaultCreateReplayer(w.tab, w.root, { offline: true, speed: 1, replayCanvas });
       stats.pages++;
     }
     instantScroll(w.r);
@@ -452,6 +468,11 @@ export async function openSnapshotSource({ model, settings, blur, read, signal }
       signal?.throwIfAborted();
     }
     instantScroll(w.r);
+    const pictures = picturesIn(w.r, w.pictures ||= new WeakSet());
+    if (pictures) {
+      await pictures;
+      signal?.throwIfAborted();
+    }
     if (w.b?.doc !== doc) {
       try { w.b?.detach(); } catch { /* */ }
       w.b = null;
@@ -495,7 +516,7 @@ export async function openSnapshotSource({ model, settings, blur, read, signal }
       if (id != null && w.shot?.id === id) { stats.reused++; return { image: w.canvas, stamp: w.shot.stamp, width, height }; }
       const t0 = performance.now();
       let shot;
-      try { shot = snapper.render(doc.documentElement, { width, height, privacy: w.privacy, key }); }
+      try { shot = snapper.render(doc.documentElement, { width, height, privacy: w.privacy, key, canvas: replayCanvas ? recordedCanvasPng : undefined }); }
       catch (e) {
         if (!(e instanceof SnapshotError)) throw e;
         return { omission: 'snapshot_limit' };
@@ -504,7 +525,7 @@ export async function openSnapshotSource({ model, settings, blur, read, signal }
         await task();
         continue;
       }
-      const svg = shot.svg.replace(RASTER, BLANK);
+      const svg = ownerRender || bare ? shot.svg : shot.svg.replace(RASTER, BLANK);
       const t1 = performance.now();
       stats.serialised++; stats.serialiseMs += t1 - t0;
       stats.maxBytes = Math.max(stats.maxBytes, shot.stats.bytes); stats.masked += shot.stats.masked; stats.late += shot.stats.late; stats.holes += shot.stats.holes;

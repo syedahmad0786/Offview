@@ -78,7 +78,7 @@ export class Agent {
   phrase() {
     const p = this.r.pick(['Follow up with', 'Send invoice to', 'Call back', 'Reschedule with', 'Quote for']);
     const n = this.r.pick(['Hina Qureshi', 'Daniel Evans', 'Priya Patel', 'Omar Hassan', 'Julia Rossi']);
-    return `${p} ${n} at ${n.split(' ')[0].toLowerCase()}@northwind.test`;
+    return `${p} ${n} at ${n.split(' ')[0].toLowerCase()}@northwind.io`;
   }
   // One agent "step" for this page type. Returns a short label for the log.
   async step() {
@@ -95,7 +95,7 @@ export class Agent {
       else if (a === 'search') { await this.typeInto('[data-agent="search"]', r.pick(['invoice', 'from:priya', 'contract renewal'])); await this.key('Enter', 'Enter', 13); }
       else if (a === 'compose') {
         await this.click('[data-agent="compose"]', 0); await sleep(300);
-        await this.typeInto('[data-agent="to"]', 'daniel.evans@acme.test', 0);
+        await this.typeInto('[data-agent="to"]', 'daniel.evans@acme.dev', 0);
         await this.typeInto('[data-agent="subject"]', 'Proposal for Q1', 0);
         await this.typeInto('[data-agent="body"]', this.phrase(), 0);
         await this.click('[data-agent="send"]', 0);

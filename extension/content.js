@@ -18,6 +18,7 @@
 
   const FLUSH_MS = 1000;
   const DRAIN_MS = 20000;
+  const STOP_HEARD_MS = 250;
   const RESEND_MS = 3000;
   const MEMBERS_WAIT_MS = 10000; // a page no recording claims stops itself
   const BEAT_MS = 10000;
@@ -27,7 +28,7 @@
 
   let state = null;            // { settings }: the capture profile of the current members (most private of them)
   let epoch = 0;               // the service worker's membership epoch; 0 until it has named the members
-  let settings = null;         // live abxSettings (privacy fields are applied live)
+  let settings = null;         // live capture policy for this document
   let pageId = null;
   let queue = null;
   let port = null;
@@ -35,11 +36,21 @@
   let waitingForDocument = false;
   let canvasUpdates = null;
   let preset = null;
+  const scrollSamplers = new Set(); // positions the capture library is about to write (shared/recorder.js createScrollSampler)
+  let drainingHeld = false;  // what is written now was already so before Stop, whatever time it is written at
+  let heardLate = false;     // the page was busy when it was stopped: what its canvases show may be from after Stop
   let strictOn = false;
   let timer = null;
   let stopping = false;
+  let keeper = false;
+  let filmed = null;   // whose recording films this tab (screen/tab-pictures.js): the pictures of this document are its own
+  // How long a batch may wait. A browser Offview opened for an agent can be ended without warning (its keeper
+  // killed, the machine reclaimed), so a page there hands its changes over every second whatever the capture preset.
+  const flushEvery = () => (keeper ? FLUSH_MS : (preset && preset.flushMs) || FLUSH_MS);
   let finished = false;
   let idle = false;
+  let lastEventAt = 0;         // the time of the newest event written
+  let heldTo = 0;              // the time given to changes the page was holding while idle; they were made earlier
   let wakeObserver = null;
   let lastActivity = Date.now();
   let lastTick = 0;
@@ -49,7 +60,9 @@
   let reconnectTimer = null;
   let cachedAt = 0; // pagehide said the browser may keep this page (back/forward cache); 0 while it is shown
   let restoredAt = null;
+  let opensTabs = false; // Offview opens links to a new tab (agent/quiet-window.js)
   let connects = 0;
+  let sheetLoadsPosted = 0; // how many of sheetLoads (below) this port has been told
   let droppedSeen = 0;
   let unhookErrors = null;
   const lastTyped = new WeakMap();
@@ -60,7 +73,8 @@
   let typedOverflow = false;   // any member's tag budget is spent: redaction only ever increases
   const dirty = new Set();
   const typedEls = new Set(); // fields typed into on this page (Strict scrubs their values wherever the page shows them)
-  let sanitizer = null; // ABX.sanitize: every event passes it before the queue (REVIEW 8.12)
+  const ordinary = new WeakMap(); // field -> its finished value, in which nothing may be a secret
+  let sanitizer = null; // ABX.sanitize: every event passes it before the queue
   let membersReady = null;
   let inputAt = 0;
   let inputSignalAt = 0;
@@ -68,6 +82,13 @@
   let lastBlank = false;
   let editedAt = 0;
   const sensitiveEls = new Set();
+  // Fields that are, or were, a password or card field in this document. Kept in the recorder's own script world, so a
+  // capture that starts again, or the next recording, still knows a password the page now shows as text.
+  const secretFields = (window.__abxSecretFields ||= new WeakSet());
+  // What password fields held, so a page that shows one again does not get it into the recording (shared/sanitize.js).
+  // In memory only, for as long as the document lives. Other pages hear of keyed marks, never of the password.
+  const passwords = (window.__abxPasswords ||= ABX.sanitize?.createPasswords?.());
+  let passwordKey = '', passwordsSent = -1, wordsAsked = false;
   let settledPath = '';
   let omitLinkDestinations = false;
   // Diagnostics go to the service worker over the port; it sanitizes and stores them (shared/diag.js).
@@ -75,6 +96,11 @@
   const dlog = D ? D.createClient('content', (entries) => post({ type: 'diag', entries })).log : () => {};
 
   const alive = () => { try { return !!(chrome.runtime && chrome.runtime.id); } catch (e) { return false; } };
+  // the capture library writes the changes of each document and each shadow root on their own
+  const inPageItself = (d) => {
+    const id = d.adds?.[0]?.parentId ?? d.removes?.[0]?.parentId ?? d.texts?.[0]?.id ?? d.attributes?.[0]?.id;
+    return !d.isAttachIframe && id > 0 && capture.mirror.getNode(id)?.getRootNode() === document;
+  };
   const isMutation = (ev) => ev.type === 3 && ev.data && ev.data.source === 0;
 
   // ---------- port ----------
@@ -97,6 +123,8 @@
     const hello = { type: 'hello', http: loadStatus(), pageId, epoch, ts: Date.now(), frozen: false, reconnects: connects++, wasDiscarded: document.wasDiscarded === true };
     if (restoredAt) { hello.restored = 'bfcache'; hello.cachedAt = restoredAt.cachedAt; hello.shownAt = restoredAt.shownAt; restoredAt = null; }
     post(hello);
+    sheetLoadsPosted = 0;
+    passwordsSent = -1; wordsAsked = false;
     resend();
     lastResend = Date.now();
     return port;
@@ -108,6 +136,17 @@
   function post(msg) {
     if (!port) { scheduleReconnect(); return false; }
     try { port.postMessage(msg); return true; } catch (e) { port = null; scheduleReconnect(); return false; }
+  }
+  function readPasswords() {
+    passwords?.read();
+    if (passwords?.watching && !passwords.hasWords && !wordsAsked) wordsAsked = post({ type: 'passwordWords', pageId });
+    if (passwords && passwordKey && passwords.version !== passwordsSent && post({ type: 'passwords', pageId, marks: passwords.marksFor(passwordKey) })) passwordsSent = passwords.version;
+  }
+  function onPasswords(p) {
+    if (!passwords || typeof p?.key !== 'string' || !p.key) return;
+    if (p.key !== passwordKey) { passwordKey = p.key; passwordsSent = -1; }
+    passwords.learn(p.marks, p.key);
+    readPasswords();
   }
   function resend(gapsOnly = false) {
     for (const m of queue.pendingMessages()) {
@@ -131,7 +170,10 @@
       if (msg.discard) {
         if (stopping) finish();
         else stop(true);
-      } else stop();
+      } else {
+        heardLate = !(Date.now() - msg.at <= STOP_HEARD_MS); // also when the message does not say
+        stop();
+      }
     } else if (msg.type === 'ping') {
       // the worker's watchdog: a message is answered at once even where a hidden page's timers are throttled
       if (!stopping) { sampleScroll(Date.now()); beat(Date.now()); }
@@ -140,8 +182,25 @@
           ABX.blank.classify(ABX.blank.statsOfDocument(document, state.taskOpening)) === 'ok')) documentReady();
       // the worker's batch clock for a hidden page, whose own timers may run once a minute: what waits leaves now
       if (!stopping) sendWaiting(Date.now());
+    } else if (msg.type === 'passwordWords') {
+      if (typeof msg.words === 'string') { passwords?.words(msg.words.split(' ')); readPasswords(); }
+    } else if (msg.type === 'passwords') {
+      onPasswords(msg);
     } else if (msg.type === 'members') {
+      onPasswords(msg.passwords);
       onMembers(msg);
+    } else if (msg.type === 'filmed') {
+      filmed = msg.filmed;
+      if (stopCapture && !stopping) film();
+    } else if (msg.type === 'policy' && epoch && !stopping) {
+      settings = msg.policy;
+      if (P.excludedBy(location.href, settings)) return stop(true);
+      if (timer && P.strictFor(location.href, captureSettings()) !== strictOn) {
+        flush();
+        endCapture();
+        startCapture();
+      }
+      checkFrames();
     } else if (msg.type === 'typedTags') {
       // a member's tags from its other pages: what was typed there is recognised when this page shows it back
       const t = typedKeys.get(msg.m);
@@ -156,7 +215,7 @@
   }
 
   // ---------- members (epochs) ----------
-  const profileOf = (s) => (s ? [s.quality, !!s.strictPrivacy, !!s.recordCanvas, s.recordIframes !== false, !!s.saveImages, (s.strictSites || []).join()].join('|') : '');
+  const profileOf = (s) => (s ? [s.quality, !!s.strictPrivacy, !!s.recordCanvas, s.recordIframes !== false, !!s.saveImages].join('|') : '');
   function onMembers(msg) {
     if (finished || !Number.isSafeInteger(msg.epoch) || msg.epoch < epoch || !Array.isArray(msg.keys)) return;
     const next = new Map();
@@ -166,33 +225,40 @@
       const cur = typedKeys.get(k.m);
       const t = cur && cur.key === k.key ? cur : { key: k.key, h: new Set(), overflow: false };
       if (t !== cur) {
-        t.opts = { names: false, typed: { key: t.key, h: t.h } };
-        t.longOpts = { key: t.key, h: t.h };
+        t.opts = { names: false, typed: { key: t.key, h: t.h, stored: true } };
+        t.longOpts = { key: t.key, h: t.h, stored: true };
         joined.push(k.m);
       }
       if (Array.isArray(k.h)) for (const x of k.h) if (typeof x === 'string') t.h.add(x);
       if (k.overflow === true) t.overflow = true;
       next.set(k.m, t);
     }
-    if (!next.size) return;
+    if (!next.size || !msg.policy) return;
+    if (P.excludedBy(location.href, msg.policy)) return stop(true);
     const first = !epoch;
     const changed = msg.epoch !== epoch;
     // what is buffered was captured for the old members: it leaves under the old epoch, with their tags
-    if (changed && !first && !stopping) { hashTyped(); canvasUpdates?.sample(Date.now(), true); flush(); }
+    if (changed && !first && !stopping) { hashTyped(); if (idle) { try { idleTick(Date.now()); } catch (e) { /* capture stopped */ } } canvasUpdates?.sample(Date.now(), true); flush(); }
     epoch = msg.epoch;
+    keeper = msg.keeper;
+    filmed = msg.filmed || null;
+    if (stopCapture) film();
     typedKeys.clear();
     for (const [m, t] of next) { typedKeys.set(m, t); if (t.overflow) typedOverflow = true; }
     const before = profileOf(state && state.settings);
+    settings = msg.policy;
     state = { settings: msg.settings || (state && state.settings) || null, taskOpening: first && msg.taskOpening === true };
+    opensTabs = msg.opensTabs === true;
     if (membersReady) { membersReady(); membersReady = null; }
-    if (first || !changed || stopping || !timer) return;
+    if (first || stopping || !timer) return;
     if (msg.snapshot && queue) { queue.sentBlobs.clear(); resetAssets(); } // a joining recording needs every blob its snapshot references, and the pictures again
-    if (profileOf(state.settings) !== before) {
+    if (profileOf(state.settings) !== before || P.strictFor(location.href, captureSettings()) !== strictOn) {
       endCapture();
       startCapture(); // new full snapshot under the new members' capture options
     } else if (msg.snapshot && stopCapture) {
       try { capture.takeFullSnapshot(true); } catch (e) { /* not recording */ }
     }
+    if (!changed) return;
     // fields typed into before a recording joined are tagged under its key too (their echoes are in its snapshot)
     if (joined.length && typedEls.size) {
       for (const el of typedEls) if (el.isConnected) dirty.add(el);
@@ -207,36 +273,74 @@
     if (!queue || finished || !epoch) return;
     lastFlush = Date.now();
     if (!stopping && P.excludedBy(location.href, settings)) { stop(true); return; }
-    const msg = queue.build({ pageId, epoch, meta: metadata(), metaAt: lastFlush, inputAt, ...(waitingForDocument && { preliminary: true }),
+    const msg = queue.build({ pageId, epoch, meta: metadata(), metaAt: lastFlush, inputAt, heldTo, ...(waitingForDocument && { preliminary: true }),
       ...(Array.isArray(unconfirmed) && unconfirmed.length && { unconfirmed }) });
     if (msg) post(msg);
     if (queue.dropped > droppedSeen) { dlog('queue.dropped', { batches: queue.dropped - droppedSeen, unacked: queue.unackedCount }); droppedSeen = queue.dropped; }
     if (queue.takeSnapshotRequest() && stopCapture) { try { capture.takeFullSnapshot(true); } catch (e) { /* not recording */ } }
   }
+  // A frozen tab (a browser freezes the tabs of a collapsed group) runs no timers, yet an agent can still act in it
+  // through the browser's debugging interface: what happens there leaves at once, or it would never leave.
+  let asleep = false, leaving = false;
+  function leaveNow() {
+    if (!asleep || leaving) return;
+    leaving = true;
+    queueMicrotask(() => { leaving = false; flush(); });
+  }
   function onEmit(ev) {
     if (!queue || stopping) return;
+    leaveNow();
     if (ev.type === 5 && ev.data?.tag === 'abx-drain') return;
+    if (ev.type === 2) { attachedFrames = new WeakSet(); frameAddress = new WeakMap(); }
+    if (ev.type === 3 && watchedFrames.size) {
+      const doc = documentOf(ev);
+      if (frameChanged(doc)) return leaveFrames();
+      // After a full snapshot the library writes each frame anew, a moment later. What a Strict frame does before that
+      // cannot be told apart yet, and the frame is about to be written as it is by then.
+      if (doc ? watchedFrames.get(doc) && !attachedFrames.has(doc) : [...watchedFrames].some(([d, strict]) => strict && d.defaultView && !attachedFrames.has(d))) return;
+      if (doc && doc !== document) noteFrame(doc);
+    }
+    if (ev.data?.isAttachIframe) attachedFrames.add(capture.mirror.getNode(ev.data.adds?.[0]?.node?.id));
+    if (ev.type === 3 && ev.data?.source === 5 && holdNumber(ev)) return;
     if (!sanitizer) return; // fail closed: nothing is queued unless it can be sanitised
     if (!omitLinkDestinations && ev.type === 2) omitLinkDestinations = hasExistingSearchInput();
     sanitizer.event(ev, omitLinkDestinations);
+    readPasswords();
+    passwords?.event(ev, id => capture.mirror.getNode(id));
     canvasUpdates?.observe(ev);
     stripTitle(ev);
     noteStyles(ev);
+    notePanels(ev);
     noteParts(ev);
+    noteFields(ev);
     // the capture library unfreezes itself before any non-mutation event; mirror that here
-    if (idle && !isMutation(ev) && ev.type !== 2 && !(ev.type === 5 && ev.data && ev.data.tag === 'abx-tick')) idle = false;
+    // What an idle page was holding happened when the page last changed, not when it is written. onPageMutation sees
+    // the page itself; when something in a frame or in a component changed is not known, and that keeps its time.
+    if (idle && lastMutationAt > lastTick && isMutation(ev) && inPageItself(ev.data)) ev.timestamp = Math.max(lastEventAt, Math.min(ev.timestamp, lastMutationAt));
+    if (drainingHeld || (idle && isMutation(ev))) heldTo = ev.timestamp;
+    if (idle && !isMutation(ev) && ev.type !== 2 && !(ev.type === 5 && ev.data && (ev.data.tag === 'abx-tick' || ev.data.tag === 'abx-frame'))) idle = false;
     // page URLs inside the stream (Meta events) lose secret query and fragment parameters, like steps and tabs
     if (ev.type === 4 && ev.data && typeof ev.data.href === 'string') ev.data.href = metadata(ev.data.href).url;
+    // one event for each key would tell how long a password is; the field replays empty without them
+    if (ev.type === 3 && ev.data?.source === 5) {
+      const el = capture.mirror.getNode(ev.data.id);
+      if (!sanitizer.secret(ev.data.id)) { if (el && ev.data.text) shownFields.add(el); }
+      else if (!shownFields.delete(el)) return; // text recorded before the field was known for what it is goes once
+    }
     // a full snapshot leaves at once, not on the batch timer: until it is stored the recording has nothing of this
     // page, and a tab that closes in its first second would leave nothing behind
     const full = queue.push(ev);
+    lastEventAt = Math.max(lastEventAt, ev.timestamp);
+    if (ev.type === 2) queue.push(schemeNote(ev.timestamp)); // the scheme this snapshot was shown in, at its own time
     if (ev.type === 2) assetCheckpoint(ev.timestamp);
     if (full || ev.type === 2) flush();
     // a hidden page's timers are throttled (down to one a minute): its own events keep the batches going
-    else if (document.visibilityState === 'hidden' && epoch && !stopping && Date.now() - lastFlush >= ((preset && preset.flushMs) || FLUSH_MS)) flush();
+    else if (document.visibilityState === 'hidden' && epoch && !stopping && Date.now() - lastFlush >= flushEvery()) flush();
     // what a full snapshot does not carry (adopted stylesheets, the pictures the page shows) follows it at once, in
     // the same batch order
     if (ev.type === 2 && !inParts) checkParts(true);
+    if (ev.type === 2 || isMutation(ev)) lookAtFieldsSoon();
+    if (ev.data?.isAttachIframe) noteFrame(capture.mirror.getNode(ev.data.adds?.[0]?.node?.id));
   }
 
   // ---------- page styles the capture library could not inline (shared/styles.js) ----------
@@ -255,20 +359,38 @@
   let styleState = new Map();    // 'n' + a link's node id, or an @import's address -> 'asked' | 'done' | 'missing' (since the last full snapshot)
   let styleLinks = new Map();    // node id -> { id, href } of the links the recording has as an address
   const styleWaiting = new WeakSet();
+  const liveSheetLink = node => node?.localName === 'link' && node.matches('link[rel~="stylesheet" i][href]');
+  const linkMedia = link => link.disabled || link.sheet?.disabled ? 'not all' : link.media;
   const wantStyles = () => captureSettings().captureStyles !== false;
-  const linkKey = (item) => 'n' + item.id;
+  const linkKey = (item) => 'n' + (item.lateId || item.id);
   // url: the sheet's real address, which only the worker's count of distinct missing sheets uses
   function styleMissing(key, why, url) {
     if (styleState.get(key) === 'missing') return;
     styleState.set(key, 'missing');
     post({ type: 'style-missing', pageId, key: String(key).slice(0, 2048), url: String(url || '').slice(0, 2048), why });
   }
-  function styleEmit(key, text, item) {
+  function styleEmit(key, text, item, fetched = false) {
     if (!stopCapture || stopping) return;
     styleState.set(key, 'done');
-    try { capture.addCustomEvent(ST.STYLE_TAG, item ? { id: item.id, href: item.href, _cssText: text } : { href: key, _cssText: text }); } catch (e) { /* capture stopped */ }
+    if (item?.lateId) {
+      const link = capture.mirror.getNode(item.id);
+      if (styleLinks.get(item.id) !== item || !link?.isConnected || !link.sheet || !liveSheetLink(link)) return;
+      const parent = link.parentNode;
+      const parentId = capture.mirror.getId(parent.host || parent);
+      if (!(parentId > 0)) return;
+      const node = { type: 2, tagName: 'style', id: item.lateId, attributes: { _cssText: text, media: linkMedia(link) }, childNodes: [] };
+      if (parent.host) node.isShadow = true;
+      item.inserted = true;
+      onEmit({ type: 3, timestamp: Date.now(), data: { source: 0, texts: [], attributes: [], removes: [], adds: [{ parentId, nextId: item.id, node }] } });
+    } else {
+      try { capture.addCustomEvent(ST.STYLE_TAG, item ? { id: item.id, href: item.href, _cssText: text } : { href: key, _cssText: text }); } catch (e) { /* capture stopped */ }
+    }
     // an @import of another origin left in a sheet that was read here: its text is asked for as well
-    for (const i of ST.imports(text)) if (i.url) styleAsk(i.url, ST.importAddress(i.url, item ? item.href : key, location.href));
+    for (const i of ST.imports(text)) {
+      if (!i.url || styleState.has(i.url)) continue;
+      if (fetched) styleMissing(i.url, 'page', i.url);
+      else styleAsk(i.url, ST.importAddress(i.url, item ? item.href : key, location.href));
+    }
   }
   function styleRoom(key) {
     if (styleKeys.has(key)) return true;
@@ -278,16 +400,42 @@
   }
   function styleAsk(key, url, item) {
     if (styleState.has(key)) return;
-    if (!ST.isHttp(url) || !/^https?:$/.test(location.protocol)) return styleMissing(key, 'address', url);
+    if (url.length > 2048 || !ST.isHttp(url) || !/^https?:$/.test(location.protocol)) return styleMissing(key, 'address', url);
     if (!styleRoom(key)) return styleMissing(key, 'many', url);
     styleState.set(key, item ? { item } : 'asked');
-    post({ type: 'style', pageId, key: String(key).slice(0, 2048), url: String(url).slice(0, 2048) });
+    if (!item) postSheetLoads();
+    post({ type: 'style', pageId, key: String(key).slice(0, 2048), url, ...(!item && { import: true }) });
+  }
+  // The worker fetches an @import only if this document loaded that address itself. The evidence is the page's own
+  // CSSOM: an @import rule the browser gave a stylesheet (Chromium leaves @imports out of the resource timeline).
+  // Those addresses go to the worker before each ask for an @import (only new ones, again after a reconnect).
+  const sheetLoads = [], sheetLoadSet = new Set();
+  function sheetImportsLoaded(sheet, depth) {
+    let rules;
+    try { rules = sheet.cssRules; } catch (e) { return; }
+    for (const rule of rules || []) {
+      if (rule.type === 2 || rule.constructor?.name === 'CSSLayerStatementRule') continue;
+      if (rule.type !== 3) return;
+      if (!rule.styleSheet || sheetLoads.length >= ST.DOCUMENT_SHEETS_MAX * 2) continue;
+      let url = '';
+      try { url = ST.assetKey(rule.styleSheet.href || new URL(rule.href, sheet.href || document.baseURI).href); } catch (e) { url = ''; }
+      if (url && url.length <= 2048 && !sheetLoadSet.has(url)) { sheetLoadSet.add(url); sheetLoads.push(url); }
+      if (depth < 4) sheetImportsLoaded(rule.styleSheet, depth + 1);
+    }
+  }
+  function postSheetLoads() {
+    for (const r of pageRoots()) {
+      let sheets = [];
+      try { sheets = [...(r.styleSheets || []), ...(r.adoptedStyleSheets || [])]; } catch (e) { sheets = []; }
+      for (const sheet of sheets) sheetImportsLoaded(sheet, 0);
+    }
+    if (sheetLoadsPosted < sheetLoads.length && post({ type: 'loaded', pageId, urls: sheetLoads.slice(sheetLoadsPosted) })) sheetLoadsPosted = sheetLoads.length;
   }
   function onStyleAnswer(msg) {
     const state = typeof msg.key === 'string' ? styleState.get(msg.key) : null;
     if (state !== 'asked' && !(state && state.item)) return;
     if (typeof msg.text === 'string') {
-      styleEmit(msg.key, msg.text, state.item || null);
+      styleEmit(msg.key, msg.text, state.item || null, true);
       cssFromText(msg.key, msg.text, state.item ? state.item.href : msg.key);
     } else styleState.set(msg.key, 'missing'); // the worker has it on the record
   }
@@ -320,17 +468,26 @@
   function fitsChunk(text) {
     return text && text.length <= chunkLimit && !/@import/i.test(text) && new TextEncoder().encode(text).length <= chunkLimit;
   }
-  function styleOfLink(item) {
+  function styleOfLink(item, loaded = false) {
     const key = linkKey(item);
     if (!stopCapture || stopping || styleState.has(key)) return;
     let node = null;
     try { node = capture.mirror.getNode(item.id); } catch (e) { node = null; }
-    if (!node || node.localName !== 'link' || !node.isConnected) return;
+    if (!liveSheetLink(node) || !node.isConnected) return;
+    const current = styleLinks.get(item.id);
+    if (current && current !== item) return;
+    if (!current && item.lateId) {
+      if (styleLinks.size >= ST.DOCUMENT_SHEETS_MAX) styleMissing(key, 'many', node.href);
+      return;
+    }
     const sheet = node.sheet;
-    if (!sheet) { // not loaded yet (or never will be): looked at again when it has
+    if (!sheet || (item.lateId && !loaded && sheet.href !== node.href)) {
       if (styleWaiting.has(node)) return;
       styleWaiting.add(node);
-      node.addEventListener('load', () => { styleWaiting.delete(node); styleOfLink(item); }, { once: true });
+      node.addEventListener('load', () => {
+        styleWaiting.delete(node);
+        styleOfLink(styleLinks.get(item.id) || item, true);
+      }, { once: true });
       return;
     }
     // a print sheet or a switched-off sheet shows nothing on screen: not wanted and not missing (looked at again
@@ -359,10 +516,34 @@
     if (ev.type === 2) { sharedSlot = false; styleState = new Map(); styleLinks = new Map(); ST.pending(ev.data.node, found); }
     else {
       for (const a of ev.data.adds || []) ST.pending(a.node, found);
-      // a sheet that was for print or switched off and no longer is
-      if (styleLinks.size) for (const a of ev.data.attributes || []) {
-        if (a && a.attributes && ('media' in a.attributes || 'disabled' in a.attributes) && styleLinks.has(a.id)) found.links.push(styleLinks.get(a.id));
-      }
+      ev.data.removes?.forEach(r => {
+        const item = styleLinks.get(r.id);
+        if (item?.inserted) ev.data.removes.push({ ...r, id: item.lateId });
+        styleLinks.delete(r.id);
+      });
+      ev.data.attributes?.forEach(({ id, attributes }) => {
+        if (!attributes) return;
+        const prior = styleLinks.get(id);
+        if ('rel' in attributes || 'href' in attributes) {
+          const node = capture.mirror.getNode(id);
+          if (node?.localName !== 'link') return;
+          const parent = node.parentNode;
+          if (prior?.inserted && parent) {
+            ev.data.removes.push({ parentId: capture.mirror.getId(parent.host || parent), id: prior.lateId, ...(parent.host && { isShadow: true }) });
+          }
+          styleLinks.delete(id);
+          const active = liveSheetLink(node);
+          if (prior || active) attributes.media = 'not all';
+          if (active) {
+            found.links.push({ id, href: storedUrl(node.href), lateId: adoptedNext++ });
+          }
+        } else if (prior && ('media' in attributes || 'disabled' in attributes)) {
+          const node = capture.mirror.getNode(id);
+          if (prior.lateId) attributes.media = 'not all';
+          if (prior.inserted && node) ev.data.attributes.push({ id: prior.lateId, attributes: { media: scrubUrlTyped(linkMedia(node)) } });
+          else found.links.push(prior);
+        }
+      });
     }
     if (!found.links.length && !found.imports.length) return;
     for (const item of found.links) if (styleLinks.size < ST.DOCUMENT_SHEETS_MAX) styleLinks.set(item.id, item);
@@ -384,7 +565,7 @@
   // be had either way is reported, so the recording can say what is missing. Off with "Save pictures and fonts".
   const assetState = new Map();
   const assetPending = new Set();
-  let assetBlock = '.rr-block';
+  let assetBlock = ''; // selector of the elements this capture leaves out
   let resourceWatch = null;
   let assetPolicy;
   function wantAssets() {
@@ -402,14 +583,14 @@
     if (!assetState.size || !wantAssets()) return;
     for (const [url, record] of assetState) {
       if (!record.hash) continue;
-      const key = scrubUrlTyped(url);
+      const key = storedUrl(url);
       if (key) queue.push({ type: 5, timestamp, data: { tag: ST.ASSET_TAG, payload: { url: key, _data: R.BLOB_PREFIX + record.hash } } });
     }
   }
   function recordedElement(el) {
     if (!el?.isConnected || !(capture.mirror.getId(el) > 0)) return false;
     for (let p = el; p; p = p.getRootNode().host || p.ownerDocument.defaultView?.frameElement) {
-      if (p.closest(assetBlock) || (p.ownerDocument !== document && P.excludedBy(p.ownerDocument.URL, settings))) return false;
+      if ((assetBlock && p.closest(assetBlock)) || excludedDocument(p.ownerDocument)) return false;
     }
     return true;
   }
@@ -420,7 +601,7 @@
   }
   function assetEmit(url, data) {
     if (!stopCapture || stopping || !wantAssets()) return;
-    const key = scrubUrlTyped(url);
+    const key = storedUrl(url);
     if (!key) return assetMissing(url, 'address');
     assetState.set(url, { hash: R.blobHash(data) });
     try { capture.addCustomEvent(ST.ASSET_TAG, { url: key, _data: data }); } catch (e) { /* capture stopped */ }
@@ -460,6 +641,17 @@
     if (!own) return Promise.resolve(null);
     return fetch(url, { cache: 'only-if-cached', mode: 'same-origin', credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error' }).then(ST.readAsset).catch(() => null);
   }
+  // A picture whose host refused the worker is read as the page has it. The request is the page's own (its referrer, as
+  // its policy has it) without cookies, and the browser's cache answers it; an answer marked not to be kept is a refusal
+  // too. Where the page's markup asks for no referrer nothing is asked: this kind of request would name its site.
+  function assetShown(url) {
+    let own = '';
+    for (const r of pageRoots()) for (const image of r.querySelectorAll('img')) if (image.referrerPolicy && image.currentSrc === url) own = image.referrerPolicy;
+    const policy = own || [...document.querySelectorAll('meta[name="referrer" i]')].pop()?.content || '';
+    if (/^\s*(?:no-referrer|same-origin|never)\s*$/i.test(policy)) return Promise.resolve(null);
+    return fetch(url, { cache: 'force-cache', mode: 'cors', credentials: 'omit', redirect: 'error', ...(own && { referrerPolicy: own }) })
+      .then(res => /no-cache|no-store/i.test(res.headers.get('cache-control') || '') ? null : ST.readAsset(res)).catch(() => null);
+  }
   function onAssetAnswer(msg) {
     const current = assetState.get(msg.url);
     if (current !== 'asked' && !current?.local) return;
@@ -467,6 +659,17 @@
     if (['off', 'excluded', 'private'].includes(msg.missing)) return assetState.set(msg.url, 'missing');
     if (current.local || ['size', 'full', 'many'].includes(msg.missing)) return assetMissing(msg.url, msg.missing);
     if (typeof msg.data === 'string') return assetEmit(msg.url, msg.data);
+    if (msg.missing === 'refused') {
+      assetShown(msg.url).then((result) => {
+        if (stopping || assetState.get(msg.url) !== 'asked') return;
+        if (result?.data) assetLocalReady(msg.url, result.data);
+        else assetFromPixels(msg);
+      });
+      return;
+    }
+    assetFromPixels(msg);
+  }
+  function assetFromPixels(msg) {
     const data = pictureFromPage(msg.url);
     if (data) assetLocalReady(msg.url, data);
     else if (data === '') assetState.set(msg.url, 'missing');
@@ -637,12 +840,13 @@
   function collectImage(el) {
     if (!stopCapture || !recordedElement(el)) return;
     if (el.localName === 'img') {
-      if (el.complete && el.naturalWidth && el.currentSrc) assetLoaded(el.currentSrc);
+      if (el.complete && el.naturalWidth && el.currentSrc) { nameStrictUrl(el, el.currentSrc); assetLoaded(el.currentSrc); }
       return;
     }
     const raw = el.localName === 'video' ? el.getAttribute('poster') : el.href?.baseVal || el.getAttribute('src');
     const url = ST.assetKey(raw, el.baseURI);
     if (!url || assetState.has(url)) return;
+    nameStrictUrl(el, url);
     if (resources.get(el.ownerDocument)?.has(url)) assetLoaded(url);
     else assetPending.add(url);
   }
@@ -726,6 +930,16 @@
   function partsNode(n) {
     if (!n) return;
     if (n.tagName === 'video') resolvePoster(n.id, n.attributes);
+    if (n.attributes?.rr_scrollLeft || n.attributes?.rr_scrollTop) {
+      const el = capture.mirror.getNode(n.id);
+      if (el) panelsAt.set(el, Math.round(n.attributes.rr_scrollLeft || 0) + ',' + Math.round(n.attributes.rr_scrollTop || 0));
+    }
+    if (n.tagName === 'input' || n.tagName === 'textarea' || n.tagName === 'select') {
+      const field = capture.mirror.getNode(n.id);
+      // the replay puts a text area's value in front of the text it was written with
+      if (field) fields.note(field, isToggleInput(field) ? (n.attributes?.checked ?? false) !== false
+        : String(n.attributes?.value ?? '') + (n.tagName === 'textarea' ? (n.childNodes || []).map((c) => c.textContent || '').join('') : ''));
+    }
     if (n.type === 0 || n.isShadowHost || (n.tagName === 'style' && n.id < ADOPTED_ID)) {
       let live = null;
       try { live = capture.mirror.getNode(n.id); } catch (e) { live = null; }
@@ -778,6 +992,7 @@
   }
   function noteParts(ev) {
     if (ev.type === 2) {
+      fields.reset();
       styleEls = new Map(); cssRoots = new Map(); knownShadow = new WeakSet(); picked = new WeakMap();
       partsNode(ev.data.node);
     } else if (isMutation(ev)) {
@@ -842,7 +1057,7 @@
           if (sid > 0) sources.push(sid);
         }
         // its size as the page laid it out (a "2x" candidate is half its pixels wide), for an <img> with no size of its own
-        const key = scrubUrlTyped(ST.assetKey(src) || src);
+        const key = storedUrl(ST.assetKey(src) || src);
         if (key) picks.push([id, key, sources, el.naturalWidth, el.naturalHeight]);
         if (picks.length >= 2000) break;
       }
@@ -932,6 +1147,61 @@
     cssScan(force === true);
   }
 
+  // ---------- field values set by the page's scripts (shared/recorder.js createFieldWatch) ----------
+  // A chat page empties its message box from script after Send. Values are read back in a task of their own after an
+  // action or a change to the page (a task is not held back in a background tab, a timer is), on the tick, when the
+  // worker asks a hidden page for what it holds, and at the end. What differs is written as the library's own input
+  // event and passes the sanitizer like any other, so password and card fields stay empty. Strict stores no field text.
+  const fields = R.createFieldWatch();
+  let fieldsPort = null, fieldsDue = false, fieldsAction = false;
+  function noteFields(ev) {
+    if (ev.type !== 3 || !ev.data) return;
+    if (ev.data.source === 5) {
+      fields.sync(capture.mirror.getNode(ev.data.id));
+    } else if (isMutation(ev)) {
+      // a changed value, checked or selected attribute, text written into a text area and other options in a list show
+      // in the replay whatever the field holds
+      for (const a of ev.data.attributes || []) {
+        if (!a.attributes) continue;
+        const el = capture.mirror.getNode(a.id);
+        if ('value' in a.attributes && fields.has(el) && (a.attributes.value ?? '') !== el.value) fields.note(el, undefined);
+        if ('checked' in a.attributes && fields.has(el) && (a.attributes.checked !== null) !== el.checked) fields.note(el, undefined);
+        const list = 'selected' in a.attributes ? el?.closest?.('select') : null;
+        if (fields.has(list)) fields.note(list, undefined);
+      }
+      const parents = new Set();
+      for (const c of [...(ev.data.adds || []), ...(ev.data.removes || [])]) parents.add(capture.mirror.getNode(c.parentId));
+      for (const t of ev.data.texts || []) parents.add(capture.mirror.getNode(t.id)?.parentNode);
+      for (const el of parents) {
+        if (el?.localName === 'textarea' && fields.has(el) && el.textContent !== el.value) fields.note(el, undefined);
+        const list = /^(?:select|optgroup)$/.test(el?.localName) ? el.closest('select') : null;
+        if (fields.has(list)) fields.note(list, undefined);
+      }
+    }
+  }
+  const changedFields = (all, action) => (!stopCapture || stopping || !queue || strictOn ? [] : fields.changed(all, action));
+  function writeFields(all, action) {
+    const held = idle; // an idle page is looked at on its tick and at Stop: the change was made earlier
+    for (const [el, input] of changedFields(all, action)) {
+      const id = capture.mirror.getId(el);
+      if (!(id > 0)) continue;
+      const timestamp = Date.now();
+      if (held) heldTo = timestamp;
+      onEmit({ type: 3, timestamp, data: { source: 5, ...input, id } });
+    }
+  }
+  function lookAtFieldsSoon(action) {
+    if (action === true) fieldsAction = true;
+    if (fieldsDue || !fields.size || strictOn) return;
+    if (!fieldsPort) {
+      const hop = new MessageChannel();
+      hop.port1.onmessage = () => { const act = fieldsAction; fieldsDue = fieldsAction = false; if (!idle) writeFields(false, act); };
+      fieldsPort = hop.port2;
+    }
+    fieldsDue = true;
+    fieldsPort.postMessage(0);
+  }
+
   // ---------- pages that are not painted ----------
   // A document that gets no rendering updates fires no scroll event when it is scrolled from script, and a hidden
   // one has its timers throttled. An agent working in a background tab still scrolls: the position is sampled (on
@@ -959,7 +1229,43 @@
     const el = document.scrollingElement || document.documentElement;
     return { x: Math.round(window.scrollX || (el && el.scrollLeft) || 0), y: Math.round(window.scrollY || (el && el.scrollTop) || 0) };
   }
+  // The panels of a hidden page fire no scroll event either. An element that is not at its start has been scrolled, so
+  // every element is asked, which costs a layout and a walk: spaced to at most a twentieth of the time. A painted
+  // page is never walked: its panels report themselves.
+  let panelsAt = new WeakMap(); // scrolled element -> the position the recording has, 'x,y'
+  let panelsNextAt = 0;
+  const panelOf = (id) => { const n = capture.mirror.getNode(id); return n?.nodeType === 9 ? n.scrollingElement : n; };
+  function notePanels(ev) {
+    if (ev.type === 2) panelsAt = new WeakMap();
+    else if (ev.type === 3 && ev.data?.source === 3) {
+      const el = panelOf(ev.data.id);
+      if (el) panelsAt.set(el, Math.round(ev.data.x) + ',' + Math.round(ev.data.y));
+    }
+  }
+  function samplePanels(all) {
+    if (!stopCapture || stopping || !queue || document.visibilityState !== 'hidden' || (!all && Date.now() < panelsNextAt)) return;
+    const t0 = performance.now(), moved = [];
+    for (const root of [...pageRoots()]) {
+      const page = root.nodeType === 9 ? root : null;
+      for (const el of root.querySelectorAll('*')) {
+        const x = el.scrollLeft, y = el.scrollTop;
+        if (!x && !y && !panelsAt.has(el)) continue;
+        if (page === document && el === page.scrollingElement) continue; // sampleScroll follows the page itself
+        if (panelsAt.get(el) !== Math.round(x) + ',' + Math.round(y)) moved.push([el === page?.scrollingElement ? page : el, x, y]);
+      }
+    }
+    panelsNextAt = Date.now() + Math.max(1000, (performance.now() - t0) * 20);
+    const known = moved.map(([node, x, y]) => ({ id: capture.mirror.getId(node), x, y })).filter((p) => p.id > 0);
+    if (!known.length) return;
+    if (idle) {
+      idle = false;
+      heldTo = Date.now();
+      try { capture.addCustomEvent('abx-tick', { wake: true }); } catch (e) { /* capture stopped */ }
+    }
+    for (const { id, x, y } of known) onEmit({ type: 3, data: { source: 3, id, x, y }, timestamp: Date.now() });
+  }
   function sampleScroll(now) {
+    samplePanels();
     if (sampling || !stopCapture || stopping || !queue) return;
     const pos = scrollPos();
     if (!seenScroll) { seenScroll = pos; return; }
@@ -1019,7 +1325,7 @@
     }
     return text;
   }
-  // Live previews (REVIEW 8.12): text the page shows while the person types is replaced before it is stored.
+  // Live previews: text the page shows while the person types is replaced before it is stored.
   // Fields still being typed into (not yet committed) count in every mode; in Strict, every field typed on this page.
   let liveVals = [], liveAt = 0;
   function liveValues() {
@@ -1042,7 +1348,7 @@
     return vals.length ? ABX.sanitize.scrubPrefixes(text, vals) : text;
   }
   function scrubBeforeStrict(text, overflow = false) {
-    let clean = scrubLive(text);
+    let clean = passwords ? passwords.hide(scrubLive(text)) : scrubLive(text);
     if (ABX.detect?.redactLongTyped) {
       for (const t of typedKeys.values()) {
         if (!t.h.size && !overflow) continue;
@@ -1072,6 +1378,7 @@
         continue;
       }
       const value = isInputOrTextarea(el) ? el.value : el.textContent;
+      if (!dirty.has(el) && !sensitiveEls.has(el) && !strictOn && ordinary.get(el) === value) continue;
       const tokens = words(value || '');
       const joined = tokens.join('');
       if (joined.length < 4) {
@@ -1083,14 +1390,16 @@
     }
     return path + hash;
   }
-  function metadata(href = location.href, at) {
+  const editing = () => sensitiveEls.size > 0 || dirty.size > 0 || Date.now() - editedAt < 5000;
+  function metadata(href = location.href, at, frameDoc) {
+    readPasswords();
     if (P.excludedBy(href, settings)) return { url: '', title: '' };
     let u;
     try { u = new URL(href); } catch (e) { return { url: '', title: '' }; }
     if (u.origin !== location.origin) return { url: '', title: '' };
     const origin = u.origin + '/';
     if (!typedKeys.size || typedOverflow || !ABX.sanitize?.scrubEncoded) return { url: origin, title: '' };
-    const strict = P.strictFor(href, settings);
+    const strict = frameDoc ? strictDocument(frameDoc) : P.strictFor(href, settings);
     const title = u.href === location.href ? document.title : '';
     const self = strict && ABX.detect.selfIdentifiers?.([document.title, href]);
     const b = settings.blur || {};
@@ -1099,8 +1408,8 @@
       return strict ? ABX.detect.redactText(clean, { amounts: true, names: b.names !== false, terms: b.terms || [], self }) : clean;
     });
     const path = u.origin + u.pathname;
-    if (sensitiveEls.size || dirty.size || Date.now() - editedAt < 5000) return { url: scrub(routeDuringEdit(u, at)), title: '' };
-    settledPath = path;
+    if (editing()) return { url: scrub(routeDuringEdit(u, at)), title: '' };
+    if (!frameDoc) settledPath = path;
     return { url: scrub(P.redactUrl(href)), title: scrub(/^https?:\/\//i.test(title) ? P.redactUrl(title) : title) };
   }
   function onMetadataRequest(msg, _sender, respond) {
@@ -1109,12 +1418,14 @@
   }
   function step(s) {
     if (!s || !queue || stopping) return;
+    readPasswords();
     for (const k of ['label', 'target', 'context']) if (typeof s[k] === 'string') {
       s[k] = ABX.sanitize.scrubEncoded(s[k], (t) => scrubBeforeStrict(t, strictOn && typedOverflow));
     }
     if (dirty.size && s.kind !== 'type') hashTyped();
     lastStepAt = Date.now();
-    queue.addStep(Object.assign({ ts: lastStepAt }, s));
+    queue.addStep(Object.assign({ ts: lastStepAt }, s, actingFrame > 0 && { frame: actingFrame }));
+    leaveNow();
   }
 
   function tick() {
@@ -1125,9 +1436,9 @@
       lastResend = now;
       resend();
     }
-    if (!stopping) canvasUpdates?.sample(now);
-    if (!stopping && !idle) checkParts();
-    if (!stopping && now - lastFlush >= ((preset && preset.flushMs) || FLUSH_MS)) flush();
+    if (!stopping) { checkFrames(); canvasUpdates?.sample(now); }
+    if (!stopping && !idle) { checkParts(); writeFields(); }
+    if (!stopping && now - lastFlush >= flushEvery()) flush();
     if (!stopping && now - lastBeat >= (lastBlank ? BLANK_BEAT_MS : BEAT_MS)) beat(now);
     if (!stopping) sampleScroll(now);
     if (stopping || !stopCapture || !preset || !preset.idleAfterMs) return;
@@ -1153,14 +1464,20 @@
 
   // Hand over what the page holds: changes an idle page coalesced since its last tick, and the queued batch.
   function sendWaiting(now) {
+    checkFrames();
+    if (document.visibilityState === 'hidden') sampleScroll(now);
     canvasUpdates?.sample(now);
-    const work = R.waitingWork({ idle: idle && !!stopCapture, changedAt: lastMutationAt, lastTick, lastFlush, now, minMs: FLUSH_MS });
+    if (!idle) writeFields();
+    const changedAt = idle && changedFields(true).length ? now : lastMutationAt;
+    const work = R.waitingWork({ idle: idle && !!stopCapture, changedAt, lastTick, lastFlush, now, minMs: FLUSH_MS });
     if (work.tick) { try { idleTick(now); } catch (e) { /* capture stopped */ } }
     if (work.flush) flush();
   }
   function idleTick(now) {
     capture.addCustomEvent('abx-tick', {}); // non-mutation event: flushes the coalesced mutations first
+    writeFields(true);
     capture.freezePage();
+    idle = true;
     lastTick = now;
   }
   // Hidden tabs get one timer wake-up a minute, so an idle page that keeps changing is also ticked from its own
@@ -1177,7 +1494,7 @@
     const now = Date.now();
     if (now - lastTick < preset.tickMs) return;
     try { idleTick(now); } catch (e) { return; }
-    if (now - lastFlush >= ((preset && preset.flushMs) || FLUSH_MS)) flush();
+    if (now - lastFlush >= flushEvery()) flush();
   }
 
   // ---------- interaction + steps ----------
@@ -1191,10 +1508,12 @@
     }
     lastActivity = inputAt = Date.now();
     if (canvasUpdates && ['click', 'keydown', 'input'].includes(e?.type)) canvasUpdates.request();
+    if (e?.type === 'click' || e?.type === 'keydown' || e?.type === 'input') lookAtFieldsSoon(e.type === 'click');
     // timers are throttled in hidden tabs; the idle clock of an agent's recording hears of input from the event itself
     if (inputAt - inputSignalAt >= INPUT_SIGNAL_MS && epoch && !stopping) { inputSignalAt = inputAt; post({ type: 'beat', pageId, epoch, ts: inputAt, inputAt, capturing: !!stopCapture }); }
     if (idle) {
       idle = false;
+      heldTo = Date.now();
       // end throttling now: emits the coalesced mutations before the interaction is recorded
       try { capture.addCustomEvent('abx-tick', { wake: true }); } catch (e) { /* capture stopped */ }
     }
@@ -1203,6 +1522,16 @@
   // with the account email in this page's title as a self identifier (x.com/<handle>).
   // URL-bearing text (hrefs, src, form actions, the page address): typed text in any encoding leaves before storage;
   // in Strict the detectors also read a decoded copy ("%40" does not hide an address).
+  // A saved picture or stylesheet goes by the address its frame was stored with.
+  const renamedUrls = new Map();
+  let frameText = null; // the Strict redaction for a frame of a page that is not Strict
+  const storedUrl = (u) => { const url = scrubUrlTyped(u); return renamedUrls.get(url) || url; };
+  // Known before the picture is asked for: its answer may come before the frame itself is written.
+  function nameStrictUrl(el, raw) {
+    if (strictOn || !frameText || !strictDocument(el.ownerDocument)) return;
+    const from = scrubUrlTyped(ST.assetKey(raw) || raw), to = ABX.sanitize.scrubEncoded(from, frameText);
+    if (from !== to) renamedUrls.set(from, to);
+  }
   function scrubUrlTyped(u) {
     if (typeof u !== 'string' || !u || !ABX.sanitize || !ABX.sanitize.scrubEncoded) return u;
     if (typedOverflow) return '';
@@ -1214,8 +1543,8 @@
     const opts = { amounts: true, names: b.names !== false, terms: b.terms || [] };
     return (t) => ABX.detect.redactText(t, opts);
   }
-  function labelOpts() {
-    if (!strictOn || !ABX.detect || typeof ABX.detect.redactText !== 'function') return undefined;
+  function labelOpts(el) {
+    if (!strictDocument(el?.ownerDocument) || !ABX.detect || typeof ABX.detect.redactText !== 'function') return undefined;
     const redact = strictDetect();
     return { redact: (t) => ABX.sanitize.scrubEncoded(String(t), (s) => redact(scrubBeforeStrict(s, typedOverflow))) };
   }
@@ -1249,13 +1578,23 @@
       const lab = t.closest('label');
       if (lab && lab.control && isToggleInput(lab.control)) return;
     }
-    step(L.stepFor(t, 'click', null, labelOpts()));
+    step(L.stepFor(t, 'click', null, labelOpts(t)));
+  }
+  // After the page's own handlers. Left to Chrome: a tab the page keeps a hold of (opener, a named target) and a download.
+  function onNewTab(e) {
+    if (!opensTabs || !e.isTrusted || e.defaultPrevented || e.shiftKey || e.altKey) return;
+    const a = e.composedPath().find((n) => n.localName === 'a' && n.href);
+    if (!a || !/^https?:$/.test(a.protocol) || a.hasAttribute('download') || a.relList.contains('opener')) return;
+    const beside = e.button === 1 || e.ctrlKey || e.metaKey;
+    const target = a.target || a.ownerDocument.querySelector('base[target]')?.target || '';
+    if (!beside && (e.button !== 0 || target.toLowerCase() !== '_blank')) return;
+    if (post({ type: 'newTab', url: a.href, select: !beside })) e.preventDefault();
   }
   function onChange(e) {
     const el = e.target;
     onCommit(e);
-    if (isToggleInput(el)) step(L.stepFor(el, 'toggle', { checked: el.checked }, labelOpts()));
-    else if (el?.localName === 'select') step(L.stepFor(el, 'select', null, labelOpts()));
+    if (isToggleInput(el)) step(L.stepFor(el, 'toggle', { checked: el.checked }, labelOpts(el)));
+    else if (el?.localName === 'select') step(L.stepFor(el, 'select', null, labelOpts(el)));
   }
   // ---------- typed values -> keyed tags ----------
   const TEXT_TYPES = /^(?:|text|search|email|tel|url|number)$/;
@@ -1284,27 +1623,125 @@
     for (const id of ids) { const n = el.ownerDocument.getElementById(id); if (n) parts.push(n.textContent || ''); }
     return parts.join(' ').replace(/\s+/g, ' ').slice(0, 300);
   }
+  // ---------- payment card fields (shared/sanitize.js cardKind, cardValue) ----------
+  const cardKinds = new WeakMap(); // field -> { key, at, kind }
+  const cardForms = new WeakMap(); // form -> { at, card }
+  const shownFields = new WeakSet(); // fields the recording has text of
+  const heldNumbers = new Set();     // fields whose number is left out until it is finished
+  const finishedNumbers = new WeakMap(); // field -> a finished value that is no card number
+  const FIELD = 'input, textarea, select';
+  // The words beside a field that has no label of its own: the text just before it.
+  function textBefore(el) {
+    for (let n = el, i = 0; n && i < 2; n = n.parentElement, i++) {
+      const before = n.previousElementSibling;
+      if (before && !before.matches(FIELD) && !before.querySelector(FIELD)) {
+        const text = before.textContent.trim();
+        if (text) return text.length <= 60 ? text : '';
+      } else if (before) return '';
+    }
+    return '';
+  }
+  function kindOfField(el) {
+    const attr = (name) => el.getAttribute(name) || '';
+    const key = [el.type, attr('name'), el.id, attr('autocomplete'), attr('placeholder'), attr('aria-label')].join('\n');
+    const now = Date.now(), known = cardKinds.get(el);
+    if (known && known.key === key && now - known.at < 3000) return known.kind;
+    const label = fieldLabelText(el).trim();
+    const kind = ABX.sanitize.cardKind({ type: el.type, maxlength: attr('maxlength'), autocomplete: attr('autocomplete'), name: attr('name'), id: el.id, label, near: label ? '' : textBefore(el), placeholder: attr('placeholder') });
+    cardKinds.set(el, { key, at: now, kind });
+    return kind;
+  }
+  // Whether the form a field is in asks for a card: it has a field for the number or the security code.
+  function cardForm(el) {
+    const form = el.form || el.closest('form, fieldset, dialog, [role="form"], [role="dialog"], section, article, main') || el.getRootNode();
+    const now = Date.now(), known = cardForms.get(form);
+    if (known && now - known.at < 1000) return known.card;
+    const list = form.elements || form.querySelectorAll(FIELD);
+    let card = false;
+    for (let i = 0; i < list.length && i < 200 && !card; i++) if (list[i].matches(FIELD)) card = /^(?:number|code)$/.test(kindOfField(list[i])) || cardForms.get(list[i]) === true;
+    cardForms.set(form, { at: now, card });
+    return card;
+  }
+  const beingEdited = (el) => el.getRootNode().activeElement === el;
+  function cardField(el) {
+    const kind = kindOfField(el);
+    if (kind === 'number' || kind === 'code' || kind === 'expiry') return true;
+    if (kind.endsWith('?')) return cardForm(el);
+    if (kind === 'other' || el.localName === 'select' || beingEdited(el) || ABX.sanitize.cardValue(el.value) !== 'card') return false;
+    cardForms.set(el, true);
+    return true;
+  }
+  // A number that is, or may become, a card number, in a field that does not say what it is for. While it is typed
+  // nobody can know, so what comes after its first six digits is left out until the field is finished.
+  function mayBeCard(el) {
+    return !!el && /^(?:input|textarea)$/.test(el.localName) && !secretFields.has(el) && beingEdited(el) && finishedNumbers.get(el) !== el.value &&
+      !!ABX.sanitize.cardValue(el.value) && kindOfField(el) !== 'other';
+  }
+  function holdNumber(ev) {
+    const el = capture.mirror.getNode(ev.data.id);
+    if (strictDocument(el?.ownerDocument) || !mayBeCard(el)) return false;
+    heldNumbers.add(el);
+    fields.sync(el);
+    return true;
+  }
+  // atEnd: the recording or the page ends with the field still open. Twelve digits and more stay out then: they may be
+  // most of a card number. Fewer are recorded, as a phone number has.
+  function releaseNumbers(target, atEnd = false) {
+    for (const el of heldNumbers) {
+      if (atEnd ? el.value.replace(/\D/g, '').length >= 12 && ABX.sanitize.cardValue(el.value) !== 'card' : target !== el && beingEdited(el)) continue;
+      heldNumbers.delete(el);
+      if (!stopCapture || stopping) continue;
+      if (ABX.sanitize.cardValue(el.value) === 'card') { secretFields.add(el); cardForms.set(el, true); }
+      else finishedNumbers.set(el, el.value);
+      const id = capture.mirror.getId(el);
+      if (id > 0) onEmit({ type: 3, timestamp: Date.now(), data: { source: 5, text: el.value, isChecked: false, id } });
+    }
+  }
+  // What a field says it is for: what the page shows with it, and its own names.
+  function fieldAsks(el) {
+    const described = (el.getAttribute('aria-describedby') || '').split(/\s+/).map(id => id && el.ownerDocument.getElementById(id)?.textContent).join(' ');
+    return [fieldLabelText(el), textBefore(el), described, el.getAttribute('name'), el.id].join(' ');
+  }
+  // Words looked for and running text (a review, a message) are no names: blur does not look for them either.
+  function runningText(el, asks) {
+    const area = el.closest('search, [role="search"]'); // with several fields, each says for itself what it is
+    return el.localName !== 'input' || el.matches('input[type="search" i], [role="searchbox"]') || (area && [...area.querySelectorAll('input, textarea')].filter(typedField).length === 1) || el.getAttribute('name') === 'q' || /(?<![a-z])(?:search|find|query|keywords?|suche)(?![a-z])/i.test(asks);
+  }
   function hashTyped() {
     if (!typedKeys.size || !queue || !ABX.detect || typeof ABX.detect.typedHashes !== 'function' || !dirty.size) return;
     editedAt = Date.now();
-    const keys = [...typedKeys].filter(([, t]) => !t.overflow);
-    if (!keys.length) { dirty.clear(); return; }
+    // after overflow only what may be a secret is still looked for: ordinary words have no room, and nothing is covered by them
+    const keys = [...typedKeys];
     const tags = [];
     for (const el of dirty) {
       const ok = ABX.detect.typedFieldAllowed({
         type: el.getAttribute('type') || (el.type || ''), autocomplete: el.getAttribute('autocomplete'), name: el.getAttribute('name'), id: el.id,
         label: fieldLabelText(el), inputmode: el.getAttribute('inputmode'), maxlength: el.getAttribute('maxlength'),
       });
-      if (!ok || (el.localName === 'input' && el.type === 'password')) {
+      const card = cardField(el), password = secretFields.has(el) || (el.localName === 'input' && el.type === 'password');
+      const v = isInputOrTextarea(el) ? el.value : el.innerText;
+      if (!ok || card || password) {
         sensitiveEls.add(el);
+        // what a field that asks for a code or a key holds stays out of labels, page names and addresses that repeat it;
+        // "!": these tags are not stored. Passwords have marks of their own, card numbers their own rules.
+        if (!card && !password) for (const s of strictOn || strictDocument(el.ownerDocument) ? [v] : ABX.detect.heldSecrets(v, fieldAsks(el) + ' ' + (el.getAttribute('autocomplete') || ''), { lines: el.localName !== 'input' })) {
+          for (const [m, t] of keys) for (const x of ABX.detect.typedHashes(t.key, s)) if (!t.h.has(x)) { t.h.add(x); tags.push(m + ':!' + x); }
+        }
         continue;
       }
-      const v = isInputOrTextarea(el) ? el.value : el.innerText;
-      let hashed = false;
+      // Strict takes out all that was typed. Elsewhere only what may be a code is kept out of what is stored; a name stays
+      // readable there and is tagged for blur, and all of it for what an agent reads.
+      const strict = strictOn || strictDocument(el.ownerDocument), asks = fieldAsks(el);
+      const secrets = ABX.detect.typedSecrets(v, asks), forBlur = !strict && !runningText(el, asks);
+      if (strict || secrets.length) ordinary.delete(el);
+      else ordinary.set(el, v);
+      let hashed = !strict && !secrets.length;
       for (const [m, t] of keys) {
-        const hashes = ABX.detect.typedHashes(t.key, v);
-        if (hashes.length) hashed = true;
-        for (const x of hashes) if (!t.h.has(x)) { t.h.add(x); tags.push(m + ':' + x); }
+        const hashes = secrets.flatMap(s => ABX.detect.typedHashes(t.key, s));
+        // "~": these tags are the first to go when the recording's list of tags is full
+        const words = t.overflow ? [] : ABX.detect.typedHashes(t.key, v, strict ? {} : { only: forBlur ? 'n:' : 'r:' });
+        if (hashes.length || (strict && words.length)) hashed = true;
+        for (const [list, mark] of [[hashes, ''], [words, '~']]) for (const x of list) if (!t.h.has(x)) { t.h.add(x); tags.push(m + ':' + mark + x); }
       }
       if (v?.trim() && !hashed) sensitiveEls.add(el);
     }
@@ -1316,6 +1753,7 @@
   }
   function onCommit(e) {
     const el = e.target;
+    releaseNumbers(e.composedPath()[0]);
     if (el?.nodeType === 1 && dirty.size) {
       const root = el.closest('[contenteditable]') || el;
       if (e.type === 'submit' || dirty.has(root) || dirty.has(el)) hashTyped();
@@ -1324,17 +1762,20 @@
   }
 
   function onInput(e) {
-    const el = e.target;
-    if (isToggleInput(el) || el?.localName === 'select') return;
+    const el = e.composedPath()[0];
+    if (isToggleInput(el) || el?.localName === 'select') return fields.touch(el);
     const key = el?.nodeType === 1 ? (el.closest('[contenteditable]') || el) : null;
     if (!key) return;
-    if (typedField(el) || key.isContentEditable) {
+    const editable = typedField(el) || key.isContentEditable;
+    if (editable) {
       dirty.add(key); typedEls.add(key); liveAt = 0;
+      fields.touch(el);
     }
+    if (!e.isTrusted || !(editable || el.localName === 'input')) return;
     const now = Date.now();
     const prev = lastTyped.get(key) || 0;
     lastTyped.set(key, now);
-    if (now - prev > 4000) step(L.stepFor(el, 'type', null, labelOpts())); // never the typed value
+    if (now - prev > 4000) step(L.stepFor(el, 'type', null, labelOpts(el))); // never the typed value
   }
   function onMetadataEdit(e) {
     const el = e.composedPath()[0];
@@ -1345,13 +1786,14 @@
       editedAt = Date.now();
       typedEls.add(el.closest('[contenteditable]') || el);
     }
-    if (isPassword) sensitiveEls.add(el);
+    if (isPassword) { sensitiveEls.add(el); secretFields.add(el); passwords?.watch(el); }
+    readPasswords();
   }
   function onKey(e) {
     if (e.key === 'Enter' || e.key === 'Escape' || e.key === 'Tab') {
       if (e.key === 'Enter') hashTyped();
       if (e.key === 'Enter' && e.target?.closest?.(nativeEnterControl)) return;
-      step(L.stepFor(e.target, 'key', { key: e.key }, labelOpts()));
+      step(L.stepFor(e.target, 'key', { key: e.key }, labelOpts(e.target)));
     }
   }
 
@@ -1361,13 +1803,21 @@
     // a page going into the back/forward cache is frozen too; that is a navigation, not the tab being frozen
     if (cachedAt) return;
     post({ type: 'life', pageId, epoch, ts: Date.now(), state: 'frozen' });
+    asleep = true;
   }
   function onResume() {
+    asleep = false;
     if (cachedAt) return; // back from the cache: onPageShow reconnects and the worker asks for the snapshot
     post({ type: 'life', pageId, epoch, ts: Date.now(), state: 'resumed' });
     try { capture.takeFullSnapshot(true); } catch (e) { /* not recording */ }
     flush();
   }
+  // Which colour scheme the page is shown in, so a replay can show it the same (stage/replay-scheme.js): whether the
+  // system asks for dark, after every full snapshot and when it changes. Nothing of the page is in the note.
+  const darkAsked = matchMedia('(prefers-color-scheme: dark)');
+  const schemeNote = (timestamp) => ({ type: 5, timestamp, data: { tag: 'abx-scheme', payload: { dark: darkAsked.matches } } });
+  darkAsked.addEventListener('change', () => { if (stopCapture && !stopping) onEmit(schemeNote(Date.now())); });
+
   let visibilityTimer = null;
   function onVisibility() {
     seenScroll = scrollPos(); // what the recorder's own scroll events covered while the page was shown
@@ -1381,10 +1831,20 @@
     }, 400);
     flush();
   }
-  function drainCapture() {
+  function drainCapture(atEnd = false) {
     if (!stopCapture) return;
     try { capture.addCustomEvent('abx-drain', {}); } catch (e) { /* capture stopped */ }
-    canvasUpdates?.sample(Date.now(), true);
+    writeFields(true);
+    // What follows was so before Stop, whatever time it is written at. It leaves in a batch of its own: the time up to
+    // which a batch is kept covers everything in it, and what the page did after Stop must not come along. A page that
+    // heard of Stop late is not looked at: its canvases and panels may show what it did since.
+    flush();
+    drainingHeld = true;
+    try {
+      for (const sampler of scrollSamplers) sampler.flush();
+      if (atEnd) releaseNumbers(null, true);
+      if (!heardLate) { samplePanels(true); canvasUpdates?.sample(Date.now(), true); }
+    } finally { drainingHeld = false; }
     if (wantAssets() && assetPending.size) {
       flush([...assetPending].map(url => url.slice(0, 2048)));
       assetPending.clear();
@@ -1393,9 +1853,10 @@
   }
   function onPageHide(e) {
     hashTyped();
-    drainCapture();
+    drainCapture(true);
     flush();
     if (queue?.dropped) resend(true);
+    if (keeper && queue && e?.type === 'pagehide') post({ type: 'pageTail', pageId, count: queue.nextSeq });
     // the browser may keep this page in the back/forward cache and show it again; Chrome closes the port meanwhile
     if (e && e.persisted === true) cachedAt = Date.now();
   }
@@ -1419,7 +1880,96 @@
   function captureSettings() {
     const snap = P.withDefaults((state && state.settings) || settings);
     return Object.assign({}, snap, {
-      maskAllInputs: true, strictPrivacy: !!(settings.strictPrivacy || snap.strictPrivacy), strictSites: settings.strictSites, blur: settings.blur,
+      strictPrivacy: !!(settings.strictPrivacy || snap.strictPrivacy), strictSites: settings.strictSites, blur: settings.blur,
+    });
+  }
+  // ---------- excluded pages in frames of this page ----------
+  // An exclusion covers a page wherever it is shown. The library can read a frame of the same site, so each frame is
+  // judged by its own address when it is about to be written, and again for everything it does after that: a frame
+  // can change its address without loading a page. A frame with no web address of its own (about:blank, srcdoc, blob:)
+  // is part of the page that made it. An excluded frame is an empty frame in the recording, with no steps from it.
+  const watchedFrames = new Map(); // document of a frame the library follows -> whether it is captured as Strict
+  let attachedFrames = new WeakSet(); // frame documents written since the last full snapshot
+  const skippedFrames = new Set(); // <iframe> elements left out, looked at again when they change
+  let leavingFrames = false;
+  function excludedDocument(doc) {
+    try {
+      for (let d = doc; d && d !== document; d = d.defaultView?.frameElement?.ownerDocument) {
+        if (/^https?:/i.test(d.URL) && P.excludedBy(d.URL, settings)) return true;
+      }
+    } catch (e) { return true; }
+    return false;
+  }
+  // A site that is always recorded in Strict is so in a frame too, by the same rule for its address.
+  function strictDocument(doc) {
+    if (!doc || doc === document) return strictOn;
+    try {
+      for (let d = doc; d && d !== document; d = d.defaultView?.frameElement?.ownerDocument) {
+        if (/^https?:/i.test(d.URL) && P.strictFor(d.URL, captureSettings())) return true;
+      }
+    } catch (e) { return true; }
+    return strictOn;
+  }
+  // The frame's address now asks for something else than it was captured with.
+  const frameChanged = (doc) => !!doc && doc !== document && (excludedDocument(doc) || (watchedFrames.has(doc) && watchedFrames.get(doc) !== strictDocument(doc)));
+  // The document an event of the library is about: each one comes from the observers of a single document.
+  function documentOf(ev) {
+    const d = ev.data || {};
+    const of = (id) => { const node = id > 0 ? capture.mirror.getNode(id) : null; return node && (node.nodeType === 9 ? node : node.ownerDocument); };
+    const own = of(d.id);
+    if (own) return own;
+    for (const [list, key] of [[d.positions, 'id'], [d.adds, 'parentId'], [d.texts, 'id'], [d.attributes, 'id'], [d.removes, 'parentId']]) {
+      for (const x of list || []) { const doc = of(x[key]); if (doc) return doc; }
+    }
+    return [...watchedFrames.keys()].find(frameChanged) || null; // not known: left out while any frame has changed
+  }
+  capture.skipFrame = (frame) => {
+    if (!excludedDocument(frame.contentDocument)) return false;
+    skippedFrames.add(frame);
+    frame.addEventListener('load', checkFrames);
+    return true;
+  };
+  // The address each frame shows, for rules that go by address when a recording is watched: an 'abx-frame' event names
+  // the <iframe> by its node id, after each time the frame is written and when its address changes. The address is
+  // cleaned like a tab's, and redacted when the frame is captured in Strict, also for the page around it. A frame with no web address of its own has none: it goes by the page around it.
+  let frameAddress = new WeakMap(); // document of a frame -> { raw, url, open: cleaned while someone was typing }
+  let actingFrame = 0;              // node id of the <iframe> an action being handled was made in
+  const frameNode = (doc) => { try { const el = doc?.defaultView?.frameElement; return el ? capture.mirror.getId(el) : -1; } catch (e) { return -1; } };
+  function noteFrame(doc) {
+    const id = frameNode(doc), known = frameAddress.get(doc);
+    if (!(id > 0) || !/^https?:/i.test(doc.URL) || (known && known.raw === doc.URL && !known.open) || excludedDocument(doc)) return;
+    const { url } = metadata(doc.URL, undefined, doc);
+    frameAddress.set(doc, { raw: doc.URL, url, open: editing() });
+    if (url && url !== known?.url) onEmit({ type: 5, timestamp: Date.now(), data: { tag: 'abx-frame', payload: { id, url } } });
+  }
+  function checkFrames() {
+    if (!stopCapture || stopping || leavingFrames) return;
+    for (const doc of watchedFrames.keys()) {
+      if (!doc.defaultView) watchedFrames.delete(doc); // the frame has moved on, or is gone
+      else if (frameChanged(doc)) return leaveFrames();
+      else if (attachedFrames.has(doc)) noteFrame(doc);
+    }
+    let back = false;
+    for (const frame of skippedFrames) {
+      let doc = null;
+      try { doc = frame.contentDocument; } catch (e) { doc = null; }
+      if (frame.isConnected && (!doc || excludedDocument(doc))) continue;
+      skippedFrames.delete(frame);
+      frame.removeEventListener('load', checkFrames);
+      back ||= frame.isConnected;
+    }
+    if (back) { try { capture.takeFullSnapshot(true); } catch (e) { /* not recording */ } }
+  }
+  // Starting again is the way to take the library's observers off one frame; the new snapshot has the frame empty.
+  function leaveFrames() {
+    if (leavingFrames) return;
+    leavingFrames = true;
+    queueMicrotask(() => {
+      leavingFrames = false;
+      if (!stopCapture || stopping) return;
+      drainCapture();
+      endCapture();
+      startCapture();
     });
   }
   function frameActions() {
@@ -1438,12 +1988,14 @@
     };
     return { observer(_, view) {
       if (view === window) return () => {};
-      roots.set(view.document, view.document.documentElement);
+      const doc = view.document;
+      watchedFrames.set(doc, strictDocument(doc));
+      roots.set(doc, doc.documentElement);
       const frame = view.frameElement;
       frame?.addEventListener('load', onLoad);
       const detach = listenForActions(view);
       const unwatch = watchResources(view); // what the frame's own document loads
-      return () => { frame?.removeEventListener('load', onLoad); detach(); unwatch(); };
+      return () => { watchedFrames.delete(doc); frame?.removeEventListener('load', onLoad); detach(); unwatch(); };
     } };
   }
   function trackCanvases() {
@@ -1612,20 +2164,36 @@
     const base = cfg.record.maskTextFn;
     const strictRedact = base ? (t) => base(scrubBeforeStrict(t, typedOverflow)) : (t) => String(t).replace(/\S/g, '*');
     if (base) cfg.record.maskTextFn = strictRedact;
+    // for a frame that is Strict in a page that is not
+    const frameMask = strictOn ? null : R.captureConfig(s, { strict: true, detect }).record.maskTextFn;
+    frameText = frameMask ? (t) => frameMask(scrubBeforeStrict(t, typedOverflow)) : strictRedact;
+    assetBlock = cfg.record.blockSelector || '';
     sanitizer = ABX.sanitize && typeof ABX.sanitize.createSanitizer === 'function'
       ? ABX.sanitize.createSanitizer({
-        strict: strictOn, redactText: strictRedact, scrubText: scrubLive, scrubUrl: scrubUrlTyped,
+        strict: strictOn, redactText: strictOn ? strictRedact : frameText, strictDocument: id => strictDocument(capture.mirror.getNode(id)), renamed: (from, to) => renamedUrls.set(from, to), scrubText: strictOn ? scrubLive : null, scrubUrl: scrubUrlTyped,
+        field: id => capture.mirror.getNode(id), secrets: secretFields, isCard: cardField, held: mayBeCard, password: el => passwords?.watch(el),
+        leftOut: id => { const el = capture.mirror.getNode(id); return !el || !!(assetBlock && el.matches?.(assetBlock)); },
         scrubLinkText: (t) => scrubBeforeStrict(t, typedOverflow),
       })
       : null;
+    passwords?.site(ABX.detect?.siteWords?.([location.href]));
     preset = cfg.preset;
     idle = false;
     lastActivity = Date.now();
     const plugins = s.recordIframes ? [frameActions()] : [];
-    assetBlock = ['.rr-block', cfg.record.blockSelector].filter(Boolean).join(',');
     if (!resourceWatch) resourceWatch = watchResources(window);
     canvasUpdates = s.recordCanvas ? trackCanvases() : null;
+    // one sampler for the document and one for each frame and shadow root the library watches
+    const waitMs = cfg.record.sampling.scroll;
+    scrollSamplers.clear();
+    cfg.record.sampling.scrollPanels = (write) => {
+      const sampler = R.createScrollSampler({ waitMs, write });
+      scrollSamplers.add(sampler);
+      return { scrolled: sampler.scrolled, stop() { sampler.stop(); scrollSamplers.delete(sampler); } };
+    };
     stopCapture = capture(Object.assign({ emit: onEmit }, cfg.record, { recordCanvas: false, plugins, allowParsing: allowParsing === true })) || null;
+    if (stopCapture && keeper) globalThis.__offviewPage?.ready(pageId, keeper);
+    if (stopCapture) film();
     if (stopCapture) checkParts(true);
     // the full snapshot just taken holds the position the page is at: a scroll made before the first look counts from here
     seenScroll = scrollPos();
@@ -1634,6 +2202,11 @@
       wakeObserver = new MutationObserver(onPageMutation);
       wakeObserver.observe(document, { childList: true, subtree: true, attributes: true, characterData: true });
     }
+  }
+  function film() {
+    const now = globalThis.__offviewFilmed;
+    if (now && filmed && now.pageId === pageId && now.sessionId === filmed.sessionId && now.tabId === filmed.tabId) return;
+    globalThis.__offviewFilmed = filmed && { ...filmed, pageId, readyAt: Date.now() };
   }
   function endCapture() {
     waitingForDocument = false;
@@ -1646,32 +2219,24 @@
     try { stopCapture(); } catch (e) { /* ignore */ }
     stopCapture = null;
     idle = false;
-  }
-
-  function onStorage(changes, area) {
-    if (area !== 'local') return;
-    if (changes[P.SETTINGS_KEY] && !stopping) {
-      settings = P.withDefaults(changes[P.SETTINGS_KEY].newValue);
-      if (P.excludedBy(location.href, settings)) return stop(true);
-      const s = captureSettings();
-      const strict = !!(s.strictPrivacy || P.strictFor(location.href, s));
-      if (strict !== strictOn) {
-        flush();
-        endCapture();
-        startCapture(); // new full snapshot with the new privacy options
-      }
-    }
+    for (const frame of skippedFrames) frame.removeEventListener('load', checkFrames);
+    skippedFrames.clear();
   }
 
   const docEvents = [['change', onChange], ['input', onInput], ['keydown', onKey], ['focusin', onFocusIn], ['focusout', onCommit], ['submit', onCommit]];
   function listenForActions(view) {
     const controller = new AbortController();
     const opts = { capture: true, signal: controller.signal };
-    view.addEventListener('beforeinput', onMetadataEdit, opts);
-    view.addEventListener('input', onMetadataEdit, opts);
-    for (const [t, f] of docEvents) view.document.addEventListener(t, f, opts);
-    for (const t of ACTIVITY) view.addEventListener(t, onActivity, { ...opts, passive: true });
-    view.addEventListener('click', onClick, opts);
+    const doc = view.document;
+    const here = (f) => (view === window ? f : (e) => { if (frameChanged(doc)) checkFrames(); if (excludedDocument(doc)) return; const outer = actingFrame; actingFrame = frameNode(doc); try { f(e); } finally { actingFrame = outer; } });
+    // before the page's own handlers, which may show the password or empty its field
+    for (const t of ['change', 'click', 'keydown', 'submit']) view.addEventListener(t, here(readPasswords), opts);
+    view.addEventListener('beforeinput', here(onMetadataEdit), opts);
+    view.addEventListener('input', here(onMetadataEdit), opts);
+    for (const [t, f] of docEvents) doc.addEventListener(t, here(f), opts);
+    for (const t of ACTIVITY) view.addEventListener(t, here(onActivity), { ...opts, passive: true });
+    view.addEventListener('click', here(onClick), opts);
+    for (const t of ['click', 'auxclick']) view.addEventListener(t, here(onNewTab), { signal: controller.signal });
     return () => controller.abort();
   }
   let stopActions;
@@ -1683,7 +2248,6 @@
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('pagehide', onPageHide);
     window.addEventListener('pageshow', onPageShow);
-    chrome.storage.onChanged.addListener(onStorage);
     chrome.runtime.onMessage.addListener(onMetadataRequest);
   }
   function removeListeners() {
@@ -1694,7 +2258,6 @@
     document.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('pagehide', onPageHide);
     window.removeEventListener('pageshow', onPageShow);
-    try { chrome.storage.onChanged.removeListener(onStorage); } catch (e) { /* context gone */ }
     try { chrome.runtime.onMessage.removeListener(onMetadataRequest); } catch (e) { /* context gone */ }
   }
 
@@ -1702,11 +2265,14 @@
   function stop(discard) {
     if (stopping) return;
     discard ||= !!P.excludedBy(location.href, settings);
-    if (!discard) { hashTyped(); drainCapture(); }
+    if (!discard) { hashTyped(); drainCapture(true); }
     stopping = true;
+    if (keeper) globalThis.__offviewPage?.end();
+    globalThis.__offviewFilmed = null;
     endCapture();
     if (!discard) flush();
     if (!discard && queue?.dropped) resend(true);
+    if (keeper && queue && !discard) post({ type: 'pageTail', pageId, count: queue.nextSeq });
     removeListeners();
     if (window.__abxActive === token) window.__abxActive = null; // a new recording may inject a fresh instance
     if (discard || !queue || !queue.unackedCount) return finish();
@@ -1715,6 +2281,11 @@
   }
   function finish() {
     if (finished) return;
+    if (keeper && stopping && !queue?.unackedCount) {
+      const receipt = { offviewPage: { pageId, drained: true, count: queue.nextSeq } };
+      const confirm = () => chrome.runtime.sendMessage(receipt);
+      confirm().catch(() => { if (alive()) confirm().catch(() => {}); });
+    }
     finished = true;
     if (!stopping) { stopping = true; endCapture(); removeListeners(); }
     if (timer) clearInterval(timer);
@@ -1723,6 +2294,7 @@
     reconnectTimer = null;
     if (unhookErrors) { unhookErrors(); unhookErrors = null; }
     if (resourceWatch) { resourceWatch(); resourceWatch = null; }
+    if (fieldsPort) { fieldsPort.close(); fieldsPort = null; }
     if (port) { try { port.disconnect(); } catch (e) { /* ignore */ } }
     port = null;
     queue = null;
@@ -1730,13 +2302,6 @@
   }
 
   async function boot() {
-    const r = await chrome.storage.local.get(P.SETTINGS_KEY);
-    settings = P.withDefaults(r[P.SETTINGS_KEY]);
-    if (P.excludedBy(location.href, settings)) {
-      finished = true;
-      if (window.__abxActive === token) window.__abxActive = null;
-      return;
-    }
     pageId = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
     queue = R.createQueue();
     if (D) unhookErrors = D.hookErrors(window, dlog, (f) => f.startsWith(chrome.runtime.getURL('')));

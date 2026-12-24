@@ -60,11 +60,29 @@
       .replace(URL_RE, (m, a, b, c) => 'url("' + abs(a != null ? a : b != null ? b : c) + '")');
   }
 
-  // The @import rules in a text: [{ url, media, text }] (url as written).
-  function imports(css) {
+  // The @import rules in a text: [{ url, media, text }] (url as written), never one inside a comment. leading: the
+  // text is a stylesheet as served, where the browser loads only the @imports before any other rule (after @charset
+  // and @layer statements); text this code wrote can have a leftover @import after rules it put in place.
+  const COMMENT_RE = /\/\*[\s\S]*?(?:\*\/|$)/g;
+  const LEAD_RE = /(?:\s|<!--|-->|@charset\s*(?:"[^"]*"|'[^']*')\s*;|@layer\s+[^;{}]+;)*/y;
+  function imports(css, leading = false) {
     const out = [];
-    String(css).replace(IMPORT_RE, (text, a, b, c, d, e, media) => { out.push({ url: [a, b, c, d, e].find((x) => x != null) || '', media: String(media || '').trim(), text }); return text; });
-    return out;
+    const text = String(css).replace(COMMENT_RE, ' ');
+    const add = (m) => out.push({ url: [m[1], m[2], m[3], m[4], m[5]].find((x) => x != null) || '', media: String(m[6] || '').trim(), text: m[0] });
+    if (!leading) {
+      for (const m of text.matchAll(IMPORT_RE)) add(m);
+      return out;
+    }
+    const one = new RegExp(IMPORT_RE.source, 'iy');
+    for (let at = 0; ;) {
+      LEAD_RE.lastIndex = at;
+      LEAD_RE.exec(text);
+      one.lastIndex = LEAD_RE.lastIndex;
+      const m = one.exec(text);
+      if (!m || (!m[0].endsWith(';') && text.slice(one.lastIndex).trim())) return out;
+      add(m);
+      at = one.lastIndex;
+    }
   }
   // The rules of an imported sheet under the conditions of its @import ("layer(a) supports(display: grid) screen"),
   // written as blocks. null: a condition this cannot read, so the @import is better left as it is.
@@ -123,7 +141,7 @@
         if (isSheetLink(n) && typeof a.href === 'string' && a.href && typeof a._cssText !== 'string') found.links.push({ id: n.id, href: a.href, media: String(a.media || '').trim().toLowerCase() });
         if (typeof a._cssText === 'string' && a._cssText.includes('@import')) for (const i of imports(a._cssText)) if (i.url) found.imports.push(i.url);
       }
-      if (n.isStyle === true && typeof n.textContent === 'string' && n.textContent.includes('@import')) for (const i of imports(n.textContent)) if (i.url) found.imports.push(i.url);
+      if (n.isStyle === true && typeof n.textContent === 'string' && n.textContent.includes('@import')) for (const i of imports(n.textContent, true)) if (i.url) found.imports.push(i.url);
       for (const c of n.childNodes || []) walk(c);
     };
     walk(node);
@@ -211,8 +229,25 @@
     };
   }
   function assetCss(css, get) {
-    if (typeof css !== 'string' || css.indexOf('url(') < 0) return css;
-    return css.replace(URL_RE, (m, a, b, c) => { const d = get(a != null ? a : b != null ? b : c); return d ? 'url("' + d + '")' : m; });
+    if (css && typeof css === 'object') {
+      let out = css;
+      for (const [key, entry] of Object.entries(css)) {
+        const value = Array.isArray(entry) ? entry[0] : entry;
+        if (typeof value !== 'string') continue;
+        const next = assetCss(value, get);
+        if (next === value) continue;
+        if (out === css) out = { ...css };
+        out[key] = Array.isArray(entry) ? [next, entry[1]] : next;
+      }
+      return out;
+    }
+    if (typeof css !== 'string' || !/url\(/i.test(css)) return css;
+    return css.replace(URL_RE, (m, a, b, c) => {
+      const raw = a ?? b ?? c, d = get(raw);
+      if (d == null) return m;
+      const logo = !d.includes('#') && /logo/i.test(String(raw).split(/[?#]/)[0].split('/').pop());
+      return 'url("' + d + (logo ? '#abx-logo' : '') + '")';
+    });
   }
   // srcset -> the candidate the recording has ('' when none): the page chose it, so it is the one that was shown
   function assetSrcset(value, get) {
@@ -238,9 +273,12 @@
       else if (d) edit().srcset = d;
     }
     for (const k of ['style', '_cssText']) {
-      if (typeof a[k] !== 'string') continue;
       const css = assetCss(a[k], get);
       if (css !== a[k]) edit()[k] = css;
+    }
+    if (tag === 'img' && a.src !== attributes.src) {
+      if (/logo/i.test(String(attributes.srcset || attributes.src || '').split(/[?#]/)[0].split('/').pop())) edit()['data-abx-logo'] = '';
+      else if (!snapshot) drop('data-abx-logo');
     }
     return a;
   }
@@ -255,14 +293,17 @@
     const get = assetLookup(map);
     const tags = new Map();
     const sized = new Set(); // elements the page gave a width or a height attribute
-    const node = (n) => {
+    const node = (n, parentTag) => {
       if (!n) return n;
       if (n.tagName) tags.set(n.id, String(n.tagName).toLowerCase());
       if (n.attributes && (n.attributes.width != null || n.attributes.height != null)) sized.add(n.id);
       const attributes = n.attributes ? assetAttributes(tags.get(n.id), n.attributes, get, true) : n.attributes;
       let textContent = n.textContent;
-      if (n.isStyle === true && typeof textContent === 'string') textContent = assetCss(textContent, get);
-      const childNodes = n.childNodes && n.childNodes.map(node);
+      if (n.isStyle === true || (parentTag === 'style' && n.type === 3)) {
+        tags.set(n.id, '#style');
+        textContent = assetCss(textContent, get);
+      }
+      const childNodes = n.childNodes && n.childNodes.map(child => node(child, tags.get(n.id)));
       if (attributes === n.attributes && textContent === n.textContent && (!childNodes || childNodes.every((c, i) => c === n.childNodes[i]))) return n;
       return { ...n, ...(attributes ? { attributes } : {}), ...(textContent !== n.textContent ? { textContent } : {}), ...(childNodes ? { childNodes } : {}) };
     };
@@ -293,7 +334,7 @@
       const d = e.data;
       if (d.source === 0) {
         let changed = false;
-        const adds = Array.isArray(d.adds) ? d.adds.map((a) => { const x = a && node(a.node); if (!a || x === a.node) return a; changed = true; return { ...a, node: x }; }) : d.adds;
+        const adds = Array.isArray(d.adds) ? d.adds.map((a) => { const x = a && node(a.node, tags.get(a.parentId)); if (!a || x === a.node) return a; changed = true; return { ...a, node: x }; }) : d.adds;
         const attributes = Array.isArray(d.attributes) ? d.attributes.map((a) => {
           if (!a || !a.attributes) return a;
           const x = assetAttributes(tags.get(a.id), a.attributes, get, false);
@@ -301,7 +342,7 @@
           changed = true; return { ...a, attributes: x };
         }) : d.attributes;
         const texts = Array.isArray(d.texts) ? d.texts.map((t) => {
-          if (!t || typeof t.value !== 'string' || t.value.indexOf('url(') < 0) return t;
+          if (!t || tags.get(t.id) !== '#style') return t;
           const v = assetCss(t.value, get);
           if (v === t.value) return t;
           changed = true; return { ...t, value: v };
@@ -395,7 +436,7 @@
     };
   }
 
-  const api = { ASSET_TAG, ASSET_MAX, DOCUMENT_ASSETS_MAX, ASSETS_RECORDING_MAX, ASSET_CACHE_MAX, TEXT_CACHE_MAX, assetKey, assetType, dataUrl, readAsset, assetBytes, admitAsset, applyPageAssets,
+  const api = { ASSET_TAG, ASSET_MAX, DOCUMENT_ASSETS_MAX, ASSETS_RECORDING_MAX, ASSET_CACHE_MAX, TEXT_CACHE_MAX, assetKey, assetType, dataUrl, readAsset, assetBytes, admitAsset, applyPageAssets, assetCss,
     STYLE_TAG, SHEET_MAX, DOCUMENT_SHEETS_MAX, RECORDING_MAX, IMPORT_DEPTH, isHttp, importAddress, absolutize, imports, inlineImports, looksLikeCss, isSheetLink, wrap, pending, applyPageStyles, createTextCache };
   root.ABX = root.ABX || {};
   root.ABX.styles = api;

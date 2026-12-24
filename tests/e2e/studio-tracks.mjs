@@ -71,7 +71,8 @@ try {
   const width = (await page.locator('#tlView').boundingBox()).width;
   await page.mouse.move(edge.x + 5, edge.y + 6);
   await page.mouse.down();
-  await page.mouse.move(edge.x + 5 + width / 12, edge.y + 6, { steps: 5 });
+  const second = width * 1000 / await page.evaluate(() => window.__abx.model.end - window.__abx.model.start);
+  await page.mouse.move(edge.x + 5 + second, edge.y + 6, { steps: 5 });
   await page.mouse.up();
   assert.match(await page.textContent('.cut-duration'), /^Cut 0:0(5\.9|6\.0)$/);
   await page.keyboard.press('Control+z');

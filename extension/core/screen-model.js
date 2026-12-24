@@ -4,6 +4,8 @@
 // except drawing (the stage gives it a video player instead of a page replayer).
 import { laneSpan } from './screen-lane.js';
 import { frozenSpans } from './window-coverage.js';
+import { urlAt } from './session.js';
+import { isTabVideo, steadyVideo, tabVideo, withoutPages } from './tab-video.js';
 
 export const SCREEN_ACT_MIN = 3;   // changed frames in a second before the second counts as activity (a cursor blink is 1-2)
 export const SCREEN_ACT_W = 0.4;   // below a step's weight: a changing screen never takes the stage on its own
@@ -22,8 +24,27 @@ export function hasScreenFrame(t, ts) {
     !t.screen.gaps?.some(g => ts >= g.from && ts < (g.to ?? Infinity));
 }
 
+export function frozenAt(t, ts) {
+  return !!t.frozen?.some(s => s.t0 <= ts && ts < s.t1);
+}
+
+export function walkthroughScreens(model) {
+  const affected = new Map();
+  for (const t of model.tabs) {
+    if (!automaticScreen(t)) continue;
+    const frozen = t.life?.filter(s => s.kind === 'covered');
+    if (!frozen?.length) continue;
+    const gaps = [...(t.screen.gaps || []), ...frozen.map(s => ({ from: s.t0, to: s.t1 }))].sort((a, b) => a.from - b.from);
+    affected.set(t.tabId, { ...t, frozen, screen: { ...t.screen, gaps } });
+  }
+  if (!affected.size) return model;
+  const usable = a => !affected.has(a.tabId) || !frozenAt(affected.get(a.tabId), a.ts);
+  return { ...model, tabs: model.tabs.map(t => affected.get(t.tabId) || t), act: model.act.filter(usable),
+    ...(model.videoChanges && { videoChanges: model.videoChanges.filter(usable) }) };
+}
+
 export function screenLaneTab(lane, steps, keep, chat) {
-  if (!lane || typeof lane.laneId !== 'number' || lane.laneId >= 0) return null;
+  if (!lane || typeof lane.laneId !== 'number' || lane.laneId >= 0 || isTabVideo(lane)) return null;
   if (keep) {
     const saved = laneSpan(lane, []);
     lane = { ...lane, trimmed: { from: Math.max(saved.start, keep.from), to: Math.min(saved.end, keep.to) } };
@@ -48,6 +69,36 @@ export function screenLaneTab(lane, steps, keep, chat) {
     interactions: own.filter((s) => s.kind === 'marker' || s.kind === 'away').length,
     closedAt: null, life,
   };
+}
+
+// The pictures of a tab belong to that tab: they are never a lane of their own in Studio.
+export function attachTabVideo(tabs, lanes, trim) {
+  for (const lane of lanes || []) {
+    if (!isTabVideo(lane)) continue;
+    const t = tabs.find((x) => x.tabId === lane.tabId);
+    const video = t && tabVideo(lane, trim?.from ?? 0, trim?.to ?? Infinity);
+    // a tab that cannot be rebuilt has nothing else to show
+    if (video) t.video = steadyVideo(video, { short: !t.emptyReplay && !t.errorOnly });
+  }
+}
+
+// The same model with every tab's pictures as a video lane right after the tab, for an export that makes a file of each.
+// excluded(url): a page the person does not want in a film. It is cut out of the video.
+export function withTabVideoLanes(model, excluded = () => false) {
+  if (!model.tabs.some((t) => t.video)) return model;
+  const lane = ({ tabId, name, host, firstUrl, url, video }) => {
+    const start = video.parts[0].from, end = video.parts.at(-1).to;
+    return {
+      tabId: video.laneId, of: tabId, kind: 'screen', screen: video, events: [], start, end, spans: [{ t0: start, t1: end }],
+      emptyReplay: !video.frames, title: '', firstUrl, url, name: (host || name || 'Tab') + ' (tab video)', host, favicon: '', status: 'live', navs: [],
+      sizes: [{ ts: start, w: video.w || 1280, h: video.h || 720 }], clicks: [], inputs: [], rois: [], changes: [], interactions: 0, closedAt: null, life: [],
+    };
+  };
+  return { ...model, tabs: model.tabs.flatMap((t) => {
+    if (!t.video) return [t];
+    const tab = { ...t, video: withoutPages(t.video, (t.navs || []).map((n) => n.ts), (T) => (t.navs ? urlAt(t, T) : t.firstUrl || t.url), excluded) };
+    return tab.video.parts.some((p) => p.kind !== 'gap') ? [tab, lane(tab)] : [tab];
+  }) };
 }
 
 // Activity entries from the lane's changed-frames-per-second record: only sustained change counts.

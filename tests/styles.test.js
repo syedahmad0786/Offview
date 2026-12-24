@@ -49,7 +49,7 @@ test('addresses inside fetched text are made absolute against the sheet, data: l
   assert.ok(out.includes('@import url("https://cdn.test/css/y.css") screen'), out);
 });
 
-// browser regression: a NASA page's own sheet had "@import url('//fonts.googleapis.com/css?family=...')". The
+// Seen live in Aside: a NASA page's own sheet had "@import url('//fonts.googleapis.com/css?family=...')". The
 // address has no scheme, so it was not an http(s) address to the recorder: counted as missing, and never asked for.
 test('an @import without a scheme takes the scheme of its sheet, else of the page', () => {
   const written = '//fonts.example.test/css?family=Montserrat:100';
@@ -69,6 +69,18 @@ test('@import rules are found in each of their spellings', () => {
   const found = ST.imports('@import url("https://a.test/1.css");@import url(https://a.test/2.css) screen and (min-width: 5px);\n@import \'https://a.test/3.css\';a{color:red}');
   assert.deepEqual(found.map((i) => [i.url, i.media]), [['https://a.test/1.css', ''], ['https://a.test/2.css', 'screen and (min-width: 5px)'], ['https://a.test/3.css', '']]);
   assert.deepEqual(ST.imports('a{color:red}'), []);
+});
+
+test('an @import in a comment or after other rules is not one the browser loads', () => {
+  const css = '@charset "utf-8";\n@layer base, theme;\n/* @import url("https://a.test/commented.css"); */@import url("https://a.test/live.css") screen;' +
+    '@import "https://a.test/last.css";.a{color:red}@import url("https://a.test/late.css");/* unclosed @import "https://a.test/tail.css";';
+  assert.deepEqual(ST.imports(css, true).map((i) => [i.url, i.media]), [['https://a.test/live.css', 'screen'], ['https://a.test/last.css', '']]);
+  assert.deepEqual(ST.imports(css).map((i) => i.url), ['https://a.test/live.css', 'https://a.test/last.css', 'https://a.test/late.css'], 'text this code wrote keeps leftovers after rules, never commented ones');
+  assert.deepEqual(ST.imports('.a{}@import "https://a.test/x.css";', true), []);
+  assert.deepEqual(ST.imports('@layer a { .x{} } @import "https://a.test/x.css";', true), [], 'a @layer block is a rule');
+  assert.deepEqual(ST.imports('@import "https://a.test/eof.css"', true).map((i) => i.url), ['https://a.test/eof.css'], 'the last rule may end the text without a semicolon');
+  const style = { type: 0, childNodes: [{ type: 2, tagName: 'style', id: 2, attributes: {}, childNodes: [{ type: 3, id: 3, isStyle: true, textContent: '/* @import "https://a.test/c.css"; */.y{}@import "https://a.test/after.css";' }] }] };
+  assert.deepEqual(ST.pending(style).imports, [], 'a <style> as the page wrote it');
 });
 
 test('a known @import is replaced by its text under its conditions; an unknown one is left', () => {

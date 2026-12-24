@@ -26,10 +26,11 @@ export async function readLiveIndex(db, id, previous) {
   };
   await txDone(tx);
   if (!session.result || session.result.discardedAt || session.result.endedAt) return null;
-  const { startedAt, typed, chatHidden, codeHidden, chatRev, settings, blurNodes } = session.result;
+  const { startedAt, typed, chatHidden, chatSource, codeHidden, chatRev, settings, blurNodes, pageBlur, startsClear, originalFields, imported, agents } = session.result;
   if (typed?.h?.length && !key.result) throw new Error('Typed-text protection is unavailable.');
   return {
-    session: { startedAt, typed, chatHidden, codeHidden: codeHidden ?? settings?.hideCode, chatRev, blurNodes },
+    session: { startedAt, typed, chatHidden, ...(chatSource && { chatSource }), codeHidden: codeHidden ?? settings?.hideCode, chatRev, blurNodes,
+      ...(pageBlur && { pageBlur }), ...(startsClear && { startsClear }), ...(originalFields && { originalFields }), ...(imported && { imported }), ...(agents && { agents }) },
     rows, key: key.result, tabs: tabs.result, pages: pages.result.filter(p => Number.isFinite(p.firstFull)),
   };
 }

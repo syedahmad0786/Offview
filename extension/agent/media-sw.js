@@ -19,7 +19,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 //   log(type, fields), limits (tests)
 export function installAgentMedia(o) {
   let mdbp = null;
-  const mdb = () => (mdbp ||= openMediaDB().catch((e) => { mdbp = null; throw e; }));
+  const mdb = () => (mdbp ||= openMediaDB(() => { mdbp = null; }).catch((e) => { mdbp = null; throw e; }));
 
   // The revision of a stopped recording whose replay source is sealed (the same rule the agent video uses).
   async function prepare(id) {
@@ -110,10 +110,16 @@ export function installAgentMedia(o) {
       if (msg.op === 'export') return await person.export(session, version);
       if (msg.op === 'walkthrough') {
         return await person.walkthrough(session, { fps: msg.fps === 30 ? 30 : 15, speed: [1, 2, 4].includes(msg.speed) ? msg.speed : 1, keep: (Array.isArray(msg.keep) ? msg.keep : []).filter(Number.isSafeInteger).slice(0, 200),
-          recorded: msg.recorded === true, hidden: Array.isArray(msg.hidden) ? msg.hidden.filter(Number.isInteger).slice(0, 200) : [] });
+          recorded: msg.recorded === true, agentFilm: msg.agentFilm === true, hidden: Array.isArray(msg.hidden) ? msg.hidden.filter(Number.isInteger).slice(0, 200) : [] });
       }
       return { error: 'Offview does not know this request.' };
     } catch (e) {
+      if (msg.op === 'walkthrough') {
+        const simple = e?.saving ? 'saving' : e?.extra?.noIndex ? 'index' : ({
+          conflict: 'busy', timeout: 'timeout', not_found: 'missing', forbidden: 'privacy',
+        })[e?.code] || 'worker';
+        return { ok: false, simple };
+      }
       return fail(e instanceof AgentError ? e.message : 'Offview could not show this edit.');
     }
   }

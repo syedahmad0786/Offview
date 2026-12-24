@@ -1,3 +1,4 @@
+import { workerURL } from './worker-url.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -6,6 +7,7 @@ import path from 'node:path';
 import { traceFixture } from '../trace-fixture.mjs';
 import { nativeBrowser, poll } from './agent-video-browser.mjs';
 import { root } from './export-lib.mjs';
+import { blurOn } from './blur-on.mjs';
 
 const task = traceFixture();
 const { startedAt } = task.session;
@@ -44,16 +46,19 @@ async function markerRows(page) {
 let ctx;
 try {
   ctx = await nativeBrowser(path.join(dir, 'profile'), process.env.ABX_EXT || path.join(root, 'extension'), dir);
-  const worker = await poll(async () => (await ctx.targets()).find(t => t.url.endsWith('/sw.js')), 'worker');
+  const worker = await poll(async () => (await ctx.targets()).find(t => t.url === workerURL), 'worker');
   const origin = new URL('/', worker.url).href;
   const control = await ctx.page(origin + 'library.html');
   await poll(() => control.evaluate(() => document.readyState === 'complete' && !!chrome.runtime?.id), 'library');
+  await blurOn(control);
   const id = await control.evaluate(async dump => {
     const { openDB, importDump } = await import('/db.js'), db = await openDB();
     try { return await importDump(db, dump); } finally { db.close(); }
   }, task);
+  await ctx.target(origin + 'library.html?welcome=1'); // opens by itself after install and takes the front
   for (const hidden of [true, false]) {
     const page = await ctx.page(`${origin}viewer.html?session=${id}&t=300`);
+    await page.activate();
     await poll(() => page.evaluate(() => !!window.__abx?.stage?.tileFor(41)?.r?.iframe.contentDocument
       .querySelector('[data-abx-blur="text"]')), 'masked replay');
     if (hidden) await control.activate();

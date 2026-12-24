@@ -1,18 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as pause } from 'node:timers/promises';
 import { BRIDGE_KEY, EXTENSION_ID } from '../extension/agent/protocol.js';
+import manifest from '../extension/manifest.json' with { type: 'json' };
 import { Offview, OffviewError } from './client.mjs';
 
 const root = `chrome-extension://${EXTENSION_ID}/`;
 const unsupported = () => new OffviewError('unavailable', 'Browser work is not recorded. Use the persistent Chromium context running the connected Offview extension.');
-const offviewWorker = context => context?.serviceWorkers?.().find(w => w.url() === root + 'sw.js');
+const offviewWorker = context => context?.serviceWorkers?.().find(w => w.url() === root + manifest.background.service_worker);
 const noWindow = () => new OffviewError('conflict', 'Cannot verify one task window. Use a dedicated browser or start with task tabs in one window.');
+const noAnchor = () => new OffviewError('conflict', 'Cannot verify the claimed task tab in its original window and private group.');
 
-async function taskWindow(worker, tabIds = []) {
-  const id = await worker.evaluate(async ids => {
+async function taskWindow(worker, tabIds = [], any = false) {
+  const id = await worker.evaluate(async ({ ids, any }) => {
     if (!ids.length) {
-      const wins = await chrome.windows.getAll({ windowTypes: ['normal'] });
-      return wins.length === 1 ? wins[0].id : null;
+      const wins = (await chrome.windows.getAll({ windowTypes: ['normal'] })).filter(w => !any || !w.incognito);
+      return wins.length === 1 || any && wins.length ? Math.min(...wins.map(w => w.id)) : null;
     }
     const claimed = async id => {
       try { return await chrome.tabs.get(id); }
@@ -27,25 +29,60 @@ async function taskWindow(worker, tabIds = []) {
     if (!tabs.every(t => t.windowId === windowId)) return null;
     const win = await chrome.windows.get(windowId);
     return win.type === 'normal' ? win.id : null;
-  }, tabIds).catch(() => null);
+  }, { ids: tabIds, any }).catch(() => null);
   if (!Number.isSafeInteger(id) || id < 0) throw noWindow();
   return id;
 }
 
-export async function taskBrowser(context, { sessionId, sessionKey = process.env.OFFVIEW_SESSION_KEY, dir } = {}) {
-  if (!sessionId || !sessionKey) throw new OffviewError('bad_request', 'Use the sessionId and sessionKey of the active task.');
+async function taskAnchor(worker, scope, tabId) {
+  if (!Number.isSafeInteger(tabId) || tabId < 0 || !scope.tabIds?.includes(tabId) ||
+      scope.removed?.includes(tabId) || scope.shared?.includes(tabId)) throw noAnchor();
+  const target = await worker.evaluate(async id => {
+    const { windowId, groupId, incognito } = await chrome.tabs.get(id);
+    if (incognito || (await chrome.windows.get(windowId)).type !== 'normal') return null;
+    if (groupId !== -1) {
+      const group = await chrome.tabGroups.get(groupId);
+      if (group.windowId !== windowId || group.shared !== false) return null;
+    }
+    return { windowId, groupId };
+  }, tabId).catch(() => null);
+  if (!target) throw noAnchor();
+  return target;
+}
+
+// The Offview in this browser. Commands that carry browserContext are refused by an Offview in any other one.
+export async function offviewContext(context) {
   const worker = offviewWorker(context);
   if (!worker) throw unsupported();
   const browserContext = await worker.evaluate(async () =>
     (await chrome.runtime.getContexts({ contextTypes: ['BACKGROUND'] }))[0]?.contextId).catch(() => null);
   if (!browserContext) throw unsupported();
+  return { worker, browserContext };
+}
+
+// anyWindow: with several windows and no tab claimed yet, keep to the oldest one instead of refusing (own-chrome.mjs).
+export async function taskBrowser(context, { sessionId, sessionKey = process.env.OFFVIEW_SESSION_KEY, dir, anchorTabId, anyWindow = false } = {}) {
+  if (!sessionId || !sessionKey) throw new OffviewError('bad_request', 'Use the sessionId and sessionKey of the active task.');
+  const { worker, browserContext } = await offviewContext(context);
   const client = new Offview({ sessionKey, dir });
-  const live = await client.call('status', { browserContext });
-  if (!live.recording || live.sessionId !== sessionId || !['tabs', 'tab'].includes(live.scope?.mode) || live.screen !== 'off') {
-    throw new OffviewError('conflict', 'Start the keyed task with offview record in this browser before opening work pages.');
+  const scope = async () => {
+    const live = await client.call('status', { browserContext });
+    if (!live.recording || live.sessionId !== sessionId || !['tabs', 'tab'].includes(live.scope?.mode) || live.screen !== 'off') {
+      throw new OffviewError('conflict', 'Start the keyed task with offview record in this browser before opening work pages.');
+    }
+    return live.scope;
+  };
+  const current = await scope();
+  const call = (cmd, args) => client.call(cmd, cmd === 'tabs.add' ? { ...args, browserContext } : args);
+  if (anchorTabId === undefined) return taskPages(context, worker, await taskWindow(worker, current.tabIds, anyWindow), sessionId, call);
+  const { windowId, groupId } = await taskAnchor(worker, current, anchorTabId);
+  async function checkAnchor(newTabId) {
+    const live = await scope();
+    const target = await taskAnchor(worker, live, anchorTabId);
+    if (target.windowId !== windowId || target.groupId !== groupId) throw noAnchor();
+    if (newTabId !== undefined && !live.tabIds.includes(newTabId)) throw noAnchor();
   }
-  return taskPages(context, worker, await taskWindow(worker, live.scope.tabIds), sessionId, (cmd, args) =>
-    client.call(cmd, cmd === 'tabs.add' ? { ...args, browserContext } : args));
+  return taskPages(context, worker, windowId, sessionId, call, { groupId, checkAnchor });
 }
 
 async function inactivePage(context, worker, windowId, address) {
@@ -56,10 +93,11 @@ async function inactivePage(context, worker, windowId, address) {
     const tab = await chrome.tabs.get(tabId);
     if (tab.url === url && !tab.pendingUrl) await chrome.tabs.remove(tabId);
   }, { tabId, url }).catch(() => {});
-  const verified = () => worker.evaluate(async ({ tabId, windowId, url }) => {
+  const verified = groupId => worker.evaluate(async ({ tabId, windowId, url, groupId }) => {
     const tab = await chrome.tabs.get(tabId);
-    return tab.windowId === windowId && !tab.active && tab.url === url && !tab.pendingUrl;
-  }, { tabId, windowId, url }).catch(() => false);
+    return tab.windowId === windowId && !tab.active && tab.url === url && !tab.pendingUrl &&
+      (groupId === undefined || tab.groupId === groupId);
+  }, { tabId, windowId, url, groupId }).catch(() => false);
   const until = Date.now() + 10000;
   while (Date.now() < until) {
     const page = context.pages().find(p => p.url() === url);
@@ -73,8 +111,8 @@ async function inactivePage(context, worker, windowId, address) {
   throw new OffviewError('unavailable', 'Could not verify the new inactive Offview tab.');
 }
 
-function taskPages(context, worker, windowId, sessionId, call) {
-  const managed = new WeakSet(), observed = new Set(), pending = new Map();
+function taskPages(context, worker, windowId, sessionId, call, anchor) {
+  const managed = new WeakMap(), observed = new Set(), pending = new Map();
   const watch = page => {
     const check = () => {
       if (/^https?:/.test(page.url())) {
@@ -95,12 +133,21 @@ function taskPages(context, worker, windowId, sessionId, call) {
   context.on('page', watch);
 
   async function newPage() {
+    if (anchor) await anchor.checkAnchor();
     const { page, tabId, discard, verified } = await inactivePage(context, worker, windowId, 'about:blank');
     try {
       const claim = await call('tabs.add', { id: sessionId, tabIds: [tabId] });
       if (claim.sessionId !== sessionId || claim.tabs?.[0]?.outcome !== 'added') throw new OffviewError('conflict', 'Task page was not claimed.');
-      if (!await verified()) throw noWindow();
-      managed.add(page);
+      if (anchor) {
+        if (anchor.groupId !== -1) {
+          if (!await verified(-1)) throw noAnchor();
+          await worker.evaluate(opts => chrome.tabs.group(opts), { groupId: anchor.groupId, tabIds: [tabId] })
+            .catch(() => { throw noAnchor(); });
+        }
+        await anchor.checkAnchor(tabId);
+      }
+      if (!await verified(anchor?.groupId)) throw noWindow();
+      managed.set(page, tabId);
       return page;
     } catch (error) {
       await discard();
@@ -130,7 +177,7 @@ function taskPages(context, worker, windowId, sessionId, call) {
     for (const done of pending.values()) done();
     observed.clear();
   }
-  return { newPage, coverage, dispose };
+  return { newPage, adopt: (page, tabId) => managed.set(page, tabId), tabId: page => managed.get(page), coverage, dispose };
 }
 
 async function localControl(context, worker, sessionKey) {

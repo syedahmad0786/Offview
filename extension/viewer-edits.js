@@ -1,4 +1,4 @@
-// Studio: the edits saved for this recording (regression, regression). Lists every saved edit version, shows what one
+// Studio: the edits saved for this recording. Lists every saved edit version, shows what one
 // outputs (clips with the reason each is there, cards, captions and protected preview pictures), and lets the person
 // change a cut Offview's director made: show another tab for a clip, leave a clip out, put back what was left out,
 // choose the part to export, save that as a new version and export it as a video. It also removes a version with

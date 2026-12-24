@@ -1,5 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { PassThrough } from 'node:stream';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { windowCapture } from '../agent/windows-capture.mjs';
+import { windowsLaunchers } from '../agent/windows-launcher.mjs';
 import { nativeStream } from '../extension/screen/native-stream.js';
 import { gopFrame } from '../extension/core/screen-lane.js';
 import { updateLane } from '../extension/screen/store.js';
@@ -120,6 +126,35 @@ test('a window minimized through Stop keeps an open gap, not a video frame or sa
   assert.deepEqual(lane.gaps, [{ from, to: null, reason: 'minimized' }]);
   assert.deepEqual([lane.state, lane.endReason, lane.partial, lane.saveFailures], ['ended', 'stopped', true, 0]);
   assert.deepEqual([lane.bytes, lane.frames, s.db.gops.size], [0, 0, 0]);
+});
+
+test('Stop drains a buffered resume marker and its keyframe through the bridge, but not later markers', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stop-resume-'));
+  fs.writeFileSync(windowsLaunchers(dir).capture, '');
+  const child = Object.assign(new PassThrough(), { stdout: new PassThrough(), stdin: new PassThrough() });
+  const s = fixture();
+  const ops = [];
+  const bridge = windowCapture(dir, m => {
+    ops.push(m.op);
+    s.receive(m);
+  }, () => child);
+  t.after(() => { bridge.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const post = m => bridge.onBrowser({ id: 'video', v: 1, ...m });
+  const emit = m => child.stdout.write(JSON.stringify(m) + '\n');
+  post({ op: 'start', optIn: true, target: { kind: 'app', pid: 12 }, startedAt: t0, sessionId: 's', laneId: -1 });
+  emit(started);
+  emit({ op: 'gap', reason: 'minimized', startedAt: t0 + 100 });
+  const stopped = s.stop(t0 + 300);
+  post(s.sent[0]);
+  emit({ op: 'resumed', startedAt: t0 + 300 });
+  emit(frame(0, 300));
+  emit({ op: 'gap', reason: 'minimized', startedAt: t0 + 310 });
+  emit({ op: 'resumed', startedAt: t0 + 320 });
+  emit(end(330));
+  const lane = await stopped;
+  assert.deepEqual([lane.partial, lane.frames, lane.lastFrameAt], [false, 1, t0 + 300]);
+  assert.deepEqual(lane.gaps, [{ from: t0 + 100, to: t0 + 300, reason: 'minimized' }]);
+  assert.deepEqual(ops, ['started', 'gap', 'resumed', 'frame', 'ended']);
 });
 
 test('stop drains earlier frames once, excludes later ones and waits for the terminal commit', async () => {
@@ -291,4 +326,15 @@ test('a helper that reports no change sizes leaves no cover fields, and a malfor
   assert.ok(!('covers' in s.db.lane) && !('pictureAt' in s.db.lane));
   await s.receive(frame(2, 300, { changed: -1 }));
   assert.equal(s.ends[0].endReason, 'invalid stream');
+});
+
+test('window lanes up to 30 fps: a 150-frame GOP from the Windows helper is kept, a 151st delta frame is refused', async () => {
+  const s = fixture();
+  s.receive(started);
+  for (let i = 0; i < 150; i++) s.receive(frame(i, 100 + i * 33));
+  await s.receive(frame(150, 100 + 150 * 33, { key: false }));
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(s.ends.length, 1);
+  assert.equal(s.ends[0].endReason, 'invalid stream');
+  assert.equal(s.ends[0].frames, 150);
 });

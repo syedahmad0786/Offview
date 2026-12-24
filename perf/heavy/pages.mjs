@@ -1,4 +1,4 @@
-// Heavy page generators for the round-2 viewer perf fixture (perf/heavy.mjs). Server-side, seeded,
+// Heavy page generators for the viewer perf fixture (perf/heavy.mjs). Server-side, seeded,
 // fake data only (perf/pages/fake.js). Each page is shaped like a real heavy app in its first-snapshot
 // size and node count, and keeps mutating with no input through the /_/push long-poll (network
 // callbacks are not throttled in background tabs, timers are):

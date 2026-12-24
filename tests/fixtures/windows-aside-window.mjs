@@ -1,7 +1,7 @@
 // Windows, from the installed launchers with no build step: "offview aside-import" through the CLI launcher reaches
 // the host launcher as aside-start; the extension's request (played here) makes the host show its real Windows Forms
 // window; nobody answers, so after 60 seconds the answer is "expired", with no message, and the CLI gets counts only.
-// Run on a disposable Windows host. Isolated: its own folder and HKCU key.
+// Run by .github/workflows/windows-native-smoke.yml on windows-latest. Isolated: its own folder and HKCU key.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';

@@ -117,8 +117,8 @@ test('History uses the natural endpoint only in the kept final page clip', () =>
       return Array.from({ length: clip.frames }, (_, k) => sourceTime(clip, k, c.fps));
     };
     const legacy = final(7412, raw.ending);
-    assert.ok(legacy.at(-24) < 7411);
-    assert.deepEqual(legacy.slice(-23), Array(23).fill(7412));
+    assert.ok(legacy.at(-31) < 7411);
+    assert.deepEqual(legacy.slice(-30), Array(30).fill(7412)); // two seconds
     assert.ok(final(8691, raw.ending).slice(-23).every(t => t >= 7412 && t < 8691));
     assert.ok(final(7412, null).every(t => t < 7412));
     assert.ok(final(7411, raw.ending).every(t => t < 7411));

@@ -10,15 +10,15 @@ import { traceFixture } from './trace-fixture.mjs';
 const { detect } = globalThis.ABX;
 const name = 'Tessa Linden';
 const label = `Google Account: ${name}\n(bridgeqa@example.org)`;
-const article = 'Linden trees in Tessa Park. Height: 678.9 m.';
+const article = 'Rows of linden trees by the park. Height: 678.9 m.', mention = 'Ask Linden about them';
 const text = (id, textContent) => ({ type: 3, id, textContent });
 const element = (id, tagName, attributes, ...childNodes) => ({ type: 2, id, tagName, attributes, childNodes });
 
-test('account evidence protects the full identity across snapshots and reinsertions, not its individual words', async () => {
+test('account evidence protects the full identity across snapshots and reinsertions, and its words only where they are written as a name', async () => {
   const dump = traceFixture();
   for (const { events } of dump.chunks) {
     const body = events[1].data.node.childNodes[1].childNodes[1];
-    body.childNodes.push(element(20, 'button', { 'aria-label': label }), element(21, 'div', {}, text(22, name)), element(23, 'p', {}, text(24, article)));
+    body.childNodes.push(element(20, 'button', { 'aria-label': label }), element(21, 'div', {}, text(22, name)), element(23, 'p', {}, text(24, article)), element(26, 'p', {}, text(27, mention)));
   }
   const edit = dump.chunks[1].events[3].data;
   edit.adds.push({ parentId: 21, nextId: null, node: text(25, name) });
@@ -29,7 +29,7 @@ test('account evidence protects the full identity across snapshots and reinserti
   for (const opts of [whole, indexed]) {
     const handoff = handoffModel(model, { opts, isPrivate: () => false, detect });
     const lanes = handoff.tabs.map(t => handoff.project(t));
-    assert.doesNotMatch(JSON.stringify(lanes), /Tessa Linden|bridgeqa/);
+    assert.doesNotMatch(JSON.stringify(lanes), /Tessa|Linden|bridgeqa/);
     assert.equal(JSON.stringify(lanes).split(article).length, 3);
     assert.ok(opts.knownNames.includes(name));
     assert.ok(!opts.knownNames.includes('Tessa') && !opts.knownNames.includes('Linden'));

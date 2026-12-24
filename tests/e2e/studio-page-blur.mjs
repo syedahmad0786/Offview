@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createRig, sleep, waitFor } from './crash-safe-lib.mjs';
-import { finishExport } from './export-lib.mjs';
+import { finishBackgroundExport, finishExport } from './export-lib.mjs';
 
 const rig = await createRig();
 const out = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-page-blur-'));
@@ -26,14 +26,17 @@ const html = `<!doctype html><meta charset="utf-8"><title>Orders</title>
   <tbody><tr><td id="contact">Lena Walsh</td><td id="org">Northwind</td><td id="count">18,250</td></tr></tbody></table>
   <input type="password" value="not-a-real-password">`;
 
-async function video(viewer, full) {
+// route: 'studio' (Studio's renderer, as Save as uses) or 'background' (the offscreen renderer, the default)
+async function video(viewer, full, route) {
   await viewer.click('#export');
   await viewer.click('#insExport [data-kind=video]');
   await viewer.click('#insExport [data-presentation=plain]');
+  await viewer.evaluate(r => { window.__abxExportInStudio = r === 'studio'; window.__abxLastExport = null; }, route);
   viewer.__abxDownload = null;
   viewer.once('download', d => { viewer.__abxDownload = d; });
   await viewer.click('#insExport [data-go]');
-  const { file, info } = await finishExport(viewer, out, Date.now(), { timeoutMs: 90000 });
+  const { file, info } = route === 'studio' ? await finishExport(viewer, out, Date.now(), { timeoutMs: 90000 })
+    : await finishBackgroundExport(viewer, rig.worker, out, { timeoutMs: 180000 });
   assert.equal(info?.status, 'done', info?.message);
   const raw = execFileSync('ffmpeg', ['-v', 'error', '-xerror', '-i', file, '-vf', 'scale=640:360', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'],
     { maxBuffer: 128 << 20 });
@@ -44,14 +47,14 @@ async function video(viewer, full) {
     if (r < 70 && g > 105 && b < 70) green++;
     if (r > 170 && g < 70 && b < 70) red++;
   }
-  console.log({ full, frames: info.frames, magenta, green, red });
+  console.log({ route, full, frames: info.frames, magenta, green, red });
   assert.equal(red, 0);
   assert.equal(magenta > 100, !full);
   assert.equal(green > 100, !full);
 }
 
 try {
-  await rig.control.evaluate(() => chrome.storage.local.set({ abxSettings: { openViewerOnStop: false, blur: { terms: ['Dispatch Order'] } } }));
+  await rig.control.evaluate(() => chrome.storage.local.set({ abxSettings: { openViewerOnStop: false, blur: { enabled: true, chosen: true, terms: ['Dispatch Order'] } } }));
   const page = await rig.browser.newPage();
   await page.route(url, route => route.fulfill({ contentType: 'text/html', body: html }));
   await page.goto(url);
@@ -70,6 +73,20 @@ try {
   const viewer = await rig.browser.newPage();
   await viewer.goto(new URL('/viewer.html?session=' + id, rig.worker.url()).href);
   await viewer.waitForFunction(() => window.__abx?.blurs.size && !document.body.classList.contains('loading-tabs'));
+  const newID = await viewer.evaluate(() => {
+    const b = [...window.__abx.blurs.values()][0];
+    b.flush(300);
+    return b.doc.querySelector('#number').hasAttribute('data-abx-blur');
+  });
+  assert.equal(newID, true);
+  await rig.control.evaluate(async id => {
+    const { openDB, editSessionRecord } = await import('/db.js');
+    const db = await openDB();
+    await editSessionRecord(db, id, 'sessions', id, ({ originalFields, pageBlur, ...legacy }) => legacy);
+    db.close();
+  }, id);
+  await viewer.reload();
+  await viewer.waitForFunction(() => window.__abx?.blurs.size && !document.body.classList.contains('loading-tabs'));
   const found = await viewer.evaluate(() => {
     const b = [...window.__abx.blurs.values()][0];
     b.flush(300);
@@ -79,7 +96,7 @@ try {
   assert.deepEqual(found, { nested: 'June Hayden', number: '', person: 'Maria Byrne', email: 'maria@orders.example', company: 'Orchard Lane LLC',
     amount: 'PKR 42,760.50', manual: 'Dispatch Order', label: 'support@orders.example', code: '483291',
     badge: '', split: 'Mirelle Fernwold', contact: 'Lena Walsh', org: 'Northwind', count: '' });
-  await video(viewer, false);
+  for (const route of ['studio', 'background']) await video(viewer, false, route);
   const updated = await viewer.evaluate(async () => {
     const b = [...window.__abx.blurs.values()][0];
     const cell = b.doc.querySelector('#org'), name = b.doc.querySelector('#person');
@@ -91,11 +108,12 @@ try {
   });
   assert.deepEqual(updated, [false, false, [[0, 11]]]);
   await viewer.click('#blurMenu');
+  assert.match(await viewer.locator('#bpLegacy').innerText(), /can’t be restored/);
   await viewer.click('#privateView');
   await viewer.keyboard.press('Escape');
   await viewer.reload();
   await viewer.waitForFunction(() => [...window.__abx?.blurs?.values() || []].some(b => b.full));
-  await video(viewer, true);
+  for (const route of ['studio', 'background']) await video(viewer, true, route);
   console.log('PASS: ordinary Studio pages and video keep nearby text, targeted masks and the manual full-site choice');
 } finally {
   await rig.close();

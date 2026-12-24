@@ -1,0 +1,18 @@
+/* Background exports list (ui/export-jobs.js): toolbar panel and Library */
+.xj-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.xj { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: start; gap: 10px; padding: 8px 0; }
+.xj-ic { display: grid; place-items: center; height: 20px; color: var(--ink-3); }
+.xj[data-status="done"] .xj-ic { color: var(--ok, var(--accent)); }
+.xj[data-status="failed"] .xj-ic { color: var(--warn, var(--ink-2)); }
+.xj-body { display: grid; gap: 4px; min-width: 0; }
+.xj-title { font-size: var(--t-13); font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xj-line { font-size: var(--t-12, 12px); color: var(--ink-2); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.xj .progress { margin-top: 2px; }
+.xj-acts { display: flex; gap: 6px; align-items: center; }
+.lb-exports { margin: 0 0 24px; max-width: 720px; }
+.lb-exports > h2 { font-size: 15px; font-weight: 600; color: var(--ink-2); margin: 0 0 4px; }
+.cloud-review { margin: auto; color: var(--ink); background: var(--raised); width: min(560px, 92vw); border: 1px solid var(--line); border-radius: var(--r-12); padding: 20px; box-shadow: var(--shadow-pop); overflow-wrap: anywhere; font-size: var(--t-14); line-height: 1.5; }
+.cloud-review::backdrop { background: rgb(0 0 0 / 45%); }
+.cloud-review h2 { margin: 0 0 12px; font-size: 20px; }
+.cloud-review video { width: 100%; max-height: 44vh; background: #171614; }
+.cloud-review .xbar-foot { display: flex; gap: 8px; flex-wrap: wrap; }

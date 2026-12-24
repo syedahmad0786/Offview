@@ -359,7 +359,7 @@ test('a page no extension can record: its own state, no repair, degraded and nev
   assert.match(formatHealth(only), /cannot be recorded by a browser extension\. Nothing to do/);
 });
 
-// browser regression: The test operator closed Aside's window with its X while the process stayed up. The tab and
+// Seen live in Aside: a person closed Aside's window with its X while the process stayed up. The tab and
 // its window were gone, but no tabs.onRemoved reached the worker, so the tab stayed "live" with no close step.
 test('health: a recorded tab with no open tab behind it is found, under its own id or the id that replaced it', () => {
   const rows = [
@@ -377,7 +377,7 @@ test('health: a recorded tab with no open tab behind it is found, under its own 
   assert.deepEqual(vanishedTabs([{ tabId: 3, status: 'live' }], undefined, new Set([3])), []);
 });
 
-// Review of 02275a0: the person's recording knows a replaced tab as 10 (alias 20 -> 10), an agent's recording started
+// The person's recording knows a replaced tab as 10 (alias 20 -> 10), an agent's recording started
 // after the replacement knows it as 20. One tab: closed once, by 20, so neither timeline gets two close steps.
 test('health: one gone tab known by two recordings under different ids is closed once, by its newest id', () => {
   const person = vanishedTabs([{ tabId: 10, status: 'live' }], { 20: 10 }, []);

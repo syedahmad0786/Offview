@@ -37,16 +37,43 @@ for (const platform of ['macOS', 'Windows', 'Linux']) {
     assert.deepEqual(await page.locator('#keyboard .st-intro .cs-keys kbd').allTextContents(), [key, 'K']);
     await page.keyboard.press('Escape');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'shortcut-sheet');
+    await page.waitForSelector('#agent-bridge:not(:empty)');
     assert.equal(await page.locator('#agent-on').isChecked(), false);
-    assert.equal(await page.locator('#window-video').isDisabled(), mac);
-    if (mac) {
-      assert.match(await page.locator('label[for="window-video"]').innerText(), /panel/i);
+    assert.equal(await page.locator('#packs input[data-pack]:checked').count(), 0);
+    const windows = platform === 'Windows';
+    const video = page.locator('#window-video');
+    const label = page.locator('label[for="window-video"]');
+    // offered only where the Windows helper found Aside started its bridge: never in a browser it has not seen
+    assert.equal(await video.isDisabled(), true);
+    assert.equal(await label.isVisible(), false);
+    if (windows) {
+      const origin = value => page.evaluate(v => chrome.storage.local.set({ abxScreenOrigin: v }), value);
+      await origin('aside');
+      await page.waitForSelector('#window-video:enabled');
+      assert.equal(await label.isVisible(), true);
+      await origin('other');
+      await label.waitFor({ state: 'hidden', timeout: 2000 });
+      assert.equal(await video.isDisabled(), true);
+      await origin('aside');
+      await page.waitForSelector('#window-video:enabled');
+    }
+    if (!windows) {
       await page.evaluate(() => chrome.runtime.sendMessage({ cmd: 'agent.consent', set: { windowVideo: true } }));
       await page.reload();
       await page.waitForSelector('#window-video:checked:enabled');
-      await page.locator('#window-video').press('Space');
-      await page.waitForSelector('#window-video:disabled:not(:checked)');
+      assert.match(await label.innerText(), /panel/i);
+      await video.press('Space');
+      await label.waitFor({ state: 'hidden', timeout: 2000 });
+      assert.equal(await video.isDisabled(), true);
+      assert.equal(await video.isChecked(), false);
       assert.equal(await page.evaluate(async () => (await chrome.runtime.sendMessage({ cmd: 'agent.consent' })).windowVideo), false);
+    } else {
+      await page.evaluate(() => chrome.runtime.sendMessage({ cmd: 'agent.consent', set: { enabled: true } }));
+      await page.waitForFunction(async () => (await chrome.storage.session.get('abxAgentBridge')).abxAgentBridge?.state === 'not_installed');
+      await label.waitFor({ state: 'hidden', timeout: 2000 });
+      assert.equal(await video.isDisabled(), true);
+      // the page draws the stored state after a round trip to the worker
+      await page.waitForFunction(() => /node agent\/offview\.mjs install/.test(document.querySelector('#agent-bridge').innerText), null, { timeout: 5000 });
     }
     const id = await page.evaluate(async data => {
       const db = await import('./db.js');

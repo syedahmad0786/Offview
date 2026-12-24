@@ -13,7 +13,7 @@ const arg = (k) => { const i = process.argv.indexOf(k); return i > 0 ? process.a
 const work = path.resolve(arg('--work') || path.join(root, 'perf', '.heavy'));
 const out = path.join(root, 'perf', 'results', 'heavy-check.json');
 
-// Budgets (heavy fixture, DPR 2, 1920x1080 CSS px). Measure locally with the heavy viewer fixture.
+// Budgets (heavy fixture, DPR 2, 1920x1080 CSS px). perf/results/heavy-check.json gets the measured values.
 export const BUDGET = {
   firstFrameMs: 2000,        // first replayed frame after opening the viewer
   directorFps: 30,           // Director playing at 1x

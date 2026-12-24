@@ -6,6 +6,7 @@ import { scenePlanOf, storyAsk } from './walkthrough-plan.js';
 import { cutRange, cutSummary, withCut } from './export-cut.js';
 import { fmtTime } from './format.js';
 import { codingOnly } from './conversation.js';
+import { recordedEnd } from './recording-end.js';
 
 export const LENGTHS = Object.freeze(['walkthrough', 'full', 'sel']);
 
@@ -37,7 +38,7 @@ export function lengthEstimator(model) {
     const key = JSON.stringify([job.cut, job.range, job.tabIds, job.speed, job.fps, job.notes, job.titleCard, job.layout, job.includeFailed, job.settle, job.story ? storyAsk(job) : 0]);
     if (!cache.has(key)) {
       if (cache.size > 32) cache.clear();
-      cache.set(key, job.tabIds.length || codingOnly(model) ? cutSummary(scenePlanOf(model, job), job.range, { cut: job.cut, fps: job.fps, speed: job.speed }) : null);
+      cache.set(key, job.tabIds.length || codingOnly(model) ? cutSummary(scenePlanOf(model, job), job.range, { cut: job.cut, fps: job.fps, speed: job.speed, recordedTo: recordedEnd(model) }) : null);
     }
     return cache.get(key);
   };
@@ -45,11 +46,23 @@ export function lengthEstimator(model) {
 
 // The line under the choice: "6:00 → 0:21" and what the cut did to get there. tabs: for Offview's walkthrough, how
 // its tabs differ from the tabs chosen (walkthrough-plan.js storyTabs). simple: why this Walkthrough is Studio's
-// simple cut and not Offview's directed walkthrough ('long': the recording is longer than one directed walkthrough
-// holds; 'none': Offview could not make one), or null.
+// simple cut and not Offview's directed walkthrough, or null.
 export const SIMPLE_CUT = Object.freeze({
-  long: 'This recording is too long for the directed walkthrough, so this is the simple cut',
-  none: 'The directed walkthrough could not be made for this recording, so this is the simple cut',
+  long: 'This recording is too long for the directed walkthrough, so this is the simple cut: every action',
+  none: 'The directed walkthrough could not be made for this recording, so this is the simple cut: every action',
+  screen: 'Window and screen video use the simple cut. Select only page tabs for a directed walkthrough',
+  failed: 'Including failed pages uses the simple cut. Exclude them for a directed walkthrough',
+  grid: 'Grid uses the simple cut. Choose Director for a directed walkthrough',
+  notes: 'Turning off note cards uses the simple cut. Turn them on for a directed walkthrough',
+  saving: 'Simple cut while saving. Reopen Export when saving finishes',
+  busy: 'Simple cut: the recording changed or Offview is busy. Reopen Export to retry',
+  timeout: 'Simple cut: planning timed out. Reopen Export to retry',
+  worker: 'Simple cut: the planner is unavailable. Reload Studio to retry',
+  missing: 'Simple cut: recording unavailable. Check the library before exporting',
+  index: 'Simple cut: page timing is missing. Record the pages again for a directed walkthrough',
+  privacy: 'Simple cut: text protection could not be verified. Review the recording before exporting',
+  pages: 'Simple cut: no selected page can be replayed. Select a loaded page for a directed walkthrough',
+  plan: 'Simple cut: the selected tabs could not be directed together. Try fewer tabs',
 });
 export function lengthLine(s, choice, tabs = null, simple = null) {
   const arrow = `${fmtTime(s.sourceMs)} → ${fmtTime(s.videoMs)}`;
@@ -62,6 +75,6 @@ export function lengthLine(s, choice, tabs = null, simple = null) {
   const more = [tabs?.also > 0 && `also shows ${n(tabs.also, 'tab that was only read', 'tabs that were only read')}`,
     tabs?.without > 0 && `leaves out ${n(tabs.without, 'tab', 'tabs')} with nothing new (tick ${tabs.without === 1 ? 'it' : 'one'} again to show it)`,
     tabs?.cannot > 0 && `cannot show ${n(tabs.cannot, 'ticked tab', 'ticked tabs')}: no page to show (blank or failed to load)`].filter(Boolean);
-  const lead = !s.story && SIMPLE_CUT[simple] ? `${SIMPLE_CUT[simple]}: every action` : 'Every action';
+  const lead = !s.story && Object.hasOwn(SIMPLE_CUT, simple) ? SIMPLE_CUT[simple] : 'Every action';
   return { arrow, detail: `${lead}${waits.length ? `; ${waits.join(', ')}` : ''}${pace}${cards}${more.length ? `; ${more.join(', ')}` : ''}` };
 }

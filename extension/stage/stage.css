@@ -23,14 +23,14 @@
 .tile.is-main .tile-cap { display: none; }
 .tile.is-thumb:hover .tile-frame { box-shadow: var(--shadow-pop); }
 .tile.is-thumb:focus-visible { outline: none; }
-.tile.is-thumb:focus-visible .tile-frame { box-shadow: 0 0 0 2px var(--accent), var(--shadow-pop); }
+.tile.is-thumb:focus-visible .tile-frame { box-shadow: 0 0 0 2px var(--focus, var(--accent)), var(--shadow-pop); }
 .tile.is-thumb.is-live-dot .tile-cap::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; margin-left: auto; }
 .tile.is-grid .tile-cap { top: 0; }
 .tile.is-grid .tile-frame { top: 26px; }
 .tile.is-grid { cursor: pointer; }
 .tile.is-grid.is-active .tile-frame { box-shadow: 0 0 0 2px var(--accent), var(--shadow-frame); }
 .tile.is-grid:focus-visible { outline: none; }
-.tile.is-grid:focus-visible .tile-frame { box-shadow: 0 0 0 2px var(--accent), 0 0 0 5px var(--ring), var(--shadow-frame); }
+.tile.is-grid:focus-visible .tile-frame { box-shadow: 0 0 0 2px var(--focus, var(--accent)), 0 0 0 5px var(--ring), var(--shadow-frame); }
 .tile.is-hidden { visibility: hidden; pointer-events: none; }
 .tile.is-entering { animation: tile-cut var(--d-cut) var(--ease) both; z-index: 3; }
 .tile.is-main { z-index: 2; }
@@ -47,15 +47,19 @@
 .tile.is-thumb .tile-card { padding: 8px 10px; gap: 3px; }
 .tile.is-thumb .tile-card .tc-title { display: none; }
 
-.tile-veil { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; gap: 8px; background: rgba(250, 247, 242, .82); color: var(--ink-2); font-size: 13px; font-weight: 500; text-align: center; padding: 8px; }
+.tile-veil { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; gap: 8px; background: var(--veil, rgba(250, 247, 242, .82)); color: var(--ink-2); font-size: 13px; font-weight: 500; text-align: center; padding: 8px; }
 .tile-veil.show { display: flex; }
-.tile-veil.dim { background: rgba(250, 247, 242, .5); color: transparent; }
+.tile-veil.dim { background: var(--veil-dim, rgba(250, 247, 242, .5)); color: transparent; }
 .tile-veil.partial { inset: auto 8px 8px; background: var(--raised); border: 1px solid var(--line-2); border-radius: var(--r-6); }
 .tile-veil .ic { color: var(--frozen); }
 .tile.is-thumb .tile-veil { font-size: 11px; }
 .tile.is-card .tile-veil.show:not(.dim) { background: var(--raised); } /* a card under a veil: the veil's text only, not both */
 .tile-badge { position: absolute; left: 8px; top: 8px; z-index: 2; display: none; }
 .tile-badge.show { display: inline-flex; }
+.tab-picture { position: absolute; left: 0; top: 0; }
+.tile-source { position: absolute; left: 8px; bottom: 8px; z-index: 2; max-width: calc(100% - 16px); padding: 2px 8px; border: 1px solid var(--line-2); border-radius: var(--r-6); background: var(--raised); color: var(--ink-2); font-size: 11.5px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile-source[data-kind="gap"] { color: var(--ink); }
+.tile.is-thumb .tile-source, .tile.is-card .tile-source { display: none; }
 
 /* stage header for the main tile */
 .st-head { position: absolute; display: flex; align-items: center; gap: 10px; height: 28px; white-space: nowrap; min-width: 0; z-index: 4; }
@@ -80,7 +84,7 @@
 .st-idle-box { position: absolute; left: 0; right: 0; top: 0; bottom: var(--cap, 22px); display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 4px; padding: 6px 8px; border: 1px dashed var(--line-2); border-radius: var(--r-8); overflow: hidden; }
 .st-idle-cap { position: absolute; left: 0; right: 0; bottom: 0; height: 18px; display: flex; align-items: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .st-idle:focus-visible { outline: none; }
-.st-idle:focus-visible .st-idle-box { border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
+.st-idle:focus-visible .st-idle-box { border-color: var(--focus, var(--accent)); box-shadow: 0 0 0 3px var(--ring); }
 .st-idle:hover .st-idle-box { background: var(--panel); }
 .st-idle b { color: var(--ink); font-weight: 600; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .st-idle .favs { flex-wrap: nowrap; overflow: hidden; max-width: 100%; }
@@ -138,10 +142,10 @@
 .st-grip { position: absolute; left: 0; right: 0; top: 0; bottom: 0; cursor: ns-resize; outline: none; touch-action: none; }
 .st-grip::after { content: ""; position: absolute; left: 50%; top: 7px; width: 40px; height: 4px; margin-left: -20px; border-radius: 2px; background: var(--line-2); opacity: .7; transition: opacity var(--d-fast) var(--ease); }
 .st-grip:hover::after, .st-grip:focus-visible::after { opacity: 1; background: var(--ink-4); }
-.st-grip:focus-visible::after { background: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
+.st-grip:focus-visible::after { background: var(--focus, var(--accent)); box-shadow: 0 0 0 3px var(--ring); }
 .st-strip-toggle { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 8px; border: 0; border-radius: 9px; background: transparent; color: var(--ink-3); font: inherit; font-size: 11.5px; font-weight: 500; cursor: pointer; }
 .st-strip-toggle:hover { color: var(--ink); background: var(--panel); }
-.st-strip-toggle:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent); color: var(--ink); }
+.st-strip-toggle:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus, var(--accent)); color: var(--ink); }
 .st-strip-toggle .ic { width: 14px; height: 14px; }
 
 /* Studio's export frame: the composition's backdrop at its aspect, on the lighter workspace around it.

@@ -181,7 +181,7 @@ for (const kind of ['claude', 'codex']) test(`${kind}: helper rollouts have inde
     assert.deepEqual(selected.time.models, [lane.id === 1 ? 'lead' : `reader-${lane.id - 1}`]);
   }
   const guide = buildSopMarkdown(model);
-  assert.match(guide, /Main agent: .*400 tokens · Helper 1: .*600 tokens · Helper 2: .*1,200 tokens/);
+  assert.match(guide, /Main agent: .*400 tokens · Subagent 1: .*600 tokens · Subagent 2: .*1,200 tokens/);
   assert.doesNotMatch(guide, /OMIT|helperProof|sessionTokens/);
   if (kind === 'claude') {
     assert.equal(agentTrace(buildSession(await helperTime(dir, kind, true))).time.costUSD, undefined);
@@ -207,7 +207,7 @@ test('a waiting parent and two parallel helpers share the recording with page wo
   const model = buildSession(dump);
   const { time } = agentTrace(model);
   assert.deepEqual(time.agents.map(a => [a.name, a.ms, a.tokens]), [
-    ['Page activity', 500, undefined], ['Main agent', 2900, 10], ['Helper 1', 600, 20], ['Helper 2', 0, 30],
+    ['Page activity', 500, undefined], ['Main agent', 2900, 10], ['Subagent 1', 600, 20], ['Subagent 2', 0, 30],
   ]);
   assert.equal(time.gapMs, 2000);
   assert.equal(time.ms, 6000);

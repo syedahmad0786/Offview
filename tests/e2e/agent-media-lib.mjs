@@ -1,6 +1,8 @@
 // Shared pieces of the agent media suites: a synthetic multi-tab recording and a browser with the native
 // bridge installed, the fixture imported and Agent control on.
+import { workerURL } from './worker-url.mjs';
 import { execFile } from 'node:child_process';
+import assert from 'node:assert/strict';
 import { cp, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,6 +13,16 @@ import { nativeBrowser, poll } from './agent-video-browser.mjs';
 
 const run = promisify(execFile);
 export const pageUrl = (f) => `chrome-extension://${EXTENSION_ID}/${f}`;
+
+export async function unclaimedTab(settings, page, title, cli) {
+  const url = await page.evaluate(() => location.href);
+  const matches = await settings.evaluate(async url => (await chrome.tabs.query({})).filter(t => t.url === url), url);
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].title, title);
+  const tab = (await cli('tabs')).tabs.find(t => t.tabId === matches[0].id);
+  assert.equal(tab?.title, '', 'discovery must hide the title before the task owns this tab');
+  return tab.tabId;
+}
 export const script = (f) => path.join(root, 'agent', f);
 export const PRIVATE_EMAIL = 'dana.private@example.invalid';
 // A picture the page carries inside itself (pure magenta, 8×8): content no detector reads, so agents never see it.
@@ -157,7 +169,7 @@ export async function mediaBrowser({ name, dumps, offscreen = true, agent = 'med
   let ctx;
   try { ctx = await nativeBrowser(profile, extension, dir, { allowLoopback, darkMode, hosts }); }
   finally { for (const k of ['OFFVIEW_AGENT_DIR', 'OFFVIEW_MEDIA_DIR']) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } }
-  await poll(async () => (await ctx.targets()).some((t) => t.url === pageUrl('sw.js')), 'extension service worker');
+  await poll(async () => (await ctx.targets()).some((t) => t.url === workerURL), 'extension service worker');
   const settings = await ctx.page(pageUrl('settings.html#agent'));
   await poll(() => settings.evaluate(() => !!document.querySelector('#agent-on')), 'agent consent toggle');
   await settings.evaluate(async (list) => {

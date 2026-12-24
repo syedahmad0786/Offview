@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { workerURL } from './worker-url.mjs';
 import { execFile, execFileSync } from 'node:child_process';
 import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -12,7 +13,7 @@ import { assertStarted, settle, doneKeys, doneKeysOf } from './agent-video-jobs-
 const run = promisify(execFile);
 const pageUrl = f => `chrome-extension://${EXTENSION_ID}/${f}`;
 const script = f => path.join(root, 'agent', f);
-const waitingMessage = 'Open the Aside window; export will continue';
+const waitingMessage = 'Show the browser window containing Offview Studio; export will continue';
 const tag = (id, tagName, attributes = {}, childNodes = []) => ({ type: 2, id, tagName, attributes, childNodes });
 const text = (id, textContent) => ({ type: 3, id, textContent });
 
@@ -357,7 +358,7 @@ async function exercise(mode) {
       await settings.evaluate(() => document.querySelector('label[for="agent-on"]').click());
       await wait(settings, async () => {
         const { abxAgentBridge: bridge } = await chrome.storage.session.get('abxAgentBridge');
-        return bridge?.consent?.enabled === false && bridge.state !== 'connected';
+        return bridge?.consent?.enabled === false && bridge.state !== 'connected' && !document.getElementById('agent-on').checked;
       }, 'revoked agent bridge consent');
       await restoreWindow();
       await settings.evaluate(() => document.querySelector('label[for="agent-on"]').click());
@@ -372,7 +373,7 @@ async function exercise(mode) {
     }
 
     if (mode === 'expired') {
-      const worker = await ctx.target(pageUrl('sw.js'));
+      const worker = await ctx.target(workerURL);
       const expiredNow = Date.now() + 3610000;
       const advanceClock = now => { Date.now = () => now; return Date.now(); };
       assert.deepEqual(await Promise.all([studio.evaluate(advanceClock, expiredNow), worker.evaluate(advanceClock, expiredNow)]),
@@ -408,7 +409,7 @@ async function exercise(mode) {
     assert.equal(terminal.surface, 'person', 'the person brought Studio forward');
     assert.equal(terminal.id, id);
     assert.equal(terminal.delivery, 'viewer-requested');
-    assert.match(download.suggestedFilename, /^offview-recording-16x9\.(mp4|webm)$/i);
+    assert.match(download.suggestedFilename, /^offview-\d{4}-\d{2}-\d{2}-\d{4}-16x9\.(mp4|webm)$/i);
     assert.deepEqual(terminal.omittedScenes, []);
     assert.equal(terminal.omittedDurationMs, 0);
     assert.equal((await stat(download.file)).size, terminal.bytes);

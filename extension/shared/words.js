@@ -1,8 +1,8 @@
 // Common English words (lower case) that are never learned as names or self identifiers on their own
-// (REVIEW 8.9, over-blur). Classic script: exposes globalThis.ABX.commonWords (a Set). Loaded by the viewer,
+// (that would blur too much). Classic script: exposes globalThis.ABX.commonWords (a Set). Loaded by the viewer,
 // the service worker and tests; not injected into recorded pages.
 // Source: SCOWL 2020.12.07 (english-words.10, english-words.20, american-words.10, american-words.20), Copyright
-// 2000-2018 Kevin Atkinson, permissive licence (see THIRD_PARTY_NOTICES.md), plus a few common web and product
+// 2000-2018 Kevin Atkinson, permissive licence (see ../THIRD_PARTY_NOTICES.md), plus a few common web and product
 // words added by Offview.
 (function (root) {
   'use strict';

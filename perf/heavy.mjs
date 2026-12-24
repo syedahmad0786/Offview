@@ -1,4 +1,4 @@
-// Heavy viewer perf fixture and measurement (round 2, lane B). See perf/README.md, "Heavy viewer fixture".
+// Heavy viewer perf fixture and measurement. See perf/README.md, "Heavy viewer fixture".
 //   node perf/heavy.mjs all    [--ext extension] [--work perf/.heavy] [--label after]   record once (if needed), then measure
 //   node perf/heavy.mjs record [--ext extension] [--work perf/.heavy] [--minutes 3]     40 tabs recorded with the real extension
 //   node perf/heavy.mjs view   [--ext extension] [--work perf/.heavy] [--label L] [--profile] [--no-export] [--no-hidden]
@@ -182,7 +182,7 @@ async function record() {
   await b.cdp.send('Target.activateTarget', { targetId: plan[0].targetId });
   log('opened ' + plan.length + ' tabs (' + agents.length + ' agent-driven)');
   // Quality "full" (no idle throttling) by default: an idle Gmail tab then emits ~10 mutation events/s with no
-  // input (about 1,800 in 3 minutes), the event volume of the round-1 session. "balanced" batches idle pages every 4 s.
+  // input (about 1,800 in 3 minutes), the event volume of a real session. "balanced" batches idle pages every 4 s.
   await ctl.eval(async (q) => { const cur = (await chrome.storage.local.get('abxSettings')).abxSettings || {}; cur.quality = q; await chrome.storage.local.set({ abxSettings: cur }); }, opts.quality);
   await sleep(3000);
   const st = await ctl.eval(async () => chrome.runtime.sendMessage({ cmd: 'start', opts: {} }));
@@ -399,7 +399,7 @@ async function view() {
     await sleep(3000);
   }
 
-  // 4b. Grid operations (round 3, item 9: a 1.5 s worst frame in Grid at 2x/4x in the field): the worst frame of each
+  // 4b. Grid operations (a 1.5 s worst frame in Grid at 2x/4x in the field): the worst frame of each
   // operation that can build many pages at once, measured separately: the mode switch, playing at 2x and 4x, a seek,
   // the idle-tabs toggle, the next grid page, and the switch back. Only with --phases gridops (or all phases).
   if (want('gridops') && opts.phases && opts.phases.includes('gridops')) {
@@ -506,7 +506,7 @@ async function view() {
   };
   mem.phase = 'closed-1';
   await ctl.eval(async (id) => chrome.tabs.remove(id), tabId).catch(() => {});
-  // Without a forced GC, as in the field: the extension process at 12 s, then (round 3) at 30, 60 and 120 s.
+  // Without a forced GC, as in the field: the extension process at 12 s, then at 30, 60 and 120 s.
   const tClose = Date.now();
   const unforced = {};
   for (const at of opts.closeSeconds) {

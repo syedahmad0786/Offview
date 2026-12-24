@@ -11,15 +11,16 @@ const dir = path.dirname(fileURLToPath(import.meta.url));
 const NOT_SUITES = {
   'run.mjs': 'this runner',
   // helpers other suites import or start
-  'agent-media-lib.mjs': 'helper', 'agent-video-browser.mjs': 'helper', 'agent-video-jobs-lib.mjs': 'helper', 'blur-lib.mjs': 'helper',
-  'crash-safe-lib.mjs': 'helper', 'export-lib.mjs': 'helper', 'popup-lib.mjs': 'helper', 'safe-files-lib.mjs': 'helper', 'toolbar-lib.mjs': 'helper',
-  'window-helper-lib.mjs': 'helper',
+  'agent-media-lib.mjs': 'helper', 'agent-video-browser.mjs': 'helper', 'agent-video-jobs-lib.mjs': 'helper', 'blur-lib.mjs': 'helper', 'blur-on.mjs': 'helper',
+  'crash-safe-lib.mjs': 'helper', 'export-lib.mjs': 'helper', 'inside-door.mjs': 'helper', 'popup-lib.mjs': 'helper', 'safe-files-lib.mjs': 'helper', 'toolbar-lib.mjs': 'helper',
+  'window-helper-lib.mjs': 'helper', 'library-lib.mjs': 'helper', 'held-tabs.mjs': 'helper', 'aside-addresses.mjs': 'helper', 'task-view-lib.mjs': 'helper', 'tab-video-lib.mjs': 'helper',
+  'library-preload.mjs': 'loaded into Offview\'s own processes by agent-library.mjs',
   'pages.mjs': 'mock page server (started for pages-audit.mjs)', 'pages-mock.js': 'mock page script',
   'many-tabs.mjs': 'fixture generator', 'long-background-sites.mjs': 'fixture', 'leveldb-log.mjs': 'diagnostic tool',
   'viewer-shots.mjs': 'design screenshots',
   // measurements, run by hand
   'attach-time.mjs': 'measurement', 'crash-safe-cost.mjs': 'measurement', 'crash-safe-idb-cost.mjs': 'measurement',
-  'crash-safe-live-cost.mjs': 'measurement', 'perf-heavy.mjs': 'measurement (npm run test:perf)',
+  'crash-safe-live-cost.mjs': 'measurement', 'export-beside-recording.mjs': 'measurement', 'export-sizes.mjs': 'measurement', 'perf-heavy.mjs': 'measurement (npm run test:perf)', 'tab-video-load.mjs': 'measurement', 'own-tab-video-load.mjs': 'measurement', 'tab-video-probe.mjs': 'measurement',
   // suites that need what this runner does not provide
   'studio-shortcut.mjs': 'needs Xvfb, Python 3 and XTest',
   'sealed-owner-recovery.mjs': 'node --test acceptance test, run on its own', 'indexed-video-selection.mjs': 'run on its own',

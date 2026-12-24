@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createRig, waitFor } from './crash-safe-lib.mjs';
+import { holdTabs } from './held-tabs.mjs';
 
 const rig = await createRig();
 const { browser, base, worker, control } = rig;
@@ -30,8 +31,9 @@ try {
   const seed = await browser.newPage();
   await seed.goto(base + '/board/seed');
   const command = await browser.newPage();
-  await command.goto(url('start', { scope: 'tabs', tabIds: await tabOf(seed) }));
+  await command.goto(url('start', {}));
   await command.waitForFunction(() => document.body.dataset.state === 'ok');
+  await holdTabs(browser.serviceWorkers()[0], callerKey, await tabOf(seed));
   const id = await command.evaluate(() => JSON.parse(document.querySelector('#result').textContent).result.sessionId);
   const boards = [];
   for (let i = 0; i < 3; i++) {

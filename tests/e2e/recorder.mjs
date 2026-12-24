@@ -5,6 +5,7 @@
 // Run: node tests/e2e/recorder.mjs   (needs: npm i && npx playwright install chromium)
 // Playwright only provides the Chromium binary: the browser is driven over raw CDP because Playwright's
 // own page attachment keeps every tab "visible", which makes Page.setWebLifecycleState('frozen') a no-op.
+import { workerURL } from './worker-url.mjs';
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
 import http from 'node:http';
@@ -24,7 +25,7 @@ const bigCss = Array.from({ length: 160 }, (_, i) => '.c' + i + '{color:#' + (10
 const inlineCss = Array.from({ length: 120 }, (_, i) => '.i' + i + '{border:' + (i % 5) + 'px solid #' + (200 + i) + '}').join('\n');
 const APP = '<!doctype html><html><head><title>Test app</title><link rel="stylesheet" href="/style.css"><style>' + inlineCss + '</style></head><body>' +
   '<nav aria-label="Main menu"><a href="#contacts" id="lnk">Contacts</a> <a href="#inbox">Inbox</a></nav>' +
-  '<main><h1>Dashboard</h1><p id="owner">Owner: sara.ahmed@northwind.test, +92 300 1234567</p>' +
+  '<main><h1>Dashboard</h1><p id="owner">Owner: sara.ahmed@northwind.io, +92 300 1234567</p>' +
   '<div id="switcher"><span>Click here to switch</span><div>AI Suite</div><div>New</div><div>Ask AI</div><div>Launchpad</div><div>Agency Dashboard</div><div>Contacts Conversations Calendars</div></div>' +
   '<button id="send">Send</button> <button id="archive" aria-label="Archive"><svg width="10" height="10"></svg></button>' +
   '<p><label for="subject">Subject</label> <input id="subject" type="text"></p>' +
@@ -135,13 +136,13 @@ class Tab {
 
 let swTarget = null;
 for (let i = 0; i < 100 && !swTarget; i++) {
-  swTarget = (await targets()).find((t) => t.type === 'service_worker' && t.url.endsWith('/sw.js'));
+  swTarget = (await targets()).find((t) => t.type === 'service_worker' && t.url === workerURL);
   if (!swTarget) await sleep(100);
 }
 const extId = new URL(swTarget.url).host;
 const EXT = 'chrome-extension://' + extId + '/';
 const swEval = async (fn, arg) => {
-  const t = (await targets()).find((x) => x.type === 'service_worker' && x.url === EXT + 'sw.js');
+  const t = (await targets()).find((x) => x.type === 'service_worker' && x.url === workerURL);
   const { sessionId } = await cdp('Target.attachToTarget', { targetId: t.targetId, flatten: true });
   try { return await evalIn(sessionId, fn, arg); } finally { cdp('Target.detachFromTarget', { sessionId }).catch(() => {}); }
 };
@@ -192,7 +193,7 @@ await a1.click('#send');
 await sleep(150);
 await a1.click('#archive');
 await sleep(150);
-await a1.evaluate(() => document.getElementById('switcher').click()); // the test container case
+await a1.evaluate(() => document.getElementById('switcher').click()); // a click on a whole container
 await sleep(150);
 await a1.click('#subject');
 await a1.keyboard.type('secret typed text', { delay: 15 });
@@ -227,9 +228,9 @@ const before = await ctl.evaluate(async () => chrome.runtime.sendMessage({ cmd: 
 await swEval(() => { globalThis.__abxE2eMarker = 1; return 1; });
 let killed = false;
 try { await a2.send('ServiceWorker.enable'); await a2.send('ServiceWorker.stopAllWorkers'); killed = 'stopAllWorkers'; } catch (e) { console.log('stopAllWorkers failed', e.message); }
-if (!killed) { const t = (await targets()).find((x) => x.type === 'service_worker' && x.url === EXT + 'sw.js'); await cdp('Target.closeTarget', { targetId: t.targetId }); killed = 'closeTarget'; }
+if (!killed) { const t = (await targets()).find((x) => x.type === 'service_worker' && x.url === workerURL); await cdp('Target.closeTarget', { targetId: t.targetId }); killed = 'closeTarget'; }
 await sleep(150);
-const swGone = !(await targets()).some((x) => x.type === 'service_worker' && x.url === EXT + 'sw.js');
+const swGone = !(await targets()).some((x) => x.type === 'service_worker' && x.url === workerURL);
 // activity while the SW is down (the tabs reconnect, which starts a fresh SW)
 await a2.bringToFront();
 for (let i = 0; i < 5; i++) { await a2.click('#send'); await sleep(120); }
@@ -271,7 +272,7 @@ const dx = await send({ cmd: 'diag.export' });
     ty('sw.start').some((e) => e.restartedDuringRecording) && ty('page.hello').some((e) => e.reconnects > 0) && ty('tab.frozen').length > 0 && ty('tab.resumed').length > 0 && ty('tab.discarded').length > 0 && ty('chunks').some((e) => e.written > 0) && ty('recording.stop').length === 1,
     JSON.stringify(Object.fromEntries(['sw.start', 'page.hello', 'port.connect', 'port.disconnect', 'tab.frozen', 'tab.resumed', 'tab.discarded', 'chunks', 'recording.start', 'recording.stop'].map((t) => [t, ty(t).length]))));
   const evc = ty('chunks').reduce((a, e) => a + (e.eventCount || 0), 0);
-  check('diagnostics: chunk entries count the events written (F12)', evc > 0, 'eventCount sum ' + evc);
+  check('diagnostics: chunk entries count the events written', evc > 0, 'eventCount sum ' + evc);
   const raw = JSON.stringify(dx);
   check('diagnostics: only origins, no paths, page text or typed text', !/app\.html|Dashboard|secret typed|final-\d/.test(raw) && dx.entries.filter((e) => e.origin).every((e) => !/\/[a-z]/i.test(e.origin.replace(/^[a-z-]+:\/\//, ''))), dx.entries.length + ' entries');
 }
@@ -326,18 +327,20 @@ const report = await ctl.evaluate(async ({ id, base, idD, idleStart, idleEnd, fi
   const steps = dump.steps;
   out.steps = steps.map((s) => ({ tabId: s.tabId, kind: s.kind, label: s.label, verb: s.verb, target: s.target, ts: s.ts, url: s.url }));
   const all = JSON.stringify(dump);
-  out.leaks = ['secret typed text', 'hunter2pass', 'rich editor words', 'second line in editor', 'Mars Colony"'].filter((x) => x === 'Mars Colony"' ? steps.some((s) => s.label.includes('Mars')) : all.includes(x));
+  out.originals = ['secret typed text', 'rich editor words', 'second line in editor'].every(x => all.includes(x));
+  out.leaks = all.includes('hunter2pass') || steps.some(s => /Mars|secret typed text|rich editor words|second line in editor/.test(s.label));
   out.unresolved = all.includes('\\u0000abx:');
   // The session keeps only keyed 64-bit tags of typed words; the key belongs to the separate local store.
   await import(chrome.runtime.getURL('shared/detect.js'));
   const ty = session.typed || {};
   const key = await get(db, 'abxEchoKeys', id);
-  const tagsOf = (v) => globalThis.ABX.detect.typedHashes(key, v);
+  const tagsOf = (v) => ['', 'n:', 'r:'].flatMap(only => globalThis.ABX.detect.typedHashes(key, v, { only }));
+  const marker = new Set(tagsOf('some other value')); // every set of tags carries the marker of the tag format
   out.typed = {
-    shape: Object.keys(ty).sort().join(','), key: /^[A-Za-z0-9_-]{43}$/.test(key || ''), n: (ty.h || []).length,
+    shape: Object.keys(ty).sort().join(','), key: /^[A-Za-z0-9_-]{43}$/.test(key || ''), n: (ty.h || []).length, secrets: ty.secrets,
     allTags: (ty.h || []).every((t) => /^[A-Za-z0-9_-]{11}$/.test(t)),
-    typedHashed: tagsOf('secret typed text').every((t) => (ty.h || []).includes(t)),
-    passwordHashed: tagsOf('hunter2pass').some((t) => (ty.h || []).includes(t)),
+    typedHashed: globalThis.ABX.detect.typedHashes(key, 'secret typed text', { only: 'n:' }).every((t) => (ty.h || []).includes(t)),
+    passwordHashed: tagsOf('hunter2pass').some((t) => (ty.h || []).includes(t) && !marker.has(t)),
   };
   // blobs: the shared stylesheet stored once even though several tabs sent it
   out.blobCount = blobs.length;
@@ -400,9 +403,9 @@ check('seq numbers have no holes (nothing lost across the SW kill)', report.page
 check('every chunk stored as gzip (z, or f pointing into its file)', report.allZ);
 check('loadSession onProgress reaches 1', report.progressLast === 1, String(report.progressLast));
 check('blob references all resolved', !report.unresolved);
-check('typed values, contenteditable text and password never stored; option text never in labels', report.leaks.length === 0, report.leaks.join(','));
-check('typed values: the session holds 11-character tags, not the separate local key (the typed field\'s words are among them, the password\'s are not)',
-  report.typed.shape === 'h,v' && report.typed.key && report.typed.n > 0 && report.typed.allTags && report.typed.typedHashed && !report.typed.passwordHashed, JSON.stringify(report.typed));
+check('typed and editable originals stored, password absent, typing and option text absent from labels', report.originals && !report.leaks);
+check('typed values: the session holds 11-character tags and how many of them may be secrets, not the separate local key (the typed field\'s words are among them, the password\'s are not)',
+  report.typed.shape === 'h,secrets,v' && Number.isInteger(report.typed.secrets) && report.typed.secrets >= 0 && report.typed.secrets <= report.typed.n && report.typed.key && report.typed.n > 0 && report.typed.allTags && report.typed.typedHashed && !report.typed.passwordHashed, JSON.stringify(report.typed));
 for (const want of ['Clicked Send', 'Clicked Archive', 'Clicked in Dashboard', 'Clicked into Subject', 'Typed in Subject', 'Pressed Enter in Subject', 'Changed Country', 'Checked Remember me', 'Pressed Escape']) {
   check('step label: ' + want, labels.includes(want));
 }
@@ -458,7 +461,7 @@ const trimIdle = await send({ cmd: 'session.trim', id: sessionId, dropIdleTabs: 
 check('session.trim dropIdleTabs', trimIdle && Array.isArray(trimIdle.droppedTabs) && !trimIdle.droppedTabs.includes(idD), JSON.stringify(trimIdle));
 const ownerStored = await ctl.evaluate(async (id) => {
   const { openDB, loadSession } = await import('./db.js');
-  return JSON.stringify((await loadSession(await openDB(), id)).chunks).includes('sara.ahmed@northwind.test');
+  return JSON.stringify((await loadSession(await openDB(), id)).chunks).includes('sara.ahmed@northwind.io');
 }, sessionId);
 check('control: without Strict, page text (the planted email) is stored as is', ownerStored === true);
 const trim = await send({ cmd: 'session.trim', id: sessionId, range: { from: idleStart, to: idleEnd } });
@@ -526,7 +529,7 @@ const d2 = await ctl.evaluate(async (id) => {
     chunkUrls: d.chunks.length, excludedSteps: d.steps.filter((s) => s.kind === 'excluded').map((s) => ({ url: s.url, label: s.label })),
     excludedTabsWithUrl: d.tabs.filter((t) => t.status === 'excluded' && (t.url || t.title)).length,
     leaks127: ['tabs', 'chunks', 'steps'].filter((k) => JSON.stringify(d[k]).includes('127.0.0.1')).concat(JSON.stringify(Object.assign({}, d.session, { settings: null })).includes('127.0.0.1') ? ['session'] : []),
-    sensitiveVisible: json.includes('sara.ahmed@northwind.test') || json.includes('300 1234567'),
+    sensitiveVisible: json.includes('sara.ahmed@northwind.io') || json.includes('300 1234567'),
     plainTextKept: json.includes('Dashboard'),
     typed: JSON.stringify(d).includes('typed in strict'),
   };

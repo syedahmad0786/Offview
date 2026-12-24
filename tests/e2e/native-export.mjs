@@ -1,20 +1,20 @@
 import { chromium } from 'playwright';
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import { root, startExport, finishExport, ffprobe, lumaScan, installExportWindowHook } from './export-lib.mjs';
+import { root, startExport, finishExport, ffprobe, lumaScan, installExportWindowHook, savedViewer } from './export-lib.mjs';
+import { CLOSING_HOLD_MS } from '../../extension/core/recording-end.js';
 
 const dir = await mkdtemp(path.join(os.tmpdir(), 'ov-native-'));
 const ext = path.join(dir, 'extension');
 await cp(process.env.ABX_EXT || path.join(root, 'extension'), ext, { recursive: true });
-const session = path.join(ext, 'fixture.json');
+const session = path.join(dir, 'fixture.json');
 execFileSync(process.execPath, [path.join(root, 'perf/static-export-fixture.mjs'), session]);
 const dump = JSON.parse(await readFile(session, 'utf8'));
 if (!process.env.FULL_CLIP) {
   dump.steps.at(-1).ts = dump.chunks[0].events[0].timestamp + 1000;
-  await writeFile(session, JSON.stringify(dump));
 }
 installExportWindowHook(ext, owner => {
   const fault = owner?.__abxTestFault;
@@ -36,6 +36,33 @@ installExportWindowHook(ext, owner => {
     if (owner) owner.__abxPickerCalls = (owner.__abxPickerCalls || 0) + 1;
     throw new Error('Unexpected display capture request');
   };
+  // an encoder that describes its stream anew in the middle, as one of a Mac did
+  // one that fails while it writes its last pictures, and one that never finishes
+  if (fault?.startsWith('flush')) {
+    const Real = VideoEncoder;
+    window.VideoEncoder = class extends Real {
+      #soft = false;
+      configure(c) { this.#soft = c.hardwareAcceleration === 'prefer-software'; super.configure(c); }
+      flush() { return this.#soft ? super.flush() : fault === 'flush-fails' ? Promise.reject(new DOMException('Encoding error.', 'EncodingError')) : new Promise(() => {}); }
+    };
+  }
+  if (fault === 'encoder') {
+    const Real = VideoEncoder;
+    window.VideoEncoder = class extends Real {
+      #soft = false;
+      constructor({ output, error }) {
+        let n = 0, config;
+        super({ error, output: (chunk, meta) => {
+          config ||= meta?.decoderConfig;
+          if (++n !== 7 || this.#soft) return output(chunk, meta);
+          const description = new Uint8Array(config.description).slice();
+          description[description.length - 6] ^= 1;
+          output(chunk, { ...meta, decoderConfig: { ...config, description } });
+        } });
+      }
+      configure(c) { this.#soft = c.hardwareAcceleration === 'prefer-software'; super.configure(c); }
+    };
+  }
   if (fault) {
     window.__abxExportTest = true;
     window.__abxExportFault = fault;
@@ -57,7 +84,8 @@ try {
     });
   }
   const p = await ctx.newPage();
-  await p.goto(new URL('viewer.html?demo=fixture.json', sw.url()).href);
+  await p.addInitScript(() => { window.__abxExportInStudio = true; });
+  await p.goto(await savedViewer(ctx, sw, dump));
   await p.waitForFunction(() => window.__abx?.stage);
   await p.bringToFront();
   const t0 = await startExport(p, { kind: 'video', format: '16x9', fps: 30, skip: false });
@@ -67,9 +95,15 @@ try {
   if (process.env.FULL_CLIP) assert.ok(result.info.diag.reused > 700, JSON.stringify(result.info.diag));
   const probe = ffprobe(result.file), luma = lumaScan(result.file);
   assert.equal(probe.fps, 30);
-  assert.equal(probe.nb_frames, process.env.FULL_CLIP ? 900 : 30);
+  // one second of recording, and the click in it stays on screen for its two seconds
+  const click = dump.steps.find(s => s.kind === 'click').ts - dump.chunks[0].events[0].timestamp;
+  const frames = process.env.FULL_CLIP ? 900 : Math.max(1000, click + CLOSING_HOLD_MS) * 30 / 1000;
+  assert.equal(probe.nb_frames, frames);
   assert.equal(luma.blacks.length, 0);
   console.log(JSON.stringify({ ms: result.ms, info: result.info, probe, black: luma.blacks.length }));
+  // Studio starts with blur off; the faults below are those of its check
+  await p.click('#blur');
+  await p.waitForFunction(() => document.querySelector('#blur').getAttribute('aria-pressed') === 'true');
   if (!process.env.FULL_CLIP) for (const fault of ['source-marker', 'privacy-scanner', 'privacy-module']) {
     await p.evaluate(f => { window.__abxTestFault = f; }, fault);
     const started = await startExport(p, { kind: 'video', format: '16x9', skip: false });
@@ -81,6 +115,18 @@ try {
     await closeExportWindows();
   }
   if (!process.env.FULL_CLIP) {
+    for (const [fault, said] of [['encoder', /configuration changed/], ['flush-fails', /Encoding error/], ['flush-stops', /did not finish/]]) {
+      await p.evaluate(f => { window.__abxTestFault = f; }, fault);
+      const again = await startExport(p, { kind: 'video', format: '16x9', fps: 30, skip: false });
+      const whole = await finishExport(p, dir, again, { timeoutMs: 60000 });
+      assert.equal(whole.info?.status, 'done', JSON.stringify(whole.info));
+      assert.match(whole.info.diag.encoderBefore, said);
+      assert.equal(whole.info.diag.codecPreference, 'prefer-software');
+      assert.equal(ffprobe(whole.file).nb_frames, frames);
+      assert.equal(lumaScan(whole.file).blacks.length, 0);
+      console.log(`${fault}: the video was made again with the browser’s own encoder`);
+      await closeExportWindows();
+    }
     await p.evaluate(() => {
       window.__abxTestFault = null;
       window.__abx.model.session.typed = { h: ['synthetic-fingerprint'] };
@@ -113,8 +159,8 @@ try {
     await windowPage.evaluate(() => { delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); });
     const completed = await finishExport(p, dir, rendering, { timeoutMs: 20000 });
     assert.equal(completed.info?.status, 'done');
-    assert.equal(ffprobe(completed.file).nb_frames, 30);
-    console.log('Simulated hidden renderer: paused, resumed and completed all 30 frames');
+    assert.equal(ffprobe(completed.file).nb_frames, frames);
+    console.log(`Simulated hidden renderer: paused, resumed and completed all ${frames} frames`);
     await p.bringToFront();
     assert.ok(await p.evaluate(async () => (await chrome.tabs.getCurrent()).active), 'Studio must be the selected tab for native fallback');
     await p.evaluate(() => { window.__abxTestFault = 'bad-canary-popup'; window.__abxBadCanary = []; });
@@ -124,11 +170,11 @@ try {
     assert.equal(fallback.info.diag.restrict, 'dom-subtree');
     assert.equal(fallback.info.diag.window, 'studio-tab');
     assert.equal(fallback.info.diag.verified, true);
-    assert.equal(ffprobe(fallback.file).nb_frames, 30);
+    assert.equal(ffprobe(fallback.file).nb_frames, frames);
     assert.equal(lumaScan(fallback.file).blacks.length, 0);
     assert.deepEqual(await p.evaluate(() => window.__abxBadCanary), ['popup']);
     assert.equal(await p.evaluate(() => window.__abxPickerCalls || 0), 0);
-    console.log('Incorrect popup mask checksum: in-tab native fallback rendered all 30 frames without a picker');
+    console.log(`Incorrect popup mask checksum: in-tab native fallback rendered all ${frames} frames without a picker`);
 
     await p.evaluate(() => {
       localStorage.removeItem('abx.export.studio-tab');

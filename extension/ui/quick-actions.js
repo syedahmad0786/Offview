@@ -1,7 +1,9 @@
 // One-click "Export video" and "Copy SOP" for a finished recording, on the Library cards and the control panel's
 // recent list. Export video opens Studio with export=video (viewer.js starts the default export once); Copy SOP runs
 // Studio's own SOP path (core/studio-sop.js) in this page and writes the clipboard here.
+import { UNFINISHED } from '../core/password-cleaning.js';
 import { recordingSopMarkdown, sopNotReady } from '../core/studio-sop.js';
+import { exportBlurred } from '../core/studio-page.js';
 
 export const exportVideoPath = (id) => 'viewer.html?session=' + encodeURIComponent(id) + '&export=video';
 
@@ -32,6 +34,8 @@ let shared = null;
 async function deps() {
   shared ||= (async () => {
     await import('../shared/words.js');
+    await import('../shared/given-names.js');
+    await import('../shared/place-names.js');
     await import('../shared/privacy.js');
     await import('../shared/detect.js');
     const [dbm, routes, store] = await Promise.all([import('../db.js'), import('../core/routes.js'), import('../screen/store.js')]);
@@ -43,13 +47,19 @@ async function deps() {
 // Resolves { steps } once the clipboard holds the SOP; rejects with an Error whose message is shown as is.
 export async function copyRecordingSop(id) {
   const { dbm, relabel, store } = await deps();
+  const own = await dbm.openDB();
+  let session;
+  try {
+    if (!(await dbm.cleanRecording(own, id))) throw new Error(UNFINISHED + ' Open it in Studio to export it.');
+    session = await dbm.get(own, 'sessions', id);
+  } finally { own.close?.(); }
   const P = globalThis.ABX.privacy;
   const settings = P.withDefaults((await chrome.storage.local.get(P.SETTINGS_KEY))[P.SETTINGS_KEY]);
   const lanes = async (sessionId) => {
     const db = await store.openScreenDB();
     try { return await store.getLanes(db, sessionId); } finally { db.close?.(); }
   };
-  const { md, steps } = await recordingSopMarkdown(id, { dbm, settings, P, D: globalThis.ABX.detect, relabel, lanes });
+  const { md, steps } = await recordingSopMarkdown(id, { dbm, settings, P, D: globalThis.ABX.detect, relabel, lanes, covered: exportBlurred(settings, session) });
   try { await navigator.clipboard.writeText(md); }
   catch (e) { throw new Error('Clipboard is blocked here. Open the recording and use Export > SOP.'); }
   return { steps };

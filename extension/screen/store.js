@@ -4,12 +4,13 @@
 //   gops   key [sessionId, laneId, t0]   GOP records (core/screen-lane.js), index 'session'
 // Used by the capture window, its encoder workers, the viewer and the service worker (delete, trim, sizes).
 import { laneSpan, planScreenTrim } from '../core/screen-lane.js';
+import { isTabVideo, tabVideo } from '../core/tab-video.js';
 import { readSafeBytes } from '../safe/files.js';
 
 export const SCREEN_DB = 'abxScreen';
 export const SCREEN_DB_VERSION = 2;
 
-export function openScreenDB() {
+export function openScreenDB(closed) {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(SCREEN_DB, SCREEN_DB_VERSION);
     req.onupgradeneeded = () => {
@@ -18,7 +19,7 @@ export function openScreenDB() {
       if (!db.objectStoreNames.contains('gops')) db.createObjectStore('gops', { keyPath: ['sessionId', 'laneId', 't0'] }).createIndex('session', 'sessionId');
       if (!db.objectStoreNames.contains('gone')) db.createObjectStore('gone', { keyPath: 'sessionId' });
     };
-    req.onsuccess = () => { const db = req.result; db.onversionchange = () => db.close(); resolve(db); };
+    req.onsuccess = () => { const db = req.result; db.onversionchange = () => { db.close(); closed?.(); }; db.onclose = () => closed?.(); resolve(db); };
     req.onerror = () => reject(req.error);
     req.onblocked = () => reject(new Error('Offview screen database upgrade is blocked by another open page'));
   });
@@ -69,21 +70,28 @@ export function updateLane(db, sessionId, laneId, patch) {
   });
 }
 export function getLane(db, sessionId, laneId) { return done(db.transaction('lanes').objectStore('lanes').get([sessionId, laneId])); }
+// A recording's file holds its lanes as JSON, so one that came back from it (every one in the library) has the pictures of
+// each second as { 0: 9, 1: 11 }.
+const bytesAgain = (act) => ArrayBuffer.isView(act) ? act : Uint8Array.from(Object.values(act));
 export async function getLanes(db, sessionId) {
   const list = await done(db.transaction('lanes').objectStore('lanes').index('session').getAll(sessionId));
+  for (const lane of list) if (lane.act) lane.act = bytesAgain(lane.act);
   return list.sort((a, b) => b.laneId - a.laneId);
 }
 export function allLanes(db) { return done(db.transaction('lanes').objectStore('lanes').getAll()); }
 
 // One GOP and the lane's running totals in one transaction, so a crash never leaves the totals ahead of the data.
+// A lanePatch that answers null for the stored lane keeps both out: { ended: true }.
 export function putGop(db, gop, lanePatch) {
   return writeUnlessGone(db, ['gops', 'lanes'], gop.sessionId, async (tx) => {
-    tx.objectStore('gops').put(gop);
     if (lanePatch) {
       const ls = tx.objectStore('lanes');
       const cur = await done(ls.get([gop.sessionId, gop.laneId]));
-      ls.put(Object.assign({}, cur || { sessionId: gop.sessionId, laneId: gop.laneId }, typeof lanePatch === 'function' ? lanePatch(cur) : lanePatch));
+      const patch = typeof lanePatch === 'function' ? lanePatch(cur) : lanePatch;
+      if (patch === null) return { ended: true };
+      ls.put(Object.assign({}, cur || { sessionId: gop.sessionId, laneId: gop.laneId }, patch));
     }
+    tx.objectStore('gops').put(gop);
   });
 }
 
@@ -120,6 +128,22 @@ export function deleteSessionScreens(db, sessionId) {
   });
 }
 
+// Deletes the pictures of the tabs that are no longer in the recording. Safe to repeat. Returns the bytes freed.
+export function dropTabPictures(db, sessionId, keptTabIds) {
+  const kept = new Set(keptTabIds);
+  return screenWrite(db, ['gops', 'lanes'], async (tx) => {
+    const ls = tx.objectStore('lanes');
+    let bytes = 0;
+    for (const lane of await done(ls.index('session').getAll(sessionId))) {
+      if (!isTabVideo(lane) || kept.has(lane.tabId)) continue;
+      tx.objectStore('gops').delete(laneRange(sessionId, lane.laneId));
+      ls.delete([sessionId, lane.laneId]);
+      bytes += lane.bytes || 0;
+    }
+    return bytes;
+  });
+}
+
 export async function countSessionScreens(db, sessionId) {
   const tx = db.transaction(['gops', 'lanes']);
   const counts = await Promise.all(['gops', 'lanes'].map((store) => done(tx.objectStore(store).index('session').count(sessionId))));
@@ -139,7 +163,8 @@ export function trimSessionScreens(db, sessionId, { from, to }) {
       const t0s = (await done(gs.getAllKeys(laneRange(...key)))).map(k => k[2]);
       const span = laneSpan(lane, t0s);
       const start = Math.max(span.start, from), end = Math.min(span.end, to);
-      if (end <= start || !t0s.length || t0s[0] > end) {
+      const empty = isTabVideo(lane) && !tabVideo(lane, start, end)?.parts.some((p) => p.kind !== 'gap');
+      if (end <= start || !t0s.length || t0s[0] > end || empty) {
         await done(gs.delete(laneRange(...key)));
         await done(ls.delete(key));
         freedBytes += lane.bytes || 0;

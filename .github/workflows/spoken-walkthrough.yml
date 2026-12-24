@@ -1,0 +1,59 @@
+name: Spoken walkthrough
+
+on:
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: Also test installed macOS voices
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  video:
+    name: Sky Atlas with a Windows voice
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          path: original
+          sparse-checkout: extension
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx playwright install chromium --no-shell
+      - run: node --import ./tests/no-network.mjs --test tests/narration.test.js tests/narration-native.test.js
+      - run: node tests/fixtures/spoken-walkthrough.mjs spoken-walkthrough original/extension
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sky-atlas-windows
+          path: spoken-walkthrough/
+          retention-days: 7
+
+  mac-voice:
+    name: Installed macOS voice
+    if: inputs.macos
+    runs-on: macos-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: node --import ./tests/no-network.mjs --test tests/narration-native.test.js

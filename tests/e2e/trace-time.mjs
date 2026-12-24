@@ -73,9 +73,9 @@ try {
   await open(await helperTime(temp, 'claude'));
   await view('usage');
   const agents = panel.locator('[data-agent-filter]');
-  assert.match(await panel.innerText(), /2,200[\s\S]*\$0.06[\s\S]*By agent[\s\S]*Helper 2[\s\S]*1,200 tokens/);
+  assert.match(await panel.innerText(), /2,200[\s\S]*\$0.06[\s\S]*By agent[\s\S]*Subagent 2[\s\S]*1,200 tokens/);
   await agents.selectOption('3');
-  assert.match(await panel.innerText(), /300 ms[\s\S]*Helper 2[\s\S]*1,200[\s\S]*reader-2/);
+  assert.match(await panel.innerText(), /300 ms[\s\S]*Subagent 2[\s\S]*1,200[\s\S]*reader-2/);
   assert.doesNotMatch(await panel.innerText(), /\$|2,200|reader-1/);
   assert.match(await panel.innerText(), /Cost unavailable\./);
   await fit();

@@ -9,73 +9,48 @@ import fs from 'node:fs';
 import { agentDir, endpoint, ensureToken, tokenIsCurrent, logFile, IS_WIN } from './paths.mjs';
 import { CLIENT_LABEL, HOST_LABEL } from './legacy.mjs';
 import { saveSkill } from './skill-file.mjs';
+import { cloud } from './cloud.mjs';
 import { installedVoices, synthesize } from './narration.mjs';
 import { createBackupFolder, backupDir } from './backup.mjs';
 import { encodeNative, nativeDecoder, lineDecoder, multipartReply, nonce, mac, macEqual, MAX_LINE, MAX_TO_BROWSER, MAX_REPLY_CHARS, requestTimeoutMs } from './wire.mjs';
-import { createMediaStore } from './media-store.mjs';
+import { createMediaStore, exportsRoot, EXPORT_NAME } from './media-store.mjs';
 import { hardenPipe } from './winacl.mjs';
 import { createAsideImporter } from './aside-import.mjs';
 import { installedSetup } from './mcp-setup.mjs';
-import { createAsideRecorder } from './aside-record.mjs';
+import { createAsideReader } from './aside-reader.mjs';
 import { readCodingSession } from './coding-record.mjs';
 import { asideDbPath } from './aside-chat.mjs';
-import { windowCapture } from './windows-capture.mjs';
+import { saveChoices } from './privacy-choices.mjs';
+import { bindPopup, windowCapture } from './windows-capture.mjs';
 
-// The bridge process: agent/host.mjs runs it with the person's real window (agent/aside-dialog.mjs). ask: a stand-in
-// for that window, passed only by the unshipped test entry tests/aside-host.mjs; nothing in production sets it.
-export function runHost({ ask = null } = {}) {
-  const VERSION = '1.0.0';
-  const AUTH_TIMEOUT_MS = 5000;
-  const MAX_CLIENTS = 16;
-  const MAX_REQUESTS_PER_CLIENT = 8;
-  const MAX_REQUESTS = 32;
-  const MAX_HELD = 32;
-  const HARDEN_ATTEMPTS = 3;
-  const HARDEN_RETRY_MS = 30000;
-  const dir = agentDir();
-  const token = ensureToken(dir);
-  const where = endpoint(dir);
-  const origin = process.argv.slice(2).find((a) => a.startsWith('chrome-extension://')) || '';
+const VERSION = '1.1.0';
+
+export function browserHost({ dir, toBrowser, onReply, screen, ask, onPrivacy, log = () => {} }) {
   const media = createMediaStore({ agentDir: dir, log });
-  const screen = IS_WIN ? windowCapture(dir, toBrowser) : null;
+  const exportsStore = createMediaStore({ root: exportsRoot(), names: EXPORT_NAME, maxTotalBytes: Infinity, agentDir: dir, log });
+  if (screen?.available) log('window video: started by ' + screen.origin + ' browser');
   const asideImporter = createAsideImporter({ log, ...(ask ? { ask } : {}) });
-  const ASIDE_START_TIMEOUT_MS = 150000;
-  const asideRecorder = createAsideRecorder({ log });
+  const asideReader = createAsideReader({ log });
   // whether Aside's file exists, so the extension knows whether to offer the chat; nothing in it is read
   const asideAvailable = () => { try { return fs.existsSync(asideDbPath()); } catch (e) { return false; } };
 
-  function log(msg) {
-    try {
-      const f = logFile(dir);
-      try { if (fs.statSync(f).size > 512 * 1024) fs.renameSync(f, f + '.1'); } catch (e) { /* new file */ }
-      fs.appendFileSync(f, new Date().toISOString() + ' [' + process.pid + '] ' + msg + '\n', { mode: 0o600 });
-    } catch (e) { /* logging is best effort */ }
-  }
-
-  // ---------- browser side (stdio) ----------
-  function toBrowser(obj) {
-    const buf = encodeNative(obj);
-    if (buf.length - 4 > MAX_TO_BROWSER) return false;
-    process.stdout.write(buf);
-    return true;
-  }
-
-  let seq = 0;
-  const pending = new Map();   // browser request id -> { client, clientId, timer, parts }
-  let partChars = 0;
-  const dec = nativeDecoder();
-  process.stdin.on('data', (chunk) => {
-    let msgs;
-    try { msgs = dec.push(chunk); } catch (e) { log('bad native message: ' + e.message); return shutdown(1); }
-    for (const m of msgs) onBrowser(m);
-  });
-  process.stdin.on('end', () => { log('browser closed the connection'); shutdown(0); });
-  process.stdin.on('error', () => shutdown(0));
+  let binding;
 
   function onBrowser(m) {
     if (!m || typeof m !== 'object') return;
+    if (m.type === 'window-parent') {
+      const reply = proof => { toBrowser({ type: m.type, proof }); };
+      if (binding || screen?.origin !== 'aside') return reply(null);
+      binding = bindPopup(dir, process.argv.slice(2), reply);
+      return;
+    }
     if (m.type === 'hello') { log('extension hello v' + m.v + ' ' + (m.version || '') + ' ' + (m.id || '')); return; }
+    if (m.type === 'privacy') return onPrivacy?.(m);
     if (m.type === 'backup') return onBackup(m);
+    if (m.type === 'cloud') {
+      const reply = result => toBrowser({ type: 'cloud', id: m.id, ...result });
+      return void cloud(m.op, m.args, { dir, browser: true }).then(result => reply({ result }), e => reply({ error: e.message }));
+    }
     if (m.type === 'narration') return void onNarration(m);
     if (m.type === 'skill-export') {
       try { toBrowser({ type: m.type, ok: true, ...saveSkill(m.skill, dir) }); }
@@ -85,26 +60,9 @@ export function runHost({ ask = null } = {}) {
     if (m.type === 'aside-import') return void onAsideImport(m);
     if (m.type === 'aside-record') return void onAsideRecord(m);
     if (m.type === 'coding-record') return void onCodingRecord(m);
-    if (m.type === 'file') { media.onBrowser(m, toBrowser); return; }
+    if (m.type === 'file') { (m.target === 'exports' ? exportsStore : media).onBrowser(m, toBrowser); return; }
     if (m.type === 'screen') return screen?.onBrowser(m);
-    const p = pending.get(m.id);
-    if (!p) return;
-    if (m.type === 'part') {
-      p.parts ||= multipartReply();
-      const before = p.parts.chars;
-      let json;
-      try {
-        json = p.parts.push(m, MAX_REPLY_CHARS - partChars);
-      } catch (e) {
-        partChars += p.parts.chars - before;
-        return fail(m.id, 'internal', e.message);
-      }
-      partChars += p.parts.chars - before;
-      if (json !== undefined) finish(m.id, json);
-    } else if (m.type === 'res') {
-      if (typeof m.json !== 'string') return fail(m.id, 'internal', 'Invalid response from the browser');
-      finish(m.id, m.json);
-    }
+    if (m.type === 'part' || m.type === 'res') onReply(m);
   }
 
   async function onNarration({ op, voice, text }) {
@@ -142,7 +100,7 @@ export function runHost({ ask = null } = {}) {
   // sent during recording, at Stop and for the linked task's closing turn. No socket command reaches it.
   async function onAsideRecord(m) {
     let res;
-    try { res = await asideRecorder.run(m); } catch (e) { res = { ok: false, code: 'error', reason: 'The Aside chat could not be read.', messages: [] }; }
+    try { const { type, id, ...request } = m; res = await asideReader.run(request); } catch (e) { res = { ok: false, code: 'error', reason: 'The Aside chat could not be read.', messages: [] }; }
     if (!toBrowser({ type: 'aside-record', id: m.id, ...res })) toBrowser({ type: 'aside-record', id: m.id, ok: false, code: 'error', reason: 'The Aside chat was larger than the bridge carries.', messages: [] });
   }
 
@@ -168,7 +126,91 @@ export function runHost({ ask = null } = {}) {
       if (m.preview === true) return previewCoding(m);
       sendCoding({ type: 'coding-record', id: m.id, ...await readCodingSession(m) });
     } catch {
-      sendCoding({ type: 'coding-record', id: m.id, ok: false, code: 'unavailable', messages: [] });
+      sendCoding({ type: 'coding-record', id: m.id, ok: false, code: 'error', messages: [] });
+    }
+  }
+
+  function close() {
+    binding?.stdin.end();
+    screen?.close();
+    media.abortAll();
+    exportsStore.abortAll();
+    clearTimeout(idle);
+    preview?.terminate();
+    asideReader.close();
+  }
+  const hello = () => ({ type: 'hello', v: 1, version: VERSION, listening: true, pid: process.pid, setup: installedSetup(dir), asideAvailable: asideAvailable(), screenAvailable: !!screen?.available && screen.origin === 'aside', screenOrigin: screen?.origin || null });
+  return { onBrowser, hello, asideAvailable, close };
+}
+
+// The bridge process: agent/host.mjs runs it with the person's real window (agent/aside-dialog.mjs). ask: a stand-in
+// for that window, passed only by the unshipped test entry tests/aside-host.mjs; nothing in production sets it.
+export function runHost({ ask = null } = {}) {
+  const AUTH_TIMEOUT_MS = 5000;
+  const MAX_CLIENTS = 16;
+  const MAX_REQUESTS_PER_CLIENT = 8;
+  const MAX_REQUESTS = 32;
+  const MAX_HELD = 32;
+  const HARDEN_ATTEMPTS = 3;
+  const HARDEN_RETRY_MS = 30000;
+  const ASIDE_START_TIMEOUT_MS = 150000;
+  const dir = agentDir();
+  const token = ensureToken(dir);
+  const where = endpoint(dir);
+  const origin = process.argv.slice(2).find((a) => a.startsWith('chrome-extension://')) || '';
+  const screen = IS_WIN ? windowCapture(dir, toBrowser) : null;
+  // The person's site and privacy choices, for the browsers Offview opens for agents. Only this bridge takes them.
+  const onPrivacy = ({ browser, choices }) => {
+    try { if (saveChoices(dir, browser, choices)) toBrowser({ type: 'privacy', browser, saved: choices }); } catch (e) { log('privacy choices not saved: ' + e.code); }
+  };
+  const host = browserHost({ dir, toBrowser, onReply, screen, ask, onPrivacy, log });
+  const { asideAvailable } = host;
+
+  function log(msg) {
+    try {
+      const f = logFile(dir);
+      try { if (fs.statSync(f).size > 512 * 1024) fs.renameSync(f, f + '.1'); } catch (e) { /* new file */ }
+      fs.appendFileSync(f, new Date().toISOString() + ' [' + process.pid + '] ' + msg + '\n', { mode: 0o600 });
+    } catch (e) { /* logging is best effort */ }
+  }
+
+  function toBrowser(obj) {
+    const buf = encodeNative(obj);
+    if (buf.length - 4 > MAX_TO_BROWSER) return false;
+    process.stdout.write(buf);
+    return true;
+  }
+
+  let seq = 0;
+  const pending = new Map();   // browser request id -> { client, clientId, timer, parts }
+  let partChars = 0;
+  const dec = nativeDecoder();
+  process.stdin.on('data', (chunk) => {
+    let msgs;
+    try { msgs = dec.push(chunk); } catch (e) { log('bad native message: ' + e.message); return shutdown(1); }
+    for (const m of msgs) host.onBrowser(m);
+  });
+  process.stdin.on('end', () => { log('browser closed the connection'); shutdown(0); });
+  process.stdin.on('error', () => shutdown(0));
+
+  function onReply(m) {
+    const p = pending.get(m.id);
+    if (!p) return;
+    if (m.type === 'part') {
+      p.parts ||= multipartReply();
+      const before = p.parts.chars;
+      let json;
+      try {
+        json = p.parts.push(m, MAX_REPLY_CHARS - partChars);
+      } catch (e) {
+        partChars += p.parts.chars - before;
+        return fail(m.id, 'internal', e.message);
+      }
+      partChars += p.parts.chars - before;
+      if (json !== undefined) finish(m.id, json);
+    } else if (m.type === 'res') {
+      if (typeof m.json !== 'string') return fail(m.id, 'internal', 'Invalid response from the browser');
+      finish(m.id, m.json);
     }
   }
 
@@ -199,7 +241,7 @@ export function runHost({ ask = null } = {}) {
   function fail(id, code, message) {
     const p = takePending(id);
     if (p) {
-      if (p.video && code === 'timeout') toBrowser({ type: 'cancel', id });
+      if (p.cancellable && code === 'timeout') toBrowser({ type: 'cancel', id });
       writeClient(p.client, errRes(p.clientId, code, message));
     }
   }
@@ -232,6 +274,7 @@ export function runHost({ ask = null } = {}) {
     clients++;
     sock.on('error', () => {});
     const requests = new Set();
+    const staying = new Set();   // "I am here" of an agent in the person's own Chrome: holds until this connection ends
     const n = nonce();
     let authed = false;
     const authTimer = setTimeout(() => { if (!authed) sock.destroy(); }, AUTH_TIMEOUT_MS);
@@ -239,8 +282,9 @@ export function runHost({ ask = null } = {}) {
       clients--;
       clearTimeout(authTimer);
       for (const id of requests) {
-        if (takePending(id)?.video) toBrowser({ type: 'cancel', id });
+        if (takePending(id)?.cancellable) toBrowser({ type: 'cancel', id });
       }
+      for (const id of staying) toBrowser({ type: 'gone', id });
     });
     writeClient(sock, JSON.stringify({ type: 'challenge', v: 1, nonce: n, version: VERSION }));
     const feed = lineDecoder((line) => {
@@ -279,7 +323,8 @@ export function runHost({ ask = null } = {}) {
         fail(id, 'timeout', 'Offview did not answer within ' + wait / 1000 + ' s');
       }, wait);
       requests.add(id);
-      pending.set(id, { client: sock, clientId: m.id ?? null, timer, requests, video: m.req.cmd === 'video.export' });
+      if (m.req.cmd === 'agent.here') staying.add(id);
+      pending.set(id, { client: sock, clientId: m.id ?? null, timer, requests, cancellable: ['video.export', 'owner.render', 'owner.clean', 'cloud.render'].includes(m.req.cmd) });
       log('req ' + String(m.req.cmd).slice(0, 40));
     }, MAX_LINE);
     sock.on('data', (c) => { try { feed(c); } catch (e) { sock.destroy(); } });
@@ -292,7 +337,12 @@ export function runHost({ ask = null } = {}) {
   function listen() {
     const s = net.createServer(onClient);
     s.on('error', (e) => {
-      if (e.code !== 'EADDRINUSE') { log('listen error ' + e.code); return; }
+      if (e.code !== 'EADDRINUSE') {
+        log('listen error ' + e.code);
+        toBrowser({ type: 'status', listening: false, asideAvailable: asideAvailable(), reason: 'The bridge could not open its local connection (' + e.code + '). Offview tries again.' });
+        setTimeout(() => { if (!closing) listen(); }, 5000);
+        return;
+      }
       // A live host (another browser with Agent control on) keeps it; a stale Unix socket is removed.
       const probe = net.connect(where);
       probe.on('connect', () => {
@@ -310,7 +360,7 @@ export function runHost({ ask = null } = {}) {
     });
     const announce = () => {
       log('listening on ' + where + ' for ' + origin);
-      toBrowser({ type: 'hello', v: 1, version: VERSION, listening: true, pid: process.pid, setup: installedSetup(dir), asideAvailable: asideAvailable(), screenAvailable: !!screen?.available });
+      toBrowser(host.hello());
     };
     // Node asks for the first instance of the pipe name (FILE_FLAG_FIRST_PIPE_INSTANCE), so a name someone else
     // already serves ends in EADDRINUSE above and this callback means the name is this process's.
@@ -356,8 +406,7 @@ export function runHost({ ask = null } = {}) {
   function shutdown(code) {
     if (closing) return;
     closing = true;
-    screen?.close();
-    media.abortAll();
+    host.close();
     for (const id of pending.keys()) fail(id, 'unavailable', 'The browser closed the connection');
     try { if (server) server.close(); } catch (e) { /* closed */ }
     if (!IS_WIN && listening) { try { if (fs.statSync(where).ino === ownIno) fs.unlinkSync(where); } catch (e) { /* gone */ } }

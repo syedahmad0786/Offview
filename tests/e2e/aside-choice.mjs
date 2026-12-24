@@ -2,11 +2,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createRig, waitFor } from './crash-safe-lib.mjs';
 import { toolbar } from './toolbar-lib.mjs';
-import { configureAgent } from '../../agent/install-agents.mjs';
+import { byHand } from './aside-addresses.mjs';
 
-const skill = configureAgent('aside', null, null);
-assert.match(skill, /Never choose for them/);
-assert.match(skill, /do not fall back to Start/);
 const rig = await createRig();
 try {
   const { browser, control, base } = rig;
@@ -15,13 +12,13 @@ try {
     const wait = rig.browser.waitForEvent('page');
     await rig.control.evaluate(url => chrome.tabs.create({ active: false, url }), url);
     const p = await wait;
-    await p.waitForURL(url);
+    if (url === agent) await p.waitForURL(url);   // a blank tab has nothing to wait for
     return p;
   };
   const call = (page, cmd, args) => page.evaluate(([cmd, args]) => window.offview.call(cmd, args, 'aside'), [cmd, args]);
   const choice = async (workspace, key = randomUUID(), task = randomUUID()) => {
     const p = await fresh('about:blank');
-    const url = skill.match(/chrome-extension:\/\/\S+\?cmd=choose-task\S+/)[0]
+    const url = byHand('choose-task')
       .replace('KEY', key).replace('TASK', task).replace('&screen=window&workspace=true', workspace ? '&screen=window&workspace=true' : '&screen=off');
     await p.goto(url);
     await p.waitForFunction(() => window.offviewResult);
@@ -156,8 +153,20 @@ try {
     if (id === B.sessionId) assert.match(saved.text, /BasilContinues/);
     console.log(`PASS reopened ${expected}: ${saved.rows.tabs.length} tabs, ${saved.events} events, no foreign markers`);
   }
-  const closing = await choice(false), revoked = await choice(false);
+  const upgrade = await choice(false), closing = await choice(false), revoked = await choice(false);
+  await rig.control.evaluate(() => chrome.storage.local.set({ abxUpgradeNotice: { from: '1.0.0', to: '1.1.0', at: Date.now() } }));
   const pending = await toolbar(rig);
+  await pending.shot('upgrade-choices');
+  assert.ok(await pending.read('document.querySelector("#upgrade-notice")?.getClientRects().length'));
+  assert.equal(await pending.read('document.querySelectorAll("#choice-list button:disabled").length'), 3);
+  await pending.click(`Record task ${upgrade.number}`);
+  assert.equal(await upgrade.p.evaluate(() => window.offviewResult.result?.waiting), true);
+  await pending.click('Got it');
+  await waitFor(() => pending.read('!document.querySelector("#choice-list button:disabled")'), 'choices enabled');
+  await pending.click(`Record task ${upgrade.number}`);
+  assert.equal((await outcome(upgrade)).result.recording, true);
+  await upgrade.own('stop');
+  console.log('PASS upgrade notice keeps numbered tasks waiting until owner acknowledgment');
   for (const queued of [closing, revoked]) {
     await rig.worker.evaluate(() => {
       const query = chrome.tabs.query.bind(chrome.tabs);

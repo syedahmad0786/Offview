@@ -1,4 +1,4 @@
-// SOP "never empty" (regression contract): pages an agent only opened and read still make a walkthrough.
+// SOP "never empty" (a product rule): pages an agent only opened and read still make a walkthrough.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -21,7 +21,7 @@ function tab(tabId, at, url, title) {
 }
 function readOnly({ startedBy = { agent: 'aside', via: 'page' }, steps = [] } = {}) {
   const tabs = [
-    tab(41, T0 + 1000, 'https://docs.example.com/guide/install?token=abc123', 'Install guide for sara.ahmed@northwind.test'),
+    tab(41, T0 + 1000, 'https://docs.example.com/guide/install?token=abc123', 'Install guide for sara.ahmed@northwind.io'),
     tab(42, T0 + 4000, 'https://status.example.org/', 'Status page'),
   ];
   return { format: 'afr-session', version: 2,
@@ -103,7 +103,7 @@ test('agent SOP (worker composition): a 404-only tab adds no Opened or Went to s
   dump.tabs[1].errorOnly = true;
   // sw.js deps.buildSop: withoutFailedPages(buildSession(dump)) then buildSopMarkdown (what recording.sop and auto-export use)
   const md = buildSopMarkdown(withoutFailedPages(buildSession(dump)));
-  assert.deepEqual(numbered(md), ['1. Opened **Install guide for sara.ahmed@northwind.test** (`docs.example.com`)', '2. Marker **agent: reading**']);
+  assert.deepEqual(numbered(md), ['1. Opened **Install guide for sara.ahmed@northwind.io** (`docs.example.com`)', '2. Marker **agent: reading**']);
   assert.ok(!md.includes('status.example.org') && !md.includes('404'), md);
   assert.match(md, /^### Status\n\nThe status page was missing\.$/m, 'the note on the failed tab is kept');
   const ok = { ...dump, tabs: dump.tabs.map((t) => ({ ...t, errorOnly: false })) };

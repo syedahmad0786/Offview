@@ -65,7 +65,7 @@
     sessions = sessions.slice(1);
     state = { recording: false, sessionId: null, startedAt: null, windowId: null };
   }
-  // private: names and the current tab hold an account address, a handle and a token (REVIEW 8.9)
+  // private: names and the current tab hold an account address, a handle and a token
   if (scenario === 'private') {
     sessions = sessions.slice(1);
     sessions[0].name = 'Follow-up for jane.doe@example.com';
@@ -78,7 +78,7 @@
     state = { recording: false, sessionId: null };
   }
   if (scenario === 'storagefull') state.error = 'Storage full: recording stopped';
-  // the newest recording is the one afrState still names after Stop (round 2: the popup skipped it)
+  // the newest recording is the one afrState still names after Stop (the popup skipped it)
   if (scenario === 'idle') state.sessionId = sessions[0].id;
   if (scenario === 'restored-ineligible' || scenario === 'startfail') state = { recording: false, sessionId: null };
   if (scenario === 'discarded') {

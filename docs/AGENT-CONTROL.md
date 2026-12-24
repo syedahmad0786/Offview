@@ -1,9 +1,9 @@
 # <img src="../extension/icons/icon-48.png" width="32" alt=""> Agent control
 
-Agents can drive Offview without a person clicking: Claude Code, Codex and anything with a shell through the
-`offview` command or the MCP server, and agents that drive the browser itself (Aside's agents, Playwright) through
-the agent page. No cloud service or TCP server is involved. On Windows the host limits its named pipe to your
-account and denies network logons before it serves anyone; [Safety model](#safety-model) says what that covers.
+This is the reference for the local bridge, the agent page, and the older commands. For the eight main commands and the
+agent’s separate, windowless browser, start with the [agent guide](AGENTS-GUIDE.md). The bridge in this guide uses a
+local socket or named pipe. On Windows the host limits its pipe to your account and denies network logons before it serves
+anyone; [Safety model](#safety-model) says what that covers.
 
 ```mermaid
 flowchart LR
@@ -15,13 +15,23 @@ flowchart LR
   SW --> Router["agent/router.js (one versioned command set)"] --> Rec["recorder functions in sw.js"]
 ```
 
-- [Install](#install) · [Turn it on](#turn-it-on) · [CLI](#cli) · [MCP for Claude Code and Codex](#mcp-for-claude-code-and-codex) · [In the browser](#in-the-browser) · [Commands](#commands) · [Safety model](#safety-model) · [Give this to an agent](#give-this-to-an-agent) · [Moving to the fixed extension id](#moving-to-the-fixed-extension-id) · [Other languages](#other-languages-the-socket-protocol) · [Troubleshooting](#troubleshooting)
+- [Install](#install) · [Turn it on](#turn-it-on) · [CLI](#cli) · [MCP for Claude Code and Codex](#mcp-for-claude-code-and-codex) · [In the browser](#in-the-browser) · [Commands](COMMANDS.md) · [Safety model](#safety-model) · [Give this to an agent](#give-this-to-an-agent) · [Moving to the fixed extension id](#moving-to-the-fixed-extension-id) · [Other languages](#other-languages-the-socket-protocol) · [Troubleshooting](#troubleshooting)
 
 ## Install
 
-Use the [one-command installer](../README.md#install) for a normal install. No administrator access, global npm install or vendor CLI is required. Offview copies `runtime/extension` and `runtime/agent` to the agent folder below; you can clear the npm cache. Use the printed local commands to check and undo the installation.
+For browser-only recording, [load the extension folder directly](../README.md#your-own-browser). To remove it, export your recordings first and use **Remove** on the Extensions page. For the CLI, MCP or task integrations, use Node.js 24 and the source installer.
 
-**Check prerequisites only:** run `npx offview doctor` in an empty folder. In this checkout, npx picks the private CLI instead, so use `npx offview@0.1.0 doctor` for the public check. Add `--browser aside --json` to require the Aside launcher. The public package does not install the recorder or check the bridge. The bridge needs Node 18 or later; use Node 22.13 or later for Aside task chat (Node 24 recommended).
+Follow [Give it to an agent](../README.md#give-it-to-an-agent). Run the install command written there. Do not copy that command into another page.
+
+The install command on the front page sets up the browser agents start, and nothing else. It needs no compiler, registry entry, hand-loaded extension, or detected browser. Your own browsers are set up with `--browsers LIST`, `--open`, `--profile-dir`, the `aside` agent, or when an earlier install already had them. Then **Load unpacked** from the **printed extension folder**, not a second copy. Save the printed **Check** and **Undo** commands. No administrator access is required. Developers who must register the working tree itself use the separate [checkout-only instructions](#checkout-only-bridge). That path is not the install, and it does not repair this one.
+
+**Check the install:** `node agent/offview.mjs doctor` from the repository root, or the printed Check command after install. Doctor does not install the recorder.
+
+### Update your own browser
+
+Stop recording first. Rerun the installer for the new version with the same `--dir` if you used one, or replace the contents of the folder you loaded by hand. On the Extensions page, click **Reload** on Offview’s card, even if you already restarted the browser. Do not remove the extension to update it; removing it deletes that browser’s local recordings. When coming from 1.0.0, read the typed-text notice in the control panel or Library and click **Got it** before recording again.
+
+If an update fails or is interrupted, rerun the installer to recover. **Do not go back to 1.0.0 in an updated profile.** Existing recordings still open there, but new ones contain no page content, although 1.0.0 reports “ok”: it needs settings access that the new version closed. Update again to record, or use 1.0.0 in a new browser profile.
 
 | Browser | Extensions page | Windows host registration under HKCU | macOS / Linux profile root |
 |---|---|---|---|
@@ -36,31 +46,35 @@ The installer checks standard application locations and user data, not every pro
 
 **Load unpacked** is the persistent install step. [Chrome removed its load switch in 137](https://groups.google.com/a/chromium.org/g/chromium-extensions/c/1-g8EFx2BBY); [Edge documents sideloading](https://learn.microsoft.com/en-us/microsoft-edge/extensions/getting-started/extension-sideloading). Startup flags in test Chromium do not install an extension for later normal launches. The installer never edits browser preferences. `--open` asks Windows to navigate a new setup window's address bar, or uses the browser's macOS scripting interface. On Linux or if browser automation is unavailable, use the printed address (the Linux setup window shows it too). No switch or permission is accepted for you. The manifest [key](https://developer.chrome.com/docs/extensions/reference/manifest/key) keeps this copy's ID `olplfnonafpagchbloonfimafnjienhj` independent of its path. Do not remove an older copy with a different ID before reading [Moving to the fixed extension id](#moving-to-the-fixed-extension-id).
 
-**Coding agents.** Type names at the prompt, or append `--agents claude,codex,cursor,aside` (any subset, `all` or `none`). With no terminal and no list, no agent file is touched. Claude Code (`~/.claude.json`, honors `CLAUDE_CONFIG_DIR`), Codex (`~/.codex/config.toml`, honors `CODEX_HOME`) and Cursor (`~/.cursor/mcp.json`) get an `offview` stdio entry. Aside gets `~/.aside/u/0/skills/user/offview-record-this/SKILL.md` (`--account-root DIR` selects a different account); the skill applies only on “record this”. Restart those clients. The installer expects JSON or a conventional Codex `[mcp_servers.offview]` table, not JSON with comments or an inline server map. It refuses ambiguous edits instead of rebuilding your settings.
+**Coding agents.** With no client list and permission granted, the installer adds the skill for Claude Code, Codex, and Aside if it finds them. To set up named clients, use `--agents claude,codex,cursor,aside` (any subset, `all` or `none`). Selected Claude Code, Codex, and Cursor clients get a local `offview` MCP entry; Aside uses its own browser instructions. Restart any clients the installer names. Grok Build and other agents use the line the installer prints. The installer refuses ambiguous changes to a client’s existing configuration.
 
-**Undo.** Turn off Agent control, stop Offview MCP clients and close the browser first. Use the printed Undo command or rerun the npx command with `uninstall` instead of `install`. Backups next to the selected files (`.offview-….bak`, empty for a new file) let Offview restore previous entries. Unrelated edits made since setup are retained. If you changed the managed entry itself, resolve the conflict before retrying. Uninstall removes the copied runtime and new token, restores previous host files and registrations, and leaves recording backups alone. Removing a still-listed unpacked extension in the browser also deletes that profile's local extension data; export recordings you want to keep first.
+**Undo either managed install.** Before removing anything:
+
+1. **Keep what you need.** Library → Export JSON saves pages, steps and conversation, but **not** window or screen video, typed-echo protection or the recording's blur choices. Export a video of any recording whose footage you need, and check the files open.
+2. **Let backups finish.** With the backup folder on and the bridge connected, check that Settings → Agent control reads "Backed up: N recordings" with the count you expect and no changes waiting to be copied. Uninstall leaves `recording-backups` in place; delete it yourself when you no longer need it.
+3. **Disconnect Offview Cloud.** In Settings → Offview Cloud choose **Disconnect device** while the bridge still runs; it revokes this computer online and removes `cloud.json`. Otherwise uninstall offers it: in a terminal it asks whether to revoke this computer on your Worker and remove `cloud.json`; `--cloud revoke` or `--cloud keep` decides in scripts, and without a terminal it keeps them and says so. It reports whether the Worker confirmed the revocation. If it did not (offline or already revoked), revoke the device as described in [cloud/README.md](../cloud/README.md#pair-and-use). Your Cloud bucket, database and uploaded videos stay on your account until `offview cloud teardown` and its confirmation code.
+4. Turn off Agent control, stop Offview MCP clients and close the browser. Run the printed **Undo** command. Backups next to the selected files (`.offview-….bak`, empty for a new file) let Offview restore previous entries. Unrelated edits made since setup are retained. If you changed the managed entry itself, resolve the conflict before retrying. Uninstall removes the copied runtime and new token, restores previous host files and registrations, and leaves recording backups alone. Remove Offview from the browser if still listed; this deletes that profile's local extension data.
 
 ## Record this
 
-From the checkout, run `node agent/offview.mjs install --agents aside,codex,claude`.
-Choose a subset to change only those clients. For one browser use `--browsers aside` or another supported name.
+During [installation](#install), select only the clients you want. For one browser use `--browsers aside` or another supported name.
 Load the printed extension folder, choose Agent control and the individual task logs you want, then restart
-the selected clients. No install command grants consent. Only one browser can hold the local bridge.
+the selected clients. Install permission for an agent’s own browser does not authorize Agent control in this browser. Only one browser can hold the local bridge.
 
-Aside gets its own browser skill. Codex and Claude Code also get `offview-record-this/SKILL.md` under
-`~/.agents/skills` and `~/.claude/skills` (Claude honors `CLAUDE_CONFIG_DIR`). For a different CLI or MCP
-client, use the printed **Local MCP** launch details or **Local CLI** command and copy the **Portable Record
-this skill** into that client’s skill directory, or supply its text as instructions. The installer does not
-add a global `offview` to PATH. For CLI examples, replace `offview` with the printed private command, replacing
-`status` with the requested verb and retaining `--dir`. Bare `npx offview` is not this recorder.
+Aside gets its own browser instructions. Codex and Claude Code get `offview/SKILL.md` under `~/.agents/skills`
+and `~/.claude/skills` (Claude honors `CLAUDE_CONFIG_DIR`). For a different agent, use the line the installer prints.
+The examples below use the installed `offview` command. If your current shell cannot find it, open a new shell
+or use the path printed after **Command**. For the local MCP server, use the launch details printed when you
+install with `--agents`. If the installer could not add the short command, use its printed **Local CLI** command,
+keeping `--dir` and replacing `status` with the command you need.
 
-Say **“Record this: …”** in the parent task before work starts. Keep its fresh private key out of output,
+In the older personal-browser workflow below, say **“Record this: …”** before work starts. Keep its fresh private key out of output,
 history and helper prompts. Use a task-scoped process environment (`OFFVIEW_SESSION_KEY`) for CLI calls or
 the same private `sessionKey` field on each MCP call. `offview record "Task" --workspace`, `offview coverage`,
 `offview save SESSION_ID`, then `offview show SESSION_ID --no-steps` are the CLI equivalents. The parent
 saves once, verifies the ID and coverage, and reports what was actually stored. Reopen it in **Studio →
 Recordings**. No video export is required. Tabs with a snapshot are not proof of every action or unique URL.
-The skill uses `--workspace` (`workspace: true` on Start) to disclose partial coverage before work and
+The portable CLI/MCP skill uses `--workspace` (`workspace: true` on Start) to disclose partial coverage before work and
 when reopening: no browser or app window video, only claimed pages and separately authorized task logs.
 Omit that flag and the workspace warning for an explicitly pages-only request. Neither mode shares a display.
 
@@ -71,12 +85,44 @@ before save use `await browser.coverage()` to check for unverified independent p
 other contexts or processes. Use Aside’s private browser handoffs inside Aside instead. Never hand
 helpers the parent key or take over a different browser. Report unsupported capture rather than widening scope.
 
-The adapter binds to the one normal window containing the task’s still-open claimed tabs. If every
+By default the adapter binds to the one normal window containing the task’s still-open claimed tabs. If every
 claimed tab has closed, reattaching cannot verify the original window. With no claims yet,
 it requires a single normal window in the supplied context. A later focus change does not redirect
 new pages. If the window closes or the initial target is ambiguous, do not retry using the foreground
 window. Save the pages already recorded and report the missing work. This is page recording only:
 neither an extension window ID nor a matching task ID verifies the visible conversation or full window video.
+
+### Claude Code, Codex and other local browser agents
+
+Load Offview unpacked in the **same profile** the agent uses. [Chrome](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world)
+and [Edge](https://learn.microsoft.com/en-us/microsoft-edge/extensions/getting-started/extension-sideloading)
+provide **Developer mode → Load unpacked**. Use a cooperating local browser connection, not the agent’s
+cloud or embedded browser. A separate extension’s sidebar, chat and internal pages aren’t web page lanes.
+If only the person controls Offview, use **Choose tabs** in the panel and add new task tabs as needed.
+Outside Aside, leave automatic window video off. Matching a browser name and window size cannot prove
+which window belongs to the task.
+
+With Agent control enabled and the bridge in that profile, cross-check **known** task tab IDs with
+`offview tabs` or `offview_tabs`. Start first (`offview record "Task"`), open your pages in new tabs, then add
+them with `offview add-tabs ID`. Add only tabs you opened yourself. A CDP target ID is not a Chromium tab ID. Never guess from
+the focused window, a URL or a group label. Check coverage before work and after navigation.
+
+With Playwright, use the persistent context running Offview (for an existing `connectOverCDP`
+connection, the default context, not `newContext()`). To place helpers beside an already claimed
+task tab, including when the task spans windows, pass its numeric `anchorTabId`:
+
+```js
+const browser = await taskBrowser(context, { sessionId, sessionKey, anchorTabId });
+const page = await browser.newPage();
+const tabId = browser.tabId(page);
+await page.goto(taskURL);
+```
+
+Each new page starts inactive and is claimed individually before navigation. Placement uses the anchor’s
+window and, if grouped, its existing group. It does not enroll neighbors or automatically claim unrelated
+new tabs. Use only a group dedicated to this task. A grouped anchor requires the browser to confirm
+the group is not shared. If the anchor closes, changes window or group, or cannot be verified, report the
+gap rather than falling back to a different window. Save with the parent’s original key and session ID.
 
 ### Save a separate task browser while Aside stays connected
 
@@ -118,7 +164,7 @@ and call `await sibling.reopen(restartedContext)` after Offview loads in that pr
 ### Install one recorded skill
 
 Review the exported `SKILL.md` before installing it. Exporting never installs anything. To install only that
-skill, use the CLI below (or replace `offview` with the `npx` command from [Install](../README.md#install)):
+skill, use the CLI below (replace `offview` with the printed local command as described under [Record this](#record-this)):
 
 ```sh
 offview install --skill "/path/to/offview-example-1234abcd" --agents claude,codex,aside --dry-run
@@ -142,7 +188,7 @@ and the original export alone. Plain `uninstall` removes all skills installed he
 
 ### Checkout-only bridge
 
-Needs Node 18 or newer (no `npm install`; the agent files are plain Node ESM with no dependencies). In the Offview
+**For developers only.** This registers the working tree itself, not a managed runtime. Do not use it to repair a managed installation. Needs Node 24 or newer, like the managed install (no `npm install`; the agent files are plain Node ESM with no dependencies). In the Offview
 source folder:
 
 ```sh
@@ -156,9 +202,11 @@ On Windows, Aside reads the Chromium and Google Chrome keys, so `--browsers asid
 On macOS, the default source install also registers Aside. To target only Aside, run
 `node agent/install.mjs --browsers aside` in Terminal from the source folder. This writes to
 `~/Library/Application Support/Aside/NativeMessagingHosts/`, not Chrome or Chromium. Add `--uninstall`
-to that same command to undo it. If another bridge owns a macOS registration, the source installer
-will not replace it. Use the original installation's Undo command first, or select just the browsers
-you need. For a custom user data folder, use `--profile-dir` instead. Options:
+to that same command to undo it. The source installer changes only registrations that point at its own
+bridge, on every OS: if another bridge owns a registration (a manifest on macOS or Linux, a registry key on
+Windows), install stops without changing anything, and `--uninstall` leaves that registration in place, including
+one another bridge made after this install. Use the other installation's Undo command first, or select just the
+browsers you need. For a custom user data folder, use `--profile-dir` instead. Options:
 
 ```sh
 node agent/install.mjs --browsers chrome,edge          # only some browsers (chrome, chromium, edge, aside)
@@ -259,6 +307,82 @@ function offview { & node C:\path\to\offview\agent\offview.mjs @args }
 Output is JSON on stdout (the SOP is Markdown). Exit codes: 0 ok, 1 the command failed (JSON `{"ok":false,"error":{code,message,hint}}`),
 2 usage error, 3 Offview not reachable. `--agent NAME` (or `OFFVIEW_AGENT`) names the caller in the recording and the log.
 
+### Personal page videos from saved agent tasks
+
+With the bridge connected and exports allowed, use the exact stopped recording IDs from Studio:
+
+```sh
+offview render s1734567890123 --owner
+offview render s1734567890123 s1734567890456 --owner
+```
+
+Open the **Offview export** tab within 90 seconds. Check every ID and click **Export once** only for a request you made.
+The tab opens in the background. Closing it or choosing Cancel approves nothing. This does not share recordings,
+change settings, or reveal task keys. Do not pass a task key or set `OFFVIEW_SESSION_KEY` for this command.
+Regular CLI, agent page and MCP commands still use their own task keys. Browser or desktop automation that can
+operate an extension page as you can also press the button; the confirmation is not an OS security boundary.
+
+`video --owner` is an alias for this file export, not a browser download. Up to 50 IDs run sequentially, with one approval.
+The CLI waits and returns paths to MP4s and timing JSON in the bridge media folder, or an error per failed item.
+Review `results` for multiple files, including numbered parts for videos over 30 minutes. Copy files you want to keep:
+older files can be removed at the media folder limit (2 GB by default). This renders the original offline page replay,
+not a saved edit or window/app video. Saved canvas drawings and images can contain text that is not blurred.
+Quality and **Record canvas** are separate settings. An agent cannot use `render` with canvas capture enabled;
+for a protected page copy without the drawings, use `direct --presentation plain` with the original key.
+
+### Clean per-lane videos (owner)
+
+```sh
+offview video s1734567890123 --clean --per-lane
+offview video s1734567890123 --clean --per-lane --fps 30
+```
+
+This is Studio's **Export → Video → Clean** for saved recordings, from the terminal. MCP clients call `offview_clean_export`
+with `{ "ids": [...], "fps"?: 15 | 30 }`. Each request opens the **Offview export** tab; nothing is exported unless
+you click **Export clean lanes** within 90 seconds. Offview then opens Studio in a background tab, starts the
+export on the background renderer and closes that tab. The command waits for the file.
+
+The result is one ZIP in the export folder (`videos/<recording>/`, through the bridge) with one MP4 for the chat, each page tab
+and each window lane, plus `index.json`. Each MP4 is 1920×1080 (a tab's file that holds its recorded video as it is has that video's size, given as `width` and
+`height` in its row) at 15 or 30 fps (by default, the recorded window video's
+rate). It runs from the lane's first picture to its close or Stop at 1×, with no cuts to other lanes. It has no
+cursor, clicks, steps, captions, lane header, zoom or titles on top. Quiet stretches and loading pages hold the last
+picture. A picture that does not change is stored once and stays up, for two seconds at most, so a file can hold fewer
+pictures than `frames`, which counts the steps of its 15 or 30 fps time grid. Every change still lies on that grid and
+the length is exact. Pages keep the recording's blur, typed text shows as recorded, and password fields stay masked.
+**Window lanes are raw video**: only the X-box masks drawn in Studio are applied. `index.json` lists each file's lane,
+kind, URL host (blurred when sensitive), start and end in the recording, duration and frame count, and the lanes
+left out (hidden in Studio, blank or failed to load). A page that cannot be drawn with its pictures is drawn without
+them, and one that cannot be drawn at all shows a note until it can; `gaps` lists both for each file, with `missing`
+(`pictures` or `page`), `startMs` and `endMs`. `still` lists the stretches of a second or more in which a file's picture does
+not change, which are safe places to cut. `events` lists what happened, in order: `what` (`click`, `type`, `page`, `step`,
+`note`, `message`, `command`, `agent`), `atMs`, the words as the pictures show them, and `lane`, the file that shows it.
+Of a command it says that one ran, which agent ran it and how it ended (`state`, `code`), not its words.
+`visibleMs` is the first picture that changed after the event; it need not be its result, and it is left out when nothing
+changed within ten seconds or another event came first. All times ending in `Ms` count from the start of the recording: take
+a file's `startMs` off to find the moment in that file. A tab's `title` and `path` are those of the page it ended on. `path` is
+left out with blur on, and `[id]` stands for a part that could be a code or a number of somebody. Only paths and sizes are returned to the caller, and agents
+receive no window pixels unless the owner approves the export. `chat.srt` holds what the person and the agent said,
+without tool steps, blurred like the pictures. Its times are on the recording's clock: take a file's `startMs` off to
+play it with that file. With blur off it is `chat-unblurred.srt`. It is written only when the chat lane is in the export.
+
+A recording with an agent's task also gets the Task view, the whole task in one picture. `task.mp4` is the film to watch: when
+five seconds or more of waiting can be left out, it has only the parts in which something happens (`part: "short"`), and
+`task-full.mp4` beside it runs from start to end. Otherwise `task.mp4` is the uncut one. The short film is the only file with
+cuts. Its row names the uncut file (`uncut`), how much was left out (`cutMs`) and what plays (`parts`): a moment of the
+recording between a part's `fromMs` and `toMs` is in the file at `videoMs + moment - fromMs`, and a moment in no part was cut.
+A finished `--as tabs` job says it first, in `result.watch` (`path` and `note`). There is also `agent-01-<name>.mp4` for each
+subagent: its own conversation and tabs, from its start to its end. They are drawn from the recording and say so in the
+picture. In `index.json` their `picture` is `video` when tabs in them show their real video, and `drawn` when none does. The last picture stays up to 4.5 seconds longer, so a closing answer can be read. In `index.json`, `agents` lists
+who worked, under whom and when; a tab's `agents` says who used it and when; a task file's `large` says which lane it shows
+large and when. The export panel in Studio has a choice to leave these files out. They are also left out when the
+conversation is hidden or left out of videos.
+
+Any finished, non-imported recording can be used.
+
+To stop without automatic exports use `offview stop ID --export none` with the task key. The agent page also accepts
+`export=none` and `window.offview.call('stop', {id, sessionKey, export: 'none'})`; `{video:false, sop:false}` remains valid.
+
 ### Claude Code and Codex: local session logs
 
 In **Settings → Agent control → Record agent tasks**, choose **Claude Code** or **Codex** before Start.
@@ -275,7 +399,8 @@ offview --session-key orbit-1 start
 offview --session-key orbit-1 stop --export walkthrough
 ```
 
-Keep the start JSON in the transcript, not redirected to a file. The CLI detects Claude Code and Codex
+The start may be part of a longer command or a script. Keep its JSON in the transcript where you can: without it,
+the chat is found only when the session is known from its environment. The CLI detects Claude Code and Codex
 from their session environment; when it is unavailable, pass `--agent claude-code` or `--agent codex`
 on both commands. Neither that label nor a task key alone selects a transcript. A successful start
 result for this recording must pair with its own call in exactly one matching log.
@@ -303,10 +428,18 @@ See [local log locations and limits](CONVERSATION.md#claude-code-and-codex).
 Several agents can record at once, each its own recording. A task identifies itself with a **session key**: pass
 `--session-key KEY` (or set `OFFVIEW_SESSION_KEY`) on every command, `sessionKey` in MCP tool arguments (or
 `OFFVIEW_SESSION_KEY` for the MCP server), `new Offview({ sessionKey })` in the SDK, or `sessionKey=` on the agent
-page. Keys are 1 to 120 letters, digits, `.`, `_`, `:` or `-`; use something unique per task, such as
-`codex-invoices-0311`.
+page. Keys are 1 to 120 letters, digits, `.`, `_`, `:` or `-`.
 
-**Use a distinct session key for each task.** Pass it consistently and keep it private. A self-asserted task ID is not a security boundary or proof of who called. Enable agent control only for trusted local clients.
+**Treat a session key like a password for that recording.** Whoever presents it can act on the recording it
+started, so generate a fresh random key for every task (at least 16 random letters and digits, for example
+`node -e "console.log(crypto.randomBytes(12).toString('hex'))"`) and never reuse one. Do not use a readable name, a
+recording id or a chat or task session id as the key: those are visible to other tools and people. Keys passed on the
+agent page travel in a `chrome-extension://` address. Offview replaces that address after it reads the command, but
+browser history, an agent's own tool logs and any screen or window recording of the command tab can still keep it,
+so keep command tabs inactive and out of shared footage, and pass keys to the CLI through `OFFVIEW_SESSION_KEY` rather
+than on a command line that shell history keeps.
+
+**CLI, MCP and SDK agents should always pass a session key.**
 Offview never derives one from a tab group for them: browsers such as Aside put the tabs of every external agent in
 one shared group, so a group says nothing about which task a native caller is.
 
@@ -341,10 +474,10 @@ one shared group, so a group says nothing about which task a native caller is.
 |---|---|
 | `offview status` | Whether this caller is recording; its recording, scope, autopilot and auto-export state |
 | `offview health [ID] [--check pages\|delegated] [--tab-ids ID,ID]` | Check this task's live pages, gaps and repairs. A work check looks for saved activity, retrying once for attachment. Pass known task tab IDs, never another task's. Missing helper IDs are unverified in a delegated check. `recordingAlert` is for the acting agent to tell the person, not a sent notification. |
-| `offview add-tabs TAB_ID,TAB_ID [--id ID]` | Add open tabs to this caller's live recording; per-tab outcome |
-| `offview grant-tabs HANDLE [--tab-ids ID,ID] [--revoke]` | Use the other task’s public handle, not its key, to let it record this caller's tabs too (it still claims them with `add-tabs --share`), or take that back |
-| `offview tabs` | Lists tab IDs, window and group IDs, activity, recordability and redacted web origins. Only a matching live session key can return titles of tabs owned by that session. |
-| `offview start [--tabs ID,ID \| --tab ID \| --group ID \| --window ID \| --url PATTERN ... \| --all] [--quality lite\|balanced\|full] [--strict] [--label TEXT]` | Start recording. No scope flag: only tabs the caller then claims (`add-tabs` by id); with no tab after 2 minutes it ends itself unless recording an enabled coding task. `--tabs` and `--tab ID` take open tabs by id. `--group`, `--window`, `--url` (patterns like `mail.google.com` or `*.gohighlevel.com/contacts`, repeatable, needs `--session-key`) and `--all` take only tabs opened after the start; tabs that are already open are never taken by them |
+| `offview add-tabs TAB_ID,TAB_ID [--id ID]` | Add tabs you opened yourself after the start to this caller's live recording; per-tab outcome |
+| `offview grant-tabs OTHER_KEY [--tab-ids ID,ID] [--revoke]` | Let the task with OTHER_KEY record this caller's tabs too (it still claims them with `add-tabs --share`), or take that back |
+| `offview tabs` | Open tabs with ids, window ids and tab group ids (`-1` when ungrouped; titles and URLs redacted) |
+| `offview start [--group ID \| --window ID \| --url PATTERN ... \| --all] [--quality lite\|balanced\|full] [--strict] [--label TEXT]` | Start recording. No scope flag: only tabs the caller opens afterwards and adds (`add-tabs`); with no tab after 2 minutes it ends itself unless recording an enabled coding task. `--tabs` and `--tab` are refused (`not_yours`): a tab that is already open is never recorded. `--group`, `--window`, `--url` (patterns like `mail.google.com` or `*.gohighlevel.com/contacts`, repeatable, needs `--session-key`) and `--all` take only tabs opened after the start; tabs that are already open are never taken by them |
 | `offview mark "agent: starting invoice task" [--tab-id ID]` | Marker on the timeline and in the step log |
 | `offview start --screen off\|window\|app` | Optional with any Start scope. Default off, even during a personal share. Request an approved task window or app only by separate agreement. |
 | `offview takeover APP [--share] [--release]` | Request an authorized app window, not app control. Requires Start with `--screen app` or `--screen window`. Use `--share` only by separate agreement for the person to choose that window. |
@@ -434,7 +567,7 @@ command = 'C:\path\to\bridge\offview-mcp.exe'
 args = []
 ```
 
-`node agent/install.mjs` prints the commands for your install. On Windows, rerun the installer for
+Use the MCP launch details printed by your [installer](#install). On Windows, rerun that same installer for
 the same bridge directory and browsers to replace the old native-host `.cmd`. Point the MCP client
 at the printed executable and restart that server; reloading the extension alone does not update
 either launcher.
@@ -451,7 +584,7 @@ For agents that drive the browser (Aside's agents in tabs they open, Playwright)
 ```
 chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=status
 chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=start&agent=aside
-chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=start&scope=tabs&tabIds=ID&key=KEY&agent=aside
+chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=start&scope=urls&urls=mail.google.com,app.gohighlevel.com&agent=aside
 chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=note&title=Task&text=Reconcile%20the%20March%20invoices
 chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=mark&label=agent:%20starting%20invoice%20task
 chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=say&role=person&kind=instruction&text=Send%20the%20March%20invoices
@@ -476,15 +609,24 @@ two tasks apart. A task therefore claims its tabs itself, under its own `session
   when it is not running, and takes the same options as `start` (`autopilot`, `quality`, `strict`, `label`,
   `follow`); without it, `open` on a key that is not recording says to start first.
 - Tabs opened from a claimed tab join the same recording.
-- For exact tab ownership, use IDs from `tabs.list`, pass `tabIds`, and check each outcome. `tabs.add.urls` uses patterns, not exact URLs. A host can match subdomains; a path also matches descendants. Scheme, port, query and fragment do not narrow the match. A pattern can claim multiple eligible tabs, including unrelated work. These rules do not isolate a shared browser window.
-- `tabs.add` (`add-tabs`) claims open tabs. By id, it takes the exact tab named. By URL pattern, it takes only tabs
-  opened after the recording started; for a tab that was open before, it answers `preexisting` and takes nothing.
+- `tabs.add` (`add-tabs`) adds tabs opened after the recording started, by id or URL pattern. Add only tabs you
+  opened yourself. For a tab that was open before, it answers `not_yours` (by id) or `preexisting` (by pattern) and
+  takes nothing.
   A tab belongs to one live agent recording: a tab another task holds comes back with outcome `owned`. See
   "Keyed tabs are the task's own" below. The person's own recording may always overlap.
 - `follow` on start (needs a key): unclaimed tabs that open later at those URL patterns join. Off unless given.
 - Navigation never changes ownership; a tab leaves when it closes, is removed, or the recording stops.
+- **A linked Aside task's own background tabs join by themselves** (`asideTask` at the start, with Aside allowed under
+  Settings > Agent control > Record agent tasks). Aside keeps a list of the tabs each task and each of its helpers has;
+  the bridge reads this task's part of it. A tab joins when it sits in Aside's group for agent tabs, its address is on
+  this task's list and on no other working task's, and no more tabs show that address than the task has. Any window
+  counts. A tab left open from an earlier turn joins once the task uses it again. A tab you attached to the task's chat
+  stays yours: it is not recorded, and the result says that one was used. For an Aside task, naming a tab by its number
+  adds nothing: `start` refuses it and `tabs.add` takes only what Aside's list shows (`not_yours` for the rest).
+  A listed tab that is not recorded is named in `health`, `status`, Stop and Studio with the reason. If the list cannot
+  be read, the answer says that instead.
 
-**Sharing between recording keys.** A tab a keyed recording owns is refused to every other key (outcome `owned`), at
+**Keyed tabs are the task's own.** A tab a keyed recording owns is refused to every other key (outcome `owned`), at
 `start` with `tabIds`, `tabs.add` and `open`. Another task records it too only when it asks (`share: true`) **and**
 one of these holds:
 
@@ -508,7 +650,7 @@ browser restart (tab ids die with it).
 work tab, instead of leaving a trail of command tabs. Offview's own pages (the agent page, Studio, Settings) are never
 recorded.
 
-**Tabs already open at start require an explicit tab ID to join.** These rules hold on every agent surface (agent page, CLI,
+**An agent recording never takes the person's open tabs.** These rules hold on every agent surface (agent page, CLI,
 MCP, SDK), with or without a key. The person's own recording from the panel is not affected.
 
 - **Live `status.last` tab counts are cumulative for this recording.** `tabs` counts observed tab rows, `capturedTabs`
@@ -520,11 +662,16 @@ MCP, SDK), with or without a key. The person's own recording from the panel is n
   When an owned walkthrough has missing tab snapshots, its receipt has `tabCounts` and `partial: true`
   (distinct from a long cut's `partial` range), even when video delivery says `done`.
 - **No scope means claim-only.** `start` with no scope records nothing by itself: the recording holds only tabs the
-  caller claims (`open`, tabs opened from claimed tabs, `tabs.add`, or `scope: "tabs"` with ids). It never takes the
+  caller claims (`open`, tabs opened from claimed tabs, or `tabs.add`). It never takes the
   calling page's tab group, the window or "all tabs". The answer carries a `hint` saying so.
-- **A tab that was open before the start enters only by its id.** The caller names the exact tab (`tabIds` at start,
-  `tabs.add` by id). Such a tab is marked `preexisting: true` in the start or `tabs.add` result and in `health`, and
-  the panel's Agent recordings row warns about it. `scope: "tab"` without an id (the active tab) is refused.
+- **A tab that was open before the start is never recorded.** Naming its id is refused with `not_yours`, at start
+  (nothing starts) and in `tabs.add` (the other tabs go on), whatever its address. The answer does not describe the
+  tab. The one exception is a tab that another running recording holds and has shared (`tabs.grant`, then `tabs.add`
+  with `share`). Such a tab is marked `preexisting: true` in the result and in `health`, and the panel's Agent
+  recordings row warns about it. To record one of your own open tabs, choose it in Offview's panel.
+- **A tab opened after the start is taken when the agent names it.** Offview cannot see who opened it, so an agent
+  adds only tabs it opened itself, and `status` and Stop list every tab added by id (`addedByNumber`, with the site
+  your privacy rules allow).
 - **`group`, `window`, `urls`, `follow` and `all` are rules for later tabs.** They take tabs opened after the start
   in that group or window, or at those addresses. They never take a tab that is already open, and a tab that was
   open before the start does not join by being moved into the group or window, or by navigating to a matching
@@ -532,19 +679,43 @@ MCP, SDK), with or without a key. The person's own recording from the panel is n
 - **Window scope is for a dedicated task window.** With `scope: "window"` the agent page uses its own window unless
   given a `windowId`. CLI, MCP and SDK callers must specify the task's window id from `tabs.list` (`offview tabs`).
   Focus never selects it. If the window is shared, claim individual tabs instead. To add existing work to a window
-  recording, use `tabs.add` by id after starting, not `tabIds` alongside `scope: "window"`.
-- **Except for enabled coding tasks, a recording with no tab ends itself** 2 minutes after its start (`stopped.reason: "no_tabs"` in `status` and
+  recording, open it again in a new tab of that window.
+- **Except for enabled coding tasks and Aside tasks that are still working, a recording with no tab ends itself** 2 minutes after its start (`stopped.reason: "no_tabs"` in `status` and
   `recording.get`). Idle auto-stop does not run before the first tab, so a shorter `idleMinutes` does not end it
   sooner or under another reason; the idle time is counted from the first tab on. Such a recording exports
   nothing: `autoExport.sop` and `autoExport.video` end as `skipped` with code `no_tabs`.
-- **After a browser restart a recording holds no tab** until its agent claims one again with its key (`tabs.add`, or
-  `open`). Tab ids die with the browser session, so a tab the browser restores is never taken back by itself. With no
-  tab claimed again within 2 minutes of the restart it ends itself, marked interrupted (`stopped.reason:
+  An Aside task whose log Offview may read is recorded without a tab for as long as its turn runs, with its chat; Stop
+  then says that no page is in it. If no answer about the turn comes twice in a row, the recording ends as above.
+- **A Stop after a recording ended by itself** returns that recording (`sessionId`, `saved`) with
+  `stopped: { reason, note }`, and `recordingAlert` says that later work is not in it. It needs the `sessionKey`.
+- **After a browser restart a recording holds no tab** until its agent opens a new one and adds it with its key
+  (`tabs.add`, or `open`). Tab ids die with the browser session, and the tabs the browser brings back count as open
+  before: they are refused like any other. With no new tab within 2 minutes of the restart it ends itself, marked interrupted (`stopped.reason:
   "interrupted"` with `interrupted: { at, keptUntil }`), sealed and exportable, kept up to its last stored page data.
   This is the restart case only: a recording whose tab closes in normal use keeps running until idle auto-stop or
   its limit.
 - **Every agent recording has a hard limit**: `autopilot.maxMinutes`, default 480 (8 hours), at most 1440. At the
   limit it stops (`stopped.reason: "max_duration"`), whether or not idle auto-stop is on.
+- **An agent in the person's own Chrome (`start NAME --connect`) is recorded only while its connection holds.** When it
+  ends, also because the agent was killed, Offview stops recording its tabs at once. The agent can connect again within
+  10 minutes and the same recording goes on; its tabs are recorded again as they are then. Otherwise the recording ends,
+  saved up to its last work (`stopped.reason: "agent_gone"`). These recordings also end after 30 minutes without
+  activity, or earlier if asked or set.
+- **Chrome stays where the person left it meanwhile.** Offview opens an agent's links to a new tab itself, in the
+  background, so such a page gets no referrer. When a page opens a tab with its own script, Chrome comes to the front
+  and Offview puts it back, minimized or behind, at once. If the person minimizes Chrome on an agent's tab, Offview
+  selects their last own tab there.
+- **A "Record this" recording ends with its Aside task.** For a recording started from the agent page with its Aside
+  task linked (`asideTask`) and Aside chat allowed in Settings, Offview reads only that task's last turn marker
+  from Aside's own file every 20 s. When the task's turn ended after the recording started and no new turn began
+  within 60 s, and none of its helpers is still in a turn, the task forgot its Stop: Offview stops the recording (`stopped.reason: "task_ended"`). As with idle
+  auto-stop, only the recording's automatic export choices apply (off unless chosen at Start or in Settings).
+  Without the link or the setting this check does not run.
+- **Stop waits for the task's helpers.** When an Aside agent calls Stop while a helper of its task is still in a turn,
+  the answer comes at once with `recording: true`, `saved: false` and `waitingForHelpers: { helpers, until }`. The
+  recording goes on and saves itself when the last helper is done, at the latest 10 minutes after that Stop, which the
+  result then says. When Aside's files do not say in time whether a helper works, Offview takes it that one does
+  (`helpers: 0`, `unsure: true`) and looks again every few seconds. `status` shows the same field. The person's Stop in the panel never waits.
 - **Idle auto-stop counts only the recording's own tabs.** Activity in any other tab, the person's included, does
   not keep an agent recording alive.
 
@@ -555,7 +726,7 @@ caller may ask for, never a key and never a default.
 **Exports from the agent page.** With "Agents can export" on (Settings > Agent control; on by default once Agent
 control is on), the agent page can get the SOP (`recording.sop`), the masked session file (`recording.export`) and a
 protected video (`video.export`, then `video.status` with the id and jobId it returns). The video uses the same
-protected render as the bridge: if Studio cannot paint it says "Open the Aside window; export will continue".
+protected render as the bridge: if Studio cannot paint it says "Show the browser window containing Offview Studio; export will continue".
 Unredacted output is never available from the agent page, whatever the raw setting says. With "Agents can export"
 off, every export answers `forbidden` with a plain message, from the page and from the bridge. Turning it off also
 ends a video export that is already running or waiting for its window: the job is cancelled, `video.status` answers
@@ -566,9 +737,9 @@ task holds as `unclaimed_tab` problems (tab ids only), so a task can claim what 
 
 ### End a task with a finished walkthrough
 
-**“Record this” defaults to background pages, not a display.** Use a fresh `sessionKey` and work in
-inactive task tabs by ID. Leave the person's active tab and apps alone. Start with `offview --session-key KEY start --screen off --tabs ID`
-or `offview_start` with `{"sessionKey":"KEY","screen":"off","tabIds":[ID]}`. `off` also applies when omitted.
+**CLI/MCP “Record this” defaults to background pages, not a display.** Use a fresh `sessionKey` and work in
+inactive tabs you open yourself. Leave the person's tabs and apps alone. Start with `offview --session-key KEY start --screen off`
+or `offview_start` with `{"sessionKey":"KEY","screen":"off"}`, then open your tab and add it with `add-tabs`. `off` also applies when omitted.
 It excludes native window capture, personal shares (including later grants) and app requests. It preserves
 page privacy and separately approved task logs. `--window` sets page scope, not a request to film a window.
 
@@ -594,19 +765,31 @@ toolbar the owner used to choose it. Named or selected tabs do not change the ta
 outside the task does not stop this video. It ends at Stop or when that window closes. It never moves to
 another window, a monitor or the focused window, and nothing is raised, restored or selected. Helpers and
 their pages add no video. Over the bridge or MCP, `workspace` still requires `screen=off`.
-`workspaceCoverage` is `window` once frames are saved without loss, `pending` before the first frame and
-`partial` otherwise. When no video started, `windowCapture.reason` is `off` (the setting is off), `helper`
-(no Windows helper connected) or `window` (the window could not be identified, for example minimized at
-Start or at the same position as another Aside window), and the workspace warning is kept with that reason.
-Minimized intervals are stored as gaps on the lane and counted in `windowCapture.message` at status, Stop,
-`recording.get` and in Studio → Recording sources.
+`workspaceCoverage` is `pages` when no window video was asked for. When it was asked for, coverage is `window` once frames are saved without loss, `pending` before the first frame, and `partial` only when that video is missing or has gaps. On the agent page, `workspace=true` alone never requests video. With `screen: "off"`
+the response has no `windowCapture`; `windowRequest` says `off` (explicit), `omitted` (default)
+or `not_requested` (older record, distinction unknown). A retry cannot change the original choice.
+When video was requested but did not start, `windowCapture.reason` is `off` (the setting is off), `helper`
+(no Windows helper connected), `minimized` (the task's window stayed minimized until Stop) or `window` (the
+window could not be identified), and the workspace warning is kept with that reason.
+`windowCapture.targetCode` names the targeting branch, never a title: `minimized`, `bounds` (no usable
+position yet), `caller_tab` (the command tab is not in its window after a brief retry), `window_gone`,
+`not_normal`, `tabs` (named tabs not in one window), `no_window_id`, `bounds_shared` (an Aside app or popup
+window at the same position, so the helper could not tell them apart) or the helper's own refusal code.
+If several native windows match, `state: "waiting"` with `reason: "identity"` means pages continue but
+window video has not started. Follow the numbered action once in that window. A prior task choice counts:
+never request a second one. Stop remains available. If video starts later, the wait is a gap, not footage.
+The window is targeted by the caller's browser window id and never another window. A window minimized at Start
+is not requested without a position: `windowCapture.state` is `waiting` and the lane starts when that same
+window is restored (it may stay behind other windows); the wait is the lane's first gap. Tasks sharing one
+window (as `aside exec` does) each get their own lane of it. Minimized intervals are stored as gaps on the lane
+and counted in `windowCapture.message` at status, Stop, `recording.get` and in Studio → Recording sources.
 
 Only when the person also requests a movie, one call at the end of the task requests a [walkthrough](DIRECTOR.md)
 and its guide. The guide doubles as a Markdown report for a separate editor. Offview doesn't upload,
 polish or send the video anywhere.
 
 For Claude Code, Codex, Claude Desktop and the ChatGPT desktop app (command line or MCP), the text is the skill
-[`agent/skills/offview-walkthrough/SKILL.md`](../agent/skills/offview-walkthrough/SKILL.md): copy the folder into
+[`agent/skills/offview/SKILL.md`](../agent/skills/offview/SKILL.md): copy the folder into
 the tool's skills folder, or paste its steps into the task. Keep the same `sessionKey` throughout.
 
 **Presentation** is separate from **Length** in Studio → Export → Video. For a requested video of a browser
@@ -635,8 +818,8 @@ For a custom direction, zoom or a shortened cut use `guided`. Saved edit version
 
 For a browser agent without a linked task log:
 
-1. Open the work page yourself and find its exact ID with `offview tabs`. Run `offview start --tabs ID`
-   before acting. Claim each further work tab with `offview add-tabs ID`. Verify `added` for each.
+1. Run `offview start` first. Then open each work page in a new tab of your own, find its exact ID with
+   `offview tabs` and add it with `offview add-tabs ID` before acting. Verify `added` for each.
 2. With permission, post the actual request and subsequent turns using `offview say` as they occur
    (`--role person --kind instruction` for the person's words). For decisions, tools and outcomes use
    `offview note "<what happened>" --title "<actual tool>" --tab-id ID` at the time. Include failed attempts
@@ -659,26 +842,30 @@ directory scan. For browser delivery use `video.name` and any `sop.markdown` (up
 there is no separate JSON file. The shared screen download route retains its ordinary guide. For `skipped`,
 failed, cancelled or pending jobs, do not claim a finished video. No raw recording is needed by the editor.
 
-For an Aside task, copy this (save locally by default, export only on request):
+An Aside task needs only the installed skill, [`agent/skills/offview/aside.md`](../agent/skills/offview/aside.md): one
+address to start, one to stop. It starts when the person's own message says “record this” or names Offview as a request,
+such as “offview this” or “use Offview”. Offview finds the task's and its subagents' tabs by itself.
+
+**Every step by hand.** The skill leaves these out. Use them only when Offview cannot read Aside's own list of tabs, when
+the person wants to choose the task or window in the toolbar, or when pages must be handed to subagents one by one:
 
 ```
-Record this task with Offview. Save the original in Studio first. No video, editing or export unless explicitly requested. Finish the requested work and state the verified answer BEFORE Stop. Do not load or follow another recording or playback skill. Generate a fresh random private task key (letters and digits). Never print it or include it in messages, notes or files.
+Record this task with Offview. Save the original in Studio first, including the task window when authorized as described below. Do not edit or export a video unless explicitly requested. Finish the requested work and state the verified answer BEFORE Stop. Do not load or follow another recording or playback skill. Generate a fresh random private task key (letters and digits). Never print it or include it in messages, notes or files.
 Use it as KEY in every address below, and keep agent=aside on every one. URL-encode any text or address you pass.
 Get only your current Aside session id with await aside.sessions.current(). Use its id as TASK in the first address. If unavailable omit &asideTask=TASK; Offview can also link a unique keyed command URL in the task's tool results. Never enumerate chats. If already recording this task with your private key, verify status and reuse that exact session; do not start another.
 Work in the background while the person keeps working. Create command and work tabs inactive. Use open only in your own new tab. For an authorized existing task page, use its exact numeric browser tab id. Never assume the active tab, switch the person's tabs, raise or restore windows, use global input or ask for idle time.
-“Record this” means this task's pages and logs plus video of the browser window this task runs in, when the person has turned on window video in Offview Settings. Request it only with screen=window&workspace=true exactly as written in step 1. Offview films the window your command tab is in, in the background, across tab switches, until Stop or until that window closes. Do not use takeover, a display picker or a personal share. Never change privacy settings or approve permissions. Page replay is not window video; windowCapture.frames is not evidence of page coverage.
-For “Record this” or a whole-workspace request, before Start say in visible assistant text: “I will record this task's pages and authorized task logs, and this browser window as video if window video is on in Offview. Everything visible in that window is filmed.” Keep &workspace=true in step 1. Right after Start read result.windowCapture and result.recordingAlert. With coverage "recorded", or "pending" and no recordingAlert, the window is being filmed. Otherwise warn once in visible assistant text: “Recording warning: [windowCapture.message] Workspace coverage will be partial.” and continue with pages. Never turn the setting on, restore a window or retry Start to get video. For an explicitly pages-only request, use screen=off instead of screen=window, omit &workspace=true and both statements. Never include sensitive input: the window video and pages show it.
+Screen choice, mandatory: “Record this” always means screen=window&workspace=true, the task's pages and logs plus video of the browser window this task runs in. Offview applies the person's window video setting itself; do not check, assume or ask whether it is on. Use screen=off only when the person's own message explicitly says “pages only” or “no video”. Never choose screen=off or omit screen for any other reason: not for privacy, sensitive pages, background work, a minimized or shared window, another running task, an earlier warning, speed or uncertainty. Before sending the first command, check that it contains screen=window&workspace=true exactly once as written in step 1. workspace=true alone never requests video. Use the agent-page command below, not the CLI or MCP workspace preset. Export is separate from capture. Offview films the window your command tab is in, in the background, across tab switches, until Stop or until that window closes. Do not use takeover, a display picker or a personal share. Never change privacy settings or approve permissions. Page replay is not window video; windowCapture.frames is not evidence of page coverage.
+For “Record this” or a whole-workspace request, before Start say in visible assistant text: “I will record this task's pages and authorized task logs, and this browser window as video if window video is on in Offview. Everything visible in that window is filmed.” Keep &workspace=true in step 1. Right after Start read result.windowCapture and result.recordingAlert. If result.screen is off for a workspace request, window video was not requested at Start. Report recordingAlert, including windowRequest if present, and keep the recording. Do not blame Settings or the helper. When result.screen is window: with coverage "recorded", or "pending" and no recordingAlert, the window is being filmed. Otherwise warn once in visible assistant text: “Recording warning: [windowCapture.message] Workspace coverage will be partial.” and continue with pages. Never turn the setting on, restore a window or retry Start to get video. Only for an explicitly pages-only request, use screen=off instead of screen=window, omit &workspace=true and both statements; pages-only means the person's own words say “pages only” or “no video”. Never include sensitive input: the window video and pages show it.
 You own one recording through Stop. Start and verify it BEFORE delegating or beginning browser work. Never let a helper start a separate recording, stop yours or inherit KEY. If work or delegation already began, warn the person now: “Recording started late. Earlier work is not covered.” Never reconstruct it. Require a fresh handoff before further helper browsing. Keep one private inactive command tab. Wait for "ok" or "error" and read the result; "ok" is not proof of coverage.
 Recording check: before acting on a new, claimed or navigated page, at each phase change, on handoff and return and before Result, run chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=health&check=pages&key=KEY&agent=aside. Include &tabIds=ID,ID for known open work IDs. Check once per transition, not a polling loop. The owner must confirm pageReady === true and state === "ok" for each expected current document. Recheck after navigation. Loading a URL, an older snapshot, an active timer or linked chat cannot prove this.
 On recordingAlert, a gap, failed claim, missing page or missing check, warn the person in visible assistant text in this task before the next substantive action: “Recording warning: [what is missing or unverified]. [what I can still record or do next].” No tool label, note, say or hidden log instead. Do not repeat an unchanged warning during work. Continue safe covered work. Keep each loss for the final reply even after recovery.
 1. When the owner asks to choose, the task/window is ambiguous or TASK is unavailable, request one choice BEFORE opening any work page. Use a new inactive command tab in this task's browser window: chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=choose-task&key=KEY&screen=window&workspace=true&agent=aside&asideTask=TASK
    When window.offviewResult.result.waiting is true, tell the person in this task: “In this window, open Offview in the toolbar and choose Record task N” using result.number for N. Their click also chooses that window for the video. Only explicitly waiting requests in this window are shown, not all Aside conversations. If they want another task, they must request Record this there. Never choose for them, use a typed number as authority, or click the popup. Keep that tab open and wait for its final result.recording === true and sessionId. On cancellation, timeout (two minutes), missing controls or any error, stop here; do not fall back to Start. On success skip both starts below and claim your first page as in step 2 immediately. Never repeat the choice for pages or helpers.
    Otherwise, for your unambiguous current task, start and open your first new page: chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=open&key=KEY&start=true&screen=window&workspace=true&agent=aside&asideTask=TASK&url=<https address>
-   If starting in an already-open page instead, first identify its numeric ID with chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=tabs.list&agent=aside then use chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=start&scope=tabs&tabIds=ID&key=KEY&screen=window&workspace=true&agent=aside&asideTask=TASK in your command tab. Wait for "ok" and outcome "added" before acting.
-   Check chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=status&key=KEY&agent=aside for recording, screen choice, windowCapture and claimed IDs. Keep the returned sessionId as ID for verification. Only if Start answers bad_request about workspace coverage, this Offview is older: use the same address once with screen=off and warn “Recording warning: no window video. Workspace coverage will be partial.” Never drop a pages-only restriction on a retry.
+   Never start in, or add, a page that was already open, whatever its address: Offview refuses it ("not_yours"). Open the page again in a new tab of your own.
+   Check chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=status&key=KEY&agent=aside for recording, screen choice, windowCapture and claimed IDs. Keep the returned sessionId as ID for verification. If Start fails, report the error and stop here. Never retry Start or change the screen choice.
 2. Open every other page the same way, each from a new tab: chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=open&key=KEY&agent=aside&url=<https address>
-   Before working in any other already-open tab, look up its ID with tabs.list as above and claim it: chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=tabs.add&key=KEY&agent=aside&tabIds=ID
-   Check for "added" or "already" before acting. Do not guess an ID from a title, URL or Aside target ID. Warn if an already-open page cannot be verified; do not call it recorded.
+   Pages you open directly in background tabs join by themselves within a few seconds, because Aside lists them as yours. A tab the person had open is never recorded; if they want one recorded, they choose it in Offview's own panel. Warn if a page cannot be verified; do not call it recorded.
    Browser delegation: after verifying the parent recording, use one offer per helper. In the parent's private Offview agent.html tab evaluate `await window.offview.call('delegate', {sessionKey: KEY, pair: true}, 'aside')`. Send only result.offer and the following instructions in the targeted assignment. Never use BroadcastChannel, share a key, log a private URL or forward the legacy window.offviewResult.result.openPrefix from cmd=delegate&agent=aside&key=KEY.
    “Do not start or stop Offview. Use your offer within 30 minutes. First open chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=helper-request&agent=aside&offer=OFFER in a new inactive tab, substituting the offer. Keep this controller open and unchanged. Return only window.offviewResult.result.request to the parent by targeted message, then stay available for approval. Do NOT open a website until approved.
    For EACH independent destination, open a new inactive chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=helper-page&agent=aside&offer=OFFER tab. Read its window.offviewResult.result.pageCode. In your original controller evaluate `await window.offview.call('helper-open', {offer, pageCode, url}, 'aside')` with that code and the HTTP(S) destination. Require result.claimed === true and wait for that waiting tab to navigate automatically. Report its returned tabId to the parent for health verification before working. Never navigate the waiting tab yourself. Genuine click-opened children join automatically.
@@ -695,15 +882,16 @@ On recordingAlert, a gap, failed claim, missing page or missing check, warn the 
 Report missing task logs or unverified browser work separately. Do not interrupt unrelated work.
 5. Finish all substantive checks first. If you delegated browser work, wait for each helper's final handoff before Result. Open chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=helper-status&agent=aside&key=KEY once (waits up to 15 seconds). Require allFinished=true and finished equal to the expected browser helper count. Recheck delegations and health. If a helper is still working, use the normal bounded helper wait for its final handoff, not a polling loop. Do not wait for unrelated sleep, cleanup or the whole session to exit. If completion cannot be confirmed, warn that the recording is partial; never claim complete coverage. Before ending your turn, even if blocked or a helper failed, account for every helper and work page and check coverage. Then give Result and explicitly Stop your own recording once. Never leave it running for the person to stop. If the person asks to stop early, stop immediately instead. Never restart or add messages to a recording they stopped.
    State the actual answer now as visible assistant text in this task, starting with the literal label Result: followed by the answer in the requested format. Keep it concise. Do not use a tool title, checklist, private reasoning, terminal output, Task/Result note or recording update as the answer. Never include private paths, secrets or typed values. For a linked task do not copy the answer into a command URL. Only in the explicit chat fallback from step 4, post those same words with cmd=say and kind=result.
-6. Next, make one separate REPL call titled exactly "Stop Offview". Use exactly ONE Stop. Do not batch it with any other tool, checklist, verification or cleanup. Wait until its tab title says "ok" or "error".
+6. Next, make one separate REPL call titled exactly "Stop Offview". Your turn must not end while your recording runs: this Stop is your last browser action before the final reply, even after an error, a refusal or a question to the person. Use exactly ONE Stop. Do not batch it with any other tool, checklist, verification or cleanup. Wait until its tab title says "ok" or "error".
    Default, save without export:
    chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=stop&key=KEY&agent=aside&export=none
+   If the result has waitingForHelpers, a helper is or may be still working: the recording goes on and saves itself when no helper works any more, at most 10 minutes after Stop. Do not repeat Stop. Say in the final reply that it is not saved yet, and skip step 7.
    Only if the person also requested a video or walkthrough, use this Stop instead (presentation=guided for requested explanations instead of presentation=plain):
    chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=stop&key=KEY&agent=aside&export=walkthrough&presentation=plain
 7. Verify the saved recording before cleanup: chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=recording.get&key=KEY&agent=aside&id=ID&steps=false
    Require recording.id matching the parent's sessionId, recording.recording false and an endedAt time. If Stop failed or verification fails, check the same key's status; do not repeat Stop, start over or claim success. Report what is unverified and whether it could still be running.
    On confirmed save, give the recording ID and Offview Studio → Recordings. A missing, skipped or failed optional export does not erase the saved recording.
-   For workspace=true, read windowCapture in the Stop result and report it in the final visible reply. With coverage "recorded" say the browser window video was saved and give its frames. Otherwise say coverage is partial and repeat its message: no window video, gaps while the window was minimized or an early end. Never call the window video complete from page coverage, and say that an exported page replay does not contain it.
+   For workspace=true, read windowCapture in the Stop result and report it in the final visible reply. With coverage "recorded" say the browser window video was saved and give its frames. Otherwise say coverage is partial and repeat its message or, if screen is off, the recordingAlert explaining no video was requested. Never call the window video complete from page coverage, and say that an exported page replay does not contain it.
    Check recordingAlert, pageGap, recordingSummary and walkthrough. In your final visible reply distinguish task outcome, actual coverage and delivery. Report saved snapshots for capturedTabs of tabs observed, browser helpers verified vs expected and the parent's Stop outcome. If capturedTabs is null, say unverified. For a delivered subset explicitly say the video is partial and how many tabs lack a snapshot, even when delivery says "done". If no usable page work was captured, say recording failed. Closed tabs can still have snapshots; current readiness is separate. Never count tabs as unique pages, links or verified scrolls. Repeat known gaps and unverified pages/helpers. If no video was requested, go to step 8. Otherwise, only "done" with a video confirms output. Give video.path, sop.path (the report) and sidecar.path (timing JSON) together. Report missing files and warnings.
    For status "done" with delivery "download" or bridge.code "no_bridge", the browser downloaded the video: answer that it is in the browser's download folder as video.name, and give the guide from sop.markdown if present. No separate timing file.
    If its warnings mention omitted images, canvas drawings or screen footage, tell the person what was omitted.
@@ -724,13 +912,13 @@ Limits: without the native bridge there is no file path, only the browser downlo
 bridge unless the person installed it). The walkthrough needs "Agents can export". Nothing in this flow selects a
 tab or focuses a window.
 
-### Aside: record a task
+### Aside: record pages only
 
-The flow is: pick a key, `open` each page through Offview, `note` and `mark` while working, `stop`, then export. Copy
-this into an Aside task:
+Use these examples only for an explicit pages-only request. They do not request window video.
+For “Record this” with workspace coverage, use the Aside skill above instead.
 
 ```
-Record this task with Offview. Pick a short key that is unique to this task, like invoices-0311-a (letters, digits, - . _ :).
+Record only the task's pages with Offview. Use a fresh random private task key.
 Use it as KEY in every address below, and keep agent=aside on every one. URL-encode any address you pass as url.
 Keep command and work tabs inactive. Use open only in your own new tabs (steps 1 and 2). If the tab stays on Offview, read the error it shows.
 After your first open, confirm once that you are recording: chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=status&key=KEY&agent=aside must show "recording": true.
@@ -738,14 +926,14 @@ For note, mark, stop and export, reuse one command tab instead of opening a new 
 Never add unrelated tabs or assume the active tab is yours.
 1. Start and open your first page: chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=open&key=KEY&start=true&screen=off&agent=aside&url=<https address>
 2. Open every other page the same way, each from a new tab: chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=open&key=KEY&agent=aside&url=<https address>
-   A page you opened another way after step 1: chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=tabs.add&key=KEY&agent=aside&tabIds=ID (check the exact ID and outcome "added").
+   A page opened another way is not recorded, and a tab that was already open never is.
 3. Say what the task is: chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=note&key=KEY&agent=aside&title=Task&text=<one-line task description>
 4. At each phase: chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=mark&key=KEY&agent=aside&label=<what you are about to do>
    For decisions and the result: chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=note&key=KEY&agent=aside&title=<Decision or Result>&text=<what and why>
    If you want to know whether your pages are being recorded: chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=health&key=KEY&agent=aside
 5. When done: chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=stop&key=KEY&agent=aside
 6. Export: chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=recording.sop&key=KEY&agent=aside for the steps as Markdown, and chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=recording.export&key=KEY&agent=aside then click "Download the session file".
-   For a video: chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=video.export&key=KEY&agent=aside (add &cut=full for every recorded moment, start to end, instead of the walkthrough with waits shortened). If it says to open the Aside window, tell the person; then check chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=video.status&key=KEY&agent=aside&id=<id>&jobId=<jobId>.
+   For a video: chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=video.export&key=KEY&agent=aside (add &cut=full for every recorded moment, start to end, instead of the walkthrough with waits shortened). If it asks to show the browser window containing Studio, tell the person; then check chrome-extension://olplfnonafpagchbloonfimafnjienhj/agent.html?cmd=video.status&key=KEY&agent=aside&id=<id>&jobId=<jobId>.
 Output is redacted on purpose. Never ask for raw output, never delete recordings, and if a page says "disabled", tell the person Agent control is off.
 ```
 
@@ -762,7 +950,7 @@ at start with autopilot or at the end with `stop&export=video,sop`:
    Read recording.autoExport. video.state "done" means the browser was asked to download the video (report that, not a file path).
    sop.state "done" means the redacted SOP is ready: read it with agent.html?cmd=recording.sop&key=KEY&agent=aside.
    "needs_person" means a person must act: tell them the reason word for word (for a hidden window it is
-   "Open the Aside window; export will continue"). "skipped" means the person's settings turned export off; do not retry.
+   "Show the browser window containing Offview Studio; export will continue"). "skipped" means the person's settings turned export off; do not retry.
 ```
 
 ### Autopilot: export on stop
@@ -790,7 +978,7 @@ recording as `autoExport = { video: { state, reason, at }, sop: { state, reason,
 - **Video** uses `agent/video.js` and Studio exactly like `video.export`: offline replay is required, the privacy
   checksum fails closed, more than half omitted never downloads (`needs_person`, with the omitted time), and the
   browser is asked for at most one download. If the Studio window is hidden or minimized, the state is `needs_person`
-  with "Open the Aside window; export will continue". Studio keeps the export for 60 minutes and finishes it as soon
+  with "Show the browser window containing Offview Studio; export will continue". Studio keeps the export for 60 minutes and finishes it as soon
   as the window is shown; after 60 minutes it is `failed` (timeout). If another video export holds the renderer, the
   video stays `queued` and is retried every minute for up to 90 minutes. A start the busy renderer refused does not
   count as one of the 3 starts below.
@@ -808,184 +996,8 @@ recording as `autoExport = { video: { state, reason, at }, sop: { state, reason,
 
 ## Commands
 
-Looking at a recording, getting its video as a local file and editing it (`timeline`, `frame`, `sheet`, `render`, `job`, the `edit-*` commands) are described in [AGENT-MEDIA.md](AGENT-MEDIA.md).
+The full command list is in [COMMANDS.md](COMMANDS.md). After the install line on the [front page](../README.md#give-it-to-an-agent), run each command as `offview` and then the same words.
 
-The contract is `extension/agent/protocol.js` (`offview schema` prints it). Request: `{ "v": 1, "id": "...", "cmd": "...", "args": {...}, "agent": "name" }`.
-Response: `{ "v": 1, "id": ..., "ok": true, "result": {...} }` or `{ "v": 1, "id": ..., "ok": false, "error": { "code", "message", "hint"? } }`. A `needs_person` video reply for a job that waits for Studio also has `error.jobId`.
-
-| Command | Arguments | Result |
-|---|---|---|
-| `status` | `sessionKey?` | `{ protocol, version, recording, sessionId, startedAt, startedBy, scope, error, autopilot, autoExport, stopped?, last, agentControl }`, for this caller only. `stopped: { sessionId, reason: agent\|person\|idle\|no_tabs\|max_duration\|interrupted\|error, note }` says why the caller's last recording ended |
-| `health` | `sessionKey?`, `id?` | `{ sessionId, state: ok\|degraded\|failing\|stopped, checkedAt, tabs: [{ tabId, state, since, lastEventAt, lastHeartbeatAt, lastWriteAt, repair, action }], problems: [{ code, tabId?, message, action }], gaps }`. No URLs, titles or page text |
-| `tabs.add` | `tabIds?`, `urls?`, `share?`, `sessionKey?`, `id?` | `{ sessionId, tabs: [{ tabId, outcome: added\|owned\|preexisting\|…, preexisting? }], hint? }`; `owned` means another live agent recording holds the tab; outcome `preexisting` means a URL pattern matched a tab that was open before the start (not taken; claim it by id); `preexisting: true` marks a tab from before the start that was claimed by id |
-| `tabs.grant` | `to`, `tabIds?`, `revoke?`, `sessionKey`, `id?` | `{ sessionId, granted, tabIds }` (`tabIds` null: every tab the recording owns). Only the owning key grants; `to` is the other task's handle (`startedBy.handle`), never its key; a revoke of some tabs from an all-tabs grant answers them in `except`. Without a grant from the owner or the person, the other task's `tabs.add` with `share` still answers `owned` |
-| `open` | `url`, `start?`, `follow?`, `autopilot?`, `quality?`, `strict?`, `label?`, `sessionKey?` | Agent page only. With `start`, the start options apply. `{ sessionId, tabId, started, opened }`; the calling tab joins the recording, then loads `url` |
-| `tabs.list` | `sessionKey?`, `raw?` | `{ tabs: [{ tabId, windowId, groupId, active, title, url, recordable }], redacted }`. Ungrouped tabs have `groupId: -1`. The list exposes tab existence and metadata, including redacted web origins. Unrelated titles and URL paths stay hidden even with `raw: true`. Only a matching live session key can return its own tabs’ titles. Group titles are not returned. |
-| `start` | `sessionKey?`, `screen?: off\|window\|app`, `scope?: all\|window\|tab\|tabs\|urls\|group, windowId?, tabIds?, groupId?, urls?, follow?, quality?, strict?, label?, autopilot?` | `{ recording, sessionId, startedAt, scope, screen, windowCapture?, startedBy, reused, joined?, hint?, tabs?: [{ tabId, outcome, preexisting? }] }`. No scope: claim-only. Open tabs enter only by id (`tabs`, `tab` with `tabIds`); `all`, `window`, `group` and `urls` take tabs opened after the start. `group` needs `groupId` over the native bridge; from the agent page `scope: "group"` without it means the page's own group. `autopilot: { idleMinutes?, maxMinutes?, exportVideo?, exportSop? }` |
-| `stop` | `open?`, `export?: { video?, sop? }`, `cut?`, `zoom?`, `sessionKey?`, `id?` | `{ recording: false, sessionId, recordingSummary, studioOpened, export: { video, sop, cut?, zoom? }, exportSkipped? }`. On the agent page: `export=video,sop&cut=full`. `cut` and `zoom` shape the video as in `video.export` |
-| `mark` | `label`, `tabId?` | `{ sessionId, ts, t, tabId, label }` |
-| `note` | `text` (≤ 4000), `title?` (≤ 120), `tabId?` | `{ sessionId, ts, t }`. Stored as a step `{ kind: 'note', ts, text, title? }`; read back redacted in `recording.get`, the SOP and exports |
-| `say` | `text` (≤ 4000), `role?: agent\|person`, `kind?: instruction\|plan\|action\|result`, `at?` (ISO or epoch ms), `id?`, `sessionKey?` | `{ sessionId, ts, t, role, kind?, placedAtStart?, placedAtEnd? }`; `already: true` with a `note` when an agent's message repeats the plan the recording already has (it is kept once). The live recording, else the caller's latest. Stored as a step `{ kind: 'chat', role, intent?, text }`; see [CONVERSATION.md](CONVERSATION.md) |
-| `chat.import` | `messages?` (≤ 500 `{ role, text, at?\|t?, kind? }`) or `transcript?` (text), `replace?`, `id?`, `sessionKey?` | `{ sessionId, added, duplicates, removed, skipped, placedAtStart, placedAtEnd, untimed }`. Live or stopped; the same messages twice add nothing |
-| `recordings.list` | `limit?`, `raw?` | `{ recordings: [summary], redacted }` |
-| `recording.get` | `id`, `steps?`, `limit?`, `raw?` | `{ recording, tabs, steps: [{ ts, t, tabId, kind, text, verb, target, url, title }], stepsTotal, stepsTruncated, redacted }` |
-| `recording.sop` | `id`, `raw?` | `{ id, markdown, redacted }` |
-| `recording.export` | `id`, `raw?` | `{ id, redacted, dump }` (the CLI and MCP write `dump` to a file) |
-| `recording.handoff` | `id?`, `sessionKey?` | Native bridge only: `{ id, html, redacted: true }`. The CLI and MCP write `html` to the required local `out` file. |
-| `recording.delete` | `id`, `force?` | `{ id, deleted, freedBytes, pending? }`: `pending` names internal stores that have not yet removed their part (see AGENT-MEDIA.md, Deleting) |
-| `recording.keep` | `id`, `keep?` | `{ id, keep }` |
-| `studio.open` | `id?`, `t?` | `{ opened, id, view, url }` |
-| `video.export` | explicit stopped `id` (not `latest`), `cut?`, `zoom?` | Studio visible: `{ id, status: "done", mime, frames, bytes, delivery: "viewer-requested", omittedScenes, omittedDurationMs, timelineDurationMs, cut, recordingMs, videoMs, leftOutMs, shortenedMs, lengthNote }` after the render. Studio hidden: `{ id, status: "rendering", jobId }` at once |
-| `video.status` | original explicit `id`, opaque `jobId` | `{ id, jobId, status: "rendering" }`, `{ id, jobId, status: "waiting_for_visibility", message }` (plus the omission fields after a majority omission), or the completed `video.export` result with `jobId`; cancelled, expired, or failed jobs return a typed error |
-| `settings.get` | | `{ settings }` (blur terms as `termsCount`) |
-| `settings.set` | any of `quality, strictPrivacy, strictSites, exclusions, presets, privateSites, recordCanvas, recordIframes, recordScope, openViewerOnStop, cleanup, blur{enabled,amounts,names}`; only tightening unless the person allowed loosening (else `forbidden`) | `{ changed, settings }` |
-| `diagnostics.export` | | the diagnostics export (see ARCHITECTURE.md) |
-| `help` | | `{ protocol, commands }` |
-
-Error codes: `bad_request`, `unknown_command`, `disabled` (Agent control off), `not_found`, `conflict` (already recording,
-nothing recording, Keep without force, running recording), `forbidden` (raw without the setting), `needs_person`,
-`unavailable` (browser closed, Agent control off or bridge not installed), `timeout`, `cancelled`, `export_failed`, `internal`.
-
-**Video export** works over the native bridge (CLI and MCP) and from the agent page, with Agent control, "Agents can
-export" and Offline replay on; other extension messages are refused. Use `offview video <id>`, `offview_export_video`
-with `{ "id": "<id>" }` (omit the id to use this task's own recording), or `agent.html?cmd=video.export&id=<id>`.
-
-**How much of the recording the video keeps** is the `cut`, the same choice as Studio's Export dialog:
-
-- `walkthrough` (default for `video`): Offview's walkthrough, the same cut `stop` with `export=walkthrough&cut=walkthrough` and Studio's Length
-  "Walkthrough" give for the recording (the same clips and cards, in the same order, for the same number of frames;
-  see "One walkthrough" in [DIRECTOR.md](DIRECTOR.md)). It shows the tab where the work is, cuts away while a page
-  loads and comes back, shows a tab that was only read for three seconds, and leaves out tabs that showed nothing
-  new. A wait (time in which no tab works) where the page on screen changes (a page loading, a list filling),
-  or the page the video goes to next, plays fast-forward: about 8x, in 2 to 6 seconds of video, and at most 20x, so a wait over two minutes keeps its last two
-  minutes. All waits together take at most 1:30 of video: past that each plays in proportionally less, and a wait
-  left with under a second is left out. A wait where nothing changes shows nothing and is left out. A recording
-  longer than one walkthrough holds (200 clips and cards, 30 minutes) gets Studio's own walkthrough cut: every
-  action, with the same rule for waits.
-- `full`: every recorded moment, from the recording's first captured moment to its end, in real time. A six-minute
-  recording gives a six-minute video (within one frame).
-
-`zoom` (default `true`) is the automatic zoom and pan toward each action; `false` shows the whole page with no zoom or
-pan. Both work on `video.export` and on `stop` with `export=video`; an autopilot export uses what `stop` asked for.
-A finished video always says what the cut kept: `cut`, `recordingMs` (the recording time the cut covers), `videoMs`
-(the file's length), `leftOutMs` (recording time not shown: waits the walkthrough left out and pages that failed to
-load), `shortenedMs` (recording time played fast-forward), `cardsMs` (video of title and note cards, which is why a
-full video can run a few seconds longer than its recording) and `lengthNote`, one sentence such as "Walkthrough: 0:55
-of video from 5:52 of recording. 0:40 of waiting while pages changed plays faster, in 0:05. 4:31 was left out by the
-walkthrough (waiting where no page changed, all but the last two minutes of a longer wait, all but a short look at
-tabs that were only read, and tabs that showed nothing new). The video adds 0:12 of title and note cards. Export
-again with cut "full" for every recorded moment in real time." An auto-export's record
-(`recording.autoExport.video`) carries the same fields.
-**An agent export stays hidden:** it never changes the tab or window the person is looking at. It does not select
-Studio, and it does not focus, raise or restore a window. If no Studio tab is open for the recording, the worker opens
-one unselected and closes it when the job ends (done, failed, cancelled or timed out, also after a worker restart),
-unless the person selected that tab or navigated it elsewhere meanwhile; a Studio tab the person opened is never
-closed. Results, status replies and the `export.agent_surface` diagnostic name the path that painted the
-video in `surface`:
-
-- `visible`: Studio was already on screen (its tab selected in a window that is not minimized) and painted. Protected
-  on-screen paint; the export command returns the result when the render ends.
-- `background`: Studio was hidden, or its on-screen paint failed without writing a file. The background renderer runs
-  as a job (below).
-- `text`: the background renderer cannot run here (no WebCodecs H.264). The older protected text renderer runs as a
-  job instead.
-- `selected`: a fallback, only after the background renderer could not deliver a video (its privacy check failed, more
-  than half would be omitted, or it could not encode) and Studio is a background tab of the focused window, the one
-  the person is looking at. The worker selects the Studio tab in that window, Studio renders with native paint once it
-  is visible, and when the job ends the tab that was selected before is selected again, unless the person has selected
-  another tab meanwhile. No window is focused. If the selected Studio does not start painting within 10 seconds, the
-  earlier tab is selected again and the job waits for the person (below).
-- `person`: the job waited and the person brought Studio forward.
-
-A person's own click on Export in Studio is not affected. The command can run while Studio is covered or in a
-background tab.
-Whether Studio is on screen is decided by the browser, not by the Studio page: only when the Studio tab is the
-selected tab of a window that is not minimized does Studio check for a visible animation frame and prefer protected
-on-screen paint, even if another application has focus. Some browsers (Aside on Windows) report a page in a minimized
-window or an unselected tab as visible and give it animation frames; such a Studio still counts as hidden. Physical
-cover alone is not a visibility signal: Chromium can keep Studio painting or mark it hidden. If the on-screen paint
-fails without writing a file (it does not paint in time, or its source-marker or paint check fails), the background
-renderer takes the export over. When Studio is hidden at the start (a background tab, a covered or minimized window), a
-background renderer in a hidden frame of Studio replays the recording, serialises each frame of the same
-composition the visible export paints, decodes it as an image and encodes 1080p H.264. It needs no paint, focus
-or visible window; it does not raise the browser window, open a sharing picker, or record the desktop. The page
-layout is the real one. Differences from a visible export: images that are not stored in the recording, video,
-canvas and embedded frames are empty boxes, typed values are stars, and replayed scrolls land at once instead of
-gliding. Detected private text, manually masked content and private pages are bars, as in Studio; screen/app
-lanes and tabs hidden from export are excluded. A scene that cannot be staged, scanned or serialised safely
-is replaced by a **Scene omitted** card showing the tab number and time range. `omittedScenes` lists those output
-ranges and `omittedDurationMs` totals their duration. Exactly half may be omitted; if more than half would be
-omitted, or the privacy checksum fails, no partial download is requested.
-
-**Hidden Studio exports run as a job.** As soon as Studio chooses the background renderer, the export command
-returns `{ "id": "<id>", "status": "rendering", "jobId": "<jobId>" }` and the render goes on in Studio. Nothing needs
-the person. Check the job with `offview video-status <id> <jobId> --wait`, MCP `offview_export_video_status` with
-`{ "id": "<id>", "jobId": "<jobId>", "wait": true }`, or `video.status` from the agent page. The session and job IDs
-must match. When the render ends, the status is the same result a visible export returns, plus `jobId`:
-
-```
-{ "id": "<id>", "jobId": "<jobId>", "status": "done", "bytes": <bytes>, "frames": <frames>, "mime": "video/mp4...",
-  "delivery": "viewer-requested", "omittedScenes": [...], "omittedDurationMs": <ms>, "timelineDurationMs": <ms>,
-  "cut": "walkthrough", "recordingMs": <ms>, "videoMs": <ms>, "leftOutMs": <ms>, "shortenedMs": <ms>, "cardsMs": <ms>, "lengthNote": "<one sentence>" }
-```
-
-A failed job returns the same typed errors as a failed export: `needs_person` when more than half would be
-omitted (with `omittedScenes`, `omittedDurationMs` and `timelineDurationMs`) or the privacy checksum fails,
-`cancelled`, `timeout`, `export_failed`. No download is requested for a failed job. A background job may render for up
-to **60 minutes**; after that it ends with `timeout`. With Studio visible, the export command waits for the render and
-returns the result directly, as before; that initial request, and the preparation before a hidden render is chosen, are
-limited to 110 seconds.
-
-Job status is kept in memory in the service worker, which the browser stops after 30 seconds without events. While
-a video is in progress, and until a finished job's outcome has been read once (at most 10 minutes), the worker keeps
-itself running by calling a cheap extension API every 20 seconds, so a long render or a caller that checks only now
-and then does not lose the job. Job status does not survive a browser restart or a reload of Offview.
-
-When the background renderer cannot deliver, the job does not fail at once. If Studio is a background tab of the
-focused window and the worker can select it, it does (`surface: "selected"` above). Otherwise, when the window is minimized, or
-it is covered and more than half of the background video would be omitted, the status becomes
-`waiting_for_visibility` with the message **Open the Aside window; export will continue** (and the omission numbers
-after a majority omission). The same applies if the selected Studio still does not become visible. Open the original
-window within **60 minutes**. On return
-Studio can reselect its recording tab; it waits for visible animation frames before retrying with fresh protected
-native paint. Do not submit another export. Closing Studio, cancelling in Studio, turning off Agent control,
-or changing the recording or Offview settings ends a job with `cancelled`, `conflict`, `forbidden` or
-`not_found`. Editing a recording after the job finishes does not change its reported outcome or trigger another
-download. Other failures can still require manual Studio export.
-With **Record canvas** on, the recording still keeps those captures. For a task's own
-`stop --export walkthrough` (MCP `offview_stop` with `export.walkthrough`), `direct` without a direction,
-and `video` or `stop --export video,sop`, Offview instead renders a protected copy of the pages and conversation.
-Saved images, canvas drawings and screen footage stay out of that copy; some styling and graphics can be simpler.
-Check `walkthrough.warnings` and the guide, or `captureNote` on the video download result. The projected cut
-is not saved as an editable version. Use Studio to work with the original. This does not make a person's own
-recording available to an agent.
-
-The background renderer requires
-WebCodecs H.264 support; without it the older text-row renderer (720p, verified text and layout only) is used.
-
-Only one agent video renders at a time: a second export while a job runs returns `conflict`. Before the job id is
-returned, cancel the export request with CLI Ctrl+C or an MCP cancellation notification, or click Cancel in Studio.
-After the job id is returned, Ctrl+C or MCP cancellation stops only the caller; cancel the video with Cancel in Studio
-(or by closing Studio). Closing only MCP stdin does not cancel a submitted export request: keep reading
-stdout for the reply. Success means Studio requested a download with a generic filename,
-not that the user accepted a Save As prompt or Chrome wrote the file. Check the browser's Downloads for delivery.
-
-`video-status` and `offview_export_video_status` poll once by default. Use CLI `--wait` or add `"wait": true`
-to the MCP status arguments to watch the same job every five seconds for up to 60 minutes. On the CLI,
-`--timeout SECONDS` can shorten the overall wait. Each poll has a ten-second deadline. Finishing, failing,
-or expiring the job ends observation and returns its normal status result or error. Ctrl+C, MCP cancellation,
-or a local wait deadline stops only observation, not the submitted video; check it again later
-using the same recording and job IDs. The wait flag is client-side only. The agent page has no wait flag: call
-`video.status` again every few seconds.
-
-No replay data, video body, recording title, or download path is returned.
-An unattended render can omit scenes it cannot reconstruct safely. Each `omittedScenes` entry has
-`{ tab, fromMs, toMs, durationMs }`: the 1-based display tab and millisecond range on the output timeline,
-with no names or URLs. Studio's result toast and local diagnostics show the omitted ranges and total.
-The native renderer returns an empty omission list and zero omitted duration. When an export cannot
-wait for visibility, `needs_person` explains how to use **Export → Video → Export video** in visible Studio.
-No download is requested from a failed attempt. A majority-omitted failure includes the same numeric
-omission fields in its `error` object when available.
 
 ## Safety model
 
@@ -1002,14 +1014,15 @@ omission fields in its `error` object when available.
   person with them. The answer has counts only.
 - **Off by default, and only the person can switch it.** The three switches live in one checksummed file in the
   extension's Origin Private File System (`settings-v1/consent.abx`), not in `chrome.storage.local`: content scripts
-  run in the page's origin and can reach neither the extension's files nor its IndexedDB, while `chrome.storage.local`
-  is writable from content scripts. The file is not lost when the browser throws away a damaged IndexedDB store; a
+  run in the page's origin and can reach neither the extension's files nor its IndexedDB. Offview also restricts
+  `chrome.storage.local` to trusted contexts. The file survives a damaged IndexedDB store; a
   file that is missing or does not read back whole means everything off. The service worker changes them
   only on an `agent.consent` message whose sender is the Settings page (`sender.url` is set by the browser); anything
   else is refused and logged as `agent.consent.refused`. An older build's `chrome.storage.local.abxAgent` is removed at
   start and never read, so the switches start off on the keyed build. With Agent control off, the bridge stays
-  disconnected except during a separate [Studio edit grant](#edit-with-ai-in-studio). That connection accepts only
-  edit prompts, not general commands, backups or imports. The agent page also offers `help` while control is off.
+  disconnected except during a separate [Studio edit grant](#edit-with-ai-in-studio) and while **Record real window
+  video** is on (the helper films windows through it). That limited connection accepts only edit prompts and window
+  video, not agent commands, backups or imports. The agent page also offers `help` while control is off.
 - **Command authentication.** The host listens on a named pipe (Windows) or a 0600 Unix socket in a 0700 folder
   (macOS, Linux). The host and client each prove possession of the token with an HMAC challenge before any command
   is sent. That authenticates the protocol peers; who can open the Windows pipe is a separate rule (below).
@@ -1101,7 +1114,7 @@ omission fields in its `error` object when available.
   settings, blur terms, site lists, click-to-blur text or typed-echo key and tags (`session.typed` is never
   written). Agent markers keep their text through the detectors. A unit test plants a unique string in every field of
   a recording and checks none appears in the serialised file.
-- **The typed-echo key never leaves.** It lives in its own store (`abxEchoKeys`), never on the session record. Agent
+- **The typed-echo key never leaves, except in a cloud render the person approved.** It lives in its own store (`abxEchoKeys`), never on the session record. **Render in cloud** uploads it with the unblurred original (which already holds the typed text) so the container blurs echoes as Studio does; the bundle is deleted when the render ends. Agent
   text output joins it with the session's tags in memory only to hide what the person typed, as Studio does; no
   output carries the key or the tags. If the key is missing for recorded tags, or the recorder marked the dictionary
   as overflowed, protected agent SOP, detail and export commands refuse; list/status summaries hide their text.
@@ -1114,8 +1127,10 @@ omission fields in its `error` object when available.
   name or amount detection off; turns canvas or iframe recording on; or keeps recordings longer (a cleanup limit raised
   or switched off). Adding sites, turning protection on and shortening retention always work.
 - **What agents cannot do:** turn Agent control on or off, allow raw output or loosening, change blur terms, delete a
-  Keep recording without `force`, delete or export the running recording, export unblurred video, or export screen/app lanes.
-- **URL scope is a rule for later tabs.** A keyed `start --url` can admit multiple new tabs matching a pattern. It does not claim tabs already open at start. Once claimed, a tab stays in scope across navigation; exclusions still apply.
+  Keep recording without `force`, delete or export the running recording, export unblurred video of a recording in the
+  person's own browser, or export screen/app lanes. Recordings in Offview's own browser export without blur by default.
+- **URL scope is a tab choice.** `start --url` records the tabs whose address matches at start; those tabs are then
+  recorded wherever they navigate (exclusions still apply). Use exclusions to keep a site out.
 - **Audit.** Every command is written to the diagnostics log (`agent.cmd {cmd, via, agent, ok, code, ms}`, no
   arguments or results), bridge state changes as `agent.bridge`, and `recording.start`/`recording.stop` carry
   `via: 'agent'` (other values name the person's entry point, e.g. popup or shortcut; old recordings may say `icon`). The toolbar badge reads **AI** instead of REC while a recording an agent started is
@@ -1126,7 +1141,7 @@ omission fields in its `error` object when available.
   recording only and saves it like any other (`stopReason: 'person'`); the agent's next `status` says it is no longer
   recording. No session key is shown.
 - **Not covered:** a program already running as you can read the token, like it can read the browser profile itself.
-  Text output (step log, SOP, names) is the Blur detectors, which miss plain-text names and secrets without a label
+  Text output (step log, SOP, names) is the Blur detectors, which miss unlabelled names with an uncommon given name and secrets without a label
   (see USAGE.md Privacy); exported session files do not depend on them. Host names stay in exports and step logs. Someone
   using the browser itself can open Settings and switch these on: the switches guard against programs and pages, not
   against the person at the keyboard.
@@ -1137,7 +1152,7 @@ omission fields in its `error` object when available.
 You can control Offview, the browser flight recorder, with the "offview" command (or the offview_* MCP tools).
 - Only on “Record this”. Use inactive task tabs. Never assume the active page or disturb the person's work.
 - Pass a fresh private key through OFFVIEW_SESSION_KEY in the parent process only; never print it or put it in shell history.
-- Find your exact tab ID with offview tabs. Run offview start --screen off --tabs ID, then offview add-tabs ID for other task pages. Check each is added.
+- Run offview start --screen off first. Open each task page in a new tab of your own, find its ID with offview tabs and run offview add-tabs ID. Check each is added.
 - Record decisions and observed outcomes with offview note "<what and why>" --title Decision. Do not repost linked task logs, private data or typed values.
 - Only with permission and no linked log, post the real turns as they occur and, before you stop the recording, your final answer: offview say "<answer>" --kind result.
 - Check offview coverage, state the verified result, then offview save SESSION_ID. Verify the matching ended recording with offview show SESSION_ID --no-steps. Report its ID and missing evidence. Do not export a video or open Studio unless asked.
@@ -1191,18 +1206,30 @@ finished recording outside the browser, through the bridge. It uses about as muc
 - Folder: `recording-backups` inside the [agent folder](COMPATIBILITY.md#installed-bridge).
   Folders are 0700 and files 0600 (an owner-only access list on Windows).
 - What is copied: only `r-<sha256 of id>/s-<gen>.abx` (the sealed recording file) and `m.abx` (its row as last edited),
-  byte for byte. They hold only what the recorder already redacted and stored; the typed-text key, caller keys and
-  settings are never sent. Each file is written to `<name>.part`, fsynced, its size and CRC-32 compared with what the
+  byte for byte. "Sealed" means checksummed, not encrypted: anyone who can read your agent folder can read them.
+  They hold the recording as stored, which is more than an export:
+  - page content and ordinary typed text exactly as recorded (only password and recognized card fields were masked);
+  - window and screen video lanes (native footage), which Library → Export JSON does not include;
+  - the conversation and code lanes, including text hidden in Studio;
+  - the capture settings saved with the recording when it started, including your private-site list, blur terms and
+    site exclusions, and the recording's blur choices.
+
+  Never copied: the typed-text key and typed tags, caller and session keys, and the extension's current settings.
+  Blur is a layer applied when you view or export, so the backup holds unblurred originals. Each file is written to `<name>.part`, fsynced, its size and CRC-32 compared with what the
   browser sent, then renamed into place.
 - The browser sends `{ type: 'backup', id, op, args }` on the native messaging port (ops: info, list, put, commit, get,
   stat, remove; agent/backup.mjs). Names outside `^r-[a-f0-9]{64}$` and `^(s-[a-z0-9]{6,24}\.abx|m\.abx)$` are refused.
   Agents and the CLI cannot reach these ops.
 - Delete and trim: deleting a recording removes its folder copy; a trim replaces the copy. A delete made while the bridge
-  is away is remembered (`abxBackupOwed` in chrome.storage.local) and done first on the next connect.
+  is away is remembered (`abxBackupOwed` in chrome.storage.local) and done first on the next connect, so until then
+  the folder still holds the deleted recording. Removing the extension forgets owed deletes: delete those copies
+  from `recording-backups` yourself.
 - Restore: when the bridge connects, a recording in the folder that is in neither the browser's file store nor its
   database (and not owed a delete) is copied back, checked and restored, and listed in the recovery report.
-- The bridge runs only while Agent control is on, so the backup needs Agent control on. Agent control's own setting is
-  in the browser's database: if that is lost, turn Agent control on again to restore from the folder.
+- The backup and restore run only while Agent control is on; the limited connection kept for window video or a Studio
+  edit grant carries no backup. Restore needs **both** switches:
+  after a lost or new browser profile, install the bridge into the same agent folder, load Offview, turn on Agent
+  control and then "Back up finished recordings to a folder". Until both are on, nothing is restored.
 
 ## Troubleshooting
 

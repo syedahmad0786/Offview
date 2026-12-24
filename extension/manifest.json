@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Offview",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Flight recorder for browser agents",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApkqGZniUOKGCd9pOhVj2R1Xs4Ldn3T72RyDuzqJJBbQO639QNQ0zdp89NKYrw8k99Xc2PBwYQT/tz+q632/l5C1aKoOWALtW8Jbr9qVrAUcQtPgIqpiv/MIQhD11lEoFK8ksczCHK21RGai3kyrOhQ9u8YKz40CrIon0oDdEfBFxMEmfvaFlFSoI17Rcq1XQOqRLq2cj32l5pbFMSccnN9en+6qyzebMo7WFN7+PuutCS2GGISUGQApbCBBm3TOfhxfiYefWnbeqzf//6YwRRoK0qkj/1Px8wjA06+yvqW5VOljWFPs7v+t/59VaKbSJNC4gEDwLS90rM3Sl+xlZKwIDAQAB",
   "icons": {
@@ -22,13 +22,16 @@
     "contextMenus",
     "nativeMessaging",
     "desktopCapture",
-    "offscreen"
+    "offscreen",
+    "downloads",
+    "debugger",
+    "system.cpu"
   ],
   "host_permissions": [
     "<all_urls>"
   ],
   "background": {
-    "service_worker": "sw.js",
+    "service_worker": "sw-1.1.0.js",
     "type": "module"
   },
   "action": {

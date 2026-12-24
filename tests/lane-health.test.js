@@ -68,7 +68,7 @@ test('blank.js reads a live document the same way', () => {
   assert.equal(B.classify(B.statsOfDocument({ documentElement: {}, body: null })), 'unknown');
 });
 
-// browser regression: an installed extension added a floating button (<a id="bottomBar"><img src="chrome-extension://…">)
+// Seen live in Aside: an installed extension added a floating button (<a id="bottomBar"><img src="chrome-extension://…">)
 // to every page, so an empty page was never blank. What another extension draws is not the page's content.
 test('blank.js does not take another extension\'s button, frame or background for page content', () => {
   const ext = 'chrome-extension://kobncfkmjelbefaoohoblamnbackjggk/';

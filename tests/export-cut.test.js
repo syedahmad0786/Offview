@@ -248,3 +248,13 @@ test('an automatic export keeps every length field of the video result', async (
   const kept = doneFields(r);
   for (const k of ['cut', 'recordingMs', 'videoMs', 'leftOutMs', 'shortenedMs', 'cardsMs', 'lengthNote']) assert.equal(kept[k], r[k], k);
 });
+
+test('the length of the recording does not include the last picture held after it, the length of the video does', () => {
+  const plan = { frames: 105, skippedMs: 0, failedMs: 0, scenes: [] }, range = { from: 1000, to: 8000 };
+  const held = cutSummary(plan, range, { cut: 'full', fps: 15, recordedTo: 6000 });
+  assert.deepEqual([held.sourceMs, held.videoMs, held.leftOutMs], [5000, 7000, 0]);
+  assert.match(cutNote(held), /^Full recording: 0:07 of video from 0:05 of recording\. Nothing was left out\.$/);
+  assert.ok(checkCutSummary(held));
+  assert.equal(cutSummary(plan, range, { cut: 'full', fps: 15 }).sourceMs, 7000);
+  assert.equal(cutSummary(plan, { from: 1000, to: 4000 }, { cut: 'full', fps: 15, recordedTo: 6000 }).sourceMs, 3000, 'a selection that ends before');
+});

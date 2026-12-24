@@ -1,0 +1,97 @@
+{
+ "asideChat": null,
+ "id": "s1798075328623",
+ "name": "127.0.0.1 \u00b7 24 Dec, 01:22",
+ "autoName": true,
+ "startedAt": 1798075328623,
+ "endedAt": 1798075331758,
+ "keep": false,
+ "version": 2,
+ "quality": "balanced",
+ "settings": {
+  "maskAllInputs": true,
+  "recordCanvas": false,
+  "saveImages": true,
+  "fidelity": 1,
+  "replayOffline": true,
+  "recordIframes": true,
+  "captureStyles": true,
+  "chatInVideo": true,
+  "hideCode": false,
+  "recordScope": "all",
+  "exclusions": [],
+  "presets": [],
+  "cleanup": {
+   "maxAgeDays": 0,
+   "maxTotalMB": 0
+  },
+  "suggestedPresets": false,
+  "quality": "balanced",
+  "strictPrivacy": false,
+  "strictSites": [],
+  "privateSites": [],
+  "privateSuggested": true,
+  "blur": {
+   "enabled": true,
+   "amounts": false,
+   "names": true,
+   "terms": []
+  },
+  "openViewerOnStop": true,
+  "recordScreen": false,
+  "screenQuality": "standard",
+  "studioAmounts": true
+ },
+ "windowId": null,
+ "scope": {
+  "mode": "tabs",
+  "windowId": null,
+  "tabIds": [
+   106971126
+  ],
+  "removed": []
+ },
+ "startedBy": null,
+ "bytesRaw": 2021,
+ "bytesStored": 648,
+ "chunkCount": 2,
+ "stepCount": 1,
+ "tabCount": 1,
+ "capturedTabs": 1,
+ "frozenTabs": 0,
+ "discardedTabs": 0,
+ "excludedTabs": 0,
+ "hosts": [
+  {
+   "host": "127.0.0.1",
+   "name": "127.0.0.1",
+   "interactions": 1,
+   "tabs": 1
+  }
+ ],
+ "activity": [
+  0,
+  0,
+  0,
+  0
+ ],
+ "aliases": {},
+ "blurNodes": [],
+ "typed": {
+  "v": 1,
+  "h": []
+ },
+ "indexedReplay": true,
+ "health": {
+  "state": "ok",
+  "problems": [],
+  "at": 1798075329450
+ },
+ "unsupportedTabs": 0,
+ "interactions": 1,
+ "codingMessages": 0,
+ "screenBytes": 0,
+ "screenLanes": [],
+ "summarizedAt": 1798075332384,
+ "openedAt": 1798075332677
+}

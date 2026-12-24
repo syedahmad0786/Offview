@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { readFile, rm } from 'node:fs/promises';
 import { mediaBrowser, pageUrl } from './agent-media-lib.mjs';
 import { poll } from './agent-video-browser.mjs';
+import { cliHeld } from './held-tabs.mjs';
 
 const gate = Promise.withResolvers();
 const site = createServer(async (req, res) => {
@@ -34,7 +35,7 @@ try {
   const steps = await open('steps');
   const empty = await open('empty');
   await poll(() => owner.evaluate(async ids => (await Promise.all(ids.map(id => chrome.tabs.get(id)))).every(t => t.url.startsWith('http:')), [steps, empty]), 'blocked pages');
-  const start = await cli('start', '--tabs', [ready, steps, empty].join(','));
+  const start = await cliHeld(b, key, cli, [ready, steps, empty]);
   assert.deepEqual(start.tabs.map(t => t.outcome), ['added', 'added', 'added']);
   await poll(async () => (await call('health')).tabs.find(t => t.tabId === ready)?.pageReady, 'healthy document');
   await active.evaluate(() => document.querySelector('button').click());
@@ -73,7 +74,9 @@ try {
   assert.ok(w.video.path);
   assert.equal(w.partial, true);
   assert.equal(job.partial, true);
-  assert.deepEqual(job.tabCounts, { tabs: 3, capturedTabs: 1, closedTabs: 0 });
+  const { missedTabs, ...counts } = job.tabCounts;
+  assert.deepEqual(counts, { tabs: 3, capturedTabs: 1, closedTabs: 0 });
+  assert.deepEqual(missedTabs.map(t => [t.tabId, t.reason]).sort(), [[steps, 'no_snapshot'], [empty, 'no_snapshot']].sort(), 'both tabs without a page are named');
   assert.equal(stop.recordingSummary.capturedTabs, 1);
   assert.equal(get.recording.capturedTabs, 1);
   for (const text of [stop.recordingAlert, status.recordingAlert, get.recordingAlert, job.recordingAlert, w.warnings.join(' '), guide, (await call('recording.sop')).markdown]) {

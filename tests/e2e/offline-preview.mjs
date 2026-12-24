@@ -1,4 +1,4 @@
-// regression: with offline replay on (the default), Studio reaches no recorded site, also from the timeline's hover
+// With offline replay on (the default), Studio reaches no recorded site, also from the timeline's hover
 // preview and while seeking. The browser runs behind a logging proxy, so every connection it would make to a recorded
 // host shows up there (a CONNECT for https, a request for http), whether or not the page's policy later blocks it.
 // The recording, imported through the Library, holds what reaches out by itself: preconnect and dns-prefetch hints,

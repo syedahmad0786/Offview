@@ -3,6 +3,7 @@
 // (media/snapshot-source.js) through ui/poster-frame.js; nothing here reads recorded content.
 import { fmtTime } from './format.js';
 import { isMinorStep } from './session.js';
+import { recordingTime } from './summary.js';
 
 // How long after a step its page usually shows the result (a click's navigation, a typed search).
 export const SETTLE_MS = 1200;
@@ -10,7 +11,6 @@ export const POSTER_TRIES = 6;
 export const SCRUB_FRAMES = 6;
 
 const plural = (n, one, many = one + 's') => n + ' ' + (n === 1 ? one : many);
-const durationOf = (s) => Math.max(0, ((s && (s.endedAt || s.startedAt)) || 0) - ((s && s.startedAt) || 0));
 
 export function activityBins(s) {
   let a = Array.isArray(s?.activity) ? s.activity : [];
@@ -21,17 +21,20 @@ export function activityBins(s) {
   return a.map((v) => Math.max(0, +v || 0));
 }
 
-// The words a card shows. stepCount and tabCount come from the session record; a recording without an activity
-// timeline (an import, an older recording) is not "no activity" when it has steps.
+// The words a card shows. The counts come from the session record; a recording without an activity
+// timeline (an import, an older recording) is not "no activity" when it has steps. stepsShown is the number Studio
+// shows for the recording (core/session.js countSteps); stepCount, every stored row, stands in for a recording that
+// was saved before that number was kept.
 export function cardSummary(s) {
-  const steps = Math.max(0, Math.floor(+s?.stepCount || 0));
+  const steps = Math.max(0, Math.floor(+(s?.stepsShown ?? s?.stepCount) || 0));
   const hosts = Array.isArray(s?.hosts) ? s.hosts : [];
   const tabs = Math.max(0, Math.floor(+(s?.tabCount || s?.capturedTabs || hosts.length) || 0));
-  const dur = durationOf(s);
+  const { durationMs: dur } = recordingTime(s);
+  const duration = dur == null ? 'Duration unknown' : fmtTime(dur);
   const bins = activityBins(s);
   const busy = bins.some((v) => v > 0);
   let activity;
-  if (busy) {
+  if (busy && dur != null) {
     const max = Math.max(...bins);
     const peak = bins.indexOf(max);
     activity = { kind: 'peak', at: fmtTime((dur * (peak + 0.5)) / bins.length) };
@@ -40,7 +43,7 @@ export function cardSummary(s) {
   else activity = { kind: 'none', label: 'No clicks or typing recorded' };
   const counts = !tabs && s?.codingMessages ? plural(s.codingMessages, 'message')
     : [steps ? plural(steps, 'step') : '', tabs ? plural(tabs, 'tab') : ''].filter(Boolean).join(' · ');
-  return { duration: fmtTime(dur), steps, tabs, counts, activity, description: [fmtTime(dur), counts].filter(Boolean).join(', ').replace(/ · /g, ', ') };
+  return { duration, steps, tabs, counts, activity, description: [duration, counts].filter(Boolean).join(', ').replace(/ · /g, ', ') };
 }
 
 // A recorded tab the renderer can draw (screen and app lanes are video, not pages).

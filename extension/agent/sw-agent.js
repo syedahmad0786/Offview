@@ -1,19 +1,24 @@
 // Agent control in the service worker: builds the command router over the recorder's own functions, answers
 // runtime messages from extension pages (the in-browser command page) and keeps the native messaging bridge
 // (agent/host.mjs) connected while the person has Agent control on. Off by default; see docs/AGENT-CONTROL.md.
-import { HOST_NAME, BRIDGE_KEY, PROTOCOL, AgentError, fail, ok } from './protocol.js';
+import { HOST_NAME, BRIDGE_KEY, SCREEN_ORIGIN_KEY, PROTOCOL, AgentError, fail, ok } from './protocol.js';
 import { cancelHelperWait } from './aside-delegation.js';
 import { asideChoices } from './aside-choice.js';
 import { createRouter } from './router.js';
-import { asideConsent, codingConsent, getConsent, getMediaConsent, setConsent, windowConsent } from './consent.js';
+import { agentBrowser, asideConsent, codingConsent, getConsent, getMediaConsent, setConsent, takeProfile, tabVideoConsent, windowConsent } from './consent.js';
 import { codingTarget } from './coding-record.js';
 import { createFileChannel } from './media-channel.js';
 import { createEditJobs } from './edit-jobs.js';
+import { ownerExports } from './owner-render.js';
+import { exportJobs } from './export-jobs.js';
+import { cloudRenderRequest } from './cloud.js';
+import { choicesOf } from '../core/privacy-choices.js';
 
-const LEGACY_KEY = 'abxAgent'; // pre-regression builds kept the consent in chrome.storage.local; never read, removed at start
+const LEGACY_KEY = 'abxAgent'; // early builds kept the consent in chrome.storage.local; never read, removed at start
 
 const PART_CHARS = 4 * 1024 * 1024;   // responses above this go to the host in parts (Chrome caps one message at 64 MiB)
 const RETRY_MS = [2000, 5000, 15000];  // then the 1-minute alarm
+const HELLO_MS = 45000; // the host answers once its pipe is private; on Windows that check alone can take many seconds
 const ALARM = 'abx-agent-bridge';
 const EDIT_ALARM = 'abx-edit-expiry';
 
@@ -24,17 +29,22 @@ const backupUp = new Set();
 let backupPort = null;
 let asideAvailable = false;
 let backupSeq = 0;
+// What the other end answers besides commands: a list from the keeper of an agent's browser, null (everything) from the
+// person's own bridge.
+let services = null;
+const serves = (type) => !services || services.includes(type);
 function backupDown() {
   backupPort = null;
+  services = null;
   for (const c of backupCalls.values()) c.reject(new Error('The bridge disconnected'));
   backupCalls.clear();
 }
 export const bridge = {
-  connected: () => !!backupPort,
+  connected: (type) => !!backupPort && serves(type),
   asideAvailable: () => !!backupPort && asideAvailable,
   onConnect: (fn) => { backupUp.add(fn); },
   call(op, args = {}, ms = 60000) {
-    const p = backupPort;
+    const p = serves('backup') && backupPort;
     if (!p) return Promise.reject(new Error('The bridge is not connected'));
     const id = ++backupSeq;
     return new Promise((resolve, reject) => {
@@ -49,20 +59,20 @@ export const bridge = {
     return this.asideRequest({ type: 'aside-import', dest }, ms);
   },
   asideRequest(request, ms) {
-    const p = backupPort;
+    const p = serves(request.type) && backupPort;
     if (!p) return Promise.reject(new Error('The bridge is not connected'));
     const id = ++backupSeq;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { backupCalls.delete(id); reject(new Error('The bridge did not answer')); }, ms);
       backupCalls.set(id, { resolve: (v) => { clearTimeout(timer); resolve(v); }, reject: (e) => { clearTimeout(timer); reject(e); } });
-      try { p.postMessage({ ...request, id }); } catch (e) { backupCalls.get(id)?.reject(e); backupCalls.delete(id); }
+      try { p.postMessage({ ...request, id, expires: Date.now() + ms }); } catch (e) { backupCalls.get(id)?.reject(e); backupCalls.delete(id); }
     });
   },
 };
 
 export function installAgent(deps) {
   const editJobs = createEditJobs({ storage: chrome.storage?.session, getSession: deps.getSession });
-  const router = createRouter(deps, editJobs);
+  const router = createRouter({ ...deps, managed: () => managed }, editJobs);
   let port = null;
   let editOnly = false;
   const videoCalls = new Map();
@@ -71,15 +81,34 @@ export function installAgent(deps) {
   let deferredRequest;
   let attempts = 0;
   let retryTimer = null;
+  let helloTimer = null;
   let lastStatus = '';
+  let managed = false;
+  let keeper;
 
   const settings = () => getConsent();
+  // In a browser Offview opened, the yes given at install replaces the prompt: the caller's own recordings only.
+  async function ownsRecording(session, key) {
+    const by = session?.startedBy;
+    if (!by || !key) return false;
+    return by.callerKey ? by.callerKey === key : !!by.keyTag && by.keyTag === await deps.keyTag(key);
+  }
+  const exports = ownerExports({ settings, agentBrowser, owns: ownsRecording, media: deps.media, getSession: deps.getSession, render: (s, batch) => router.person.ownerRender(s, batch), cancelExport: deps.cancelExport, claimExport: deps.claimExport, dismissExport: deps.dismissExport });
+  chrome.runtime.onConnect?.addListener(exports.connect);
+  chrome.runtime.onMessage?.addListener(exports.message);
   const choices = asideChoices({ settings, status: deps.status, windowVideo: windowConsent, start: (req, tab, valid) => handle(req, 'page', undefined, tab, valid) });
   chrome.runtime.onConnect?.addListener(choices.connect);
 
   // Bridge state for Settings and the agent page, in chrome.storage.session: its default access level is
   // TRUSTED_CONTEXTS, so content scripts can neither read nor write it. It is display only, never authority.
-  async function setBridge(patch) {
+  // One change at a time: two together would each read the old state, and the later save would undo the other's.
+  let bridgeSaves = Promise.resolve();
+  function setBridge(patch) {
+    const save = bridgeSaves.then(() => saveBridge(patch));
+    bridgeSaves = save.catch(() => {});
+    return save;
+  }
+  async function saveBridge(patch) {
     const cur = (await chrome.storage.session.get(BRIDGE_KEY))[BRIDGE_KEY] || {};
     const next = Object.assign({}, cur, patch);
     await chrome.storage.session.set({ [BRIDGE_KEY]: next }).catch(() => {});
@@ -120,9 +149,40 @@ export function installAgent(deps) {
     return res;
   }
 
+  // The person's site and privacy choices go to the bridge, so that browsers Offview opens for agents follow them.
+  // A bridge that is off has no connection, but what it was told before still counts there: a change is then handed
+  // over on a connection of its own, which carries nothing else.
+  let handover;
+  async function shareChoices(again = false) {
+    if (managed) return;
+    const { offviewShared: shared } = await chrome.storage.local.get('offviewShared');
+    if (!port && !shared) return;
+    const browser = shared?.browser || crypto.randomUUID(), choices = choicesOf(await deps.getSettings());
+    const sent = JSON.stringify(choices);
+    if (!again && shared?.sent === sent) return;
+    if (!shared) await chrome.storage.local.set({ offviewShared: { browser } });
+    const message = { type: 'privacy', browser, choices };
+    if (port) return void send(message);
+    handover?.disconnect();
+    const own = handover = chrome.runtime.connectNative(HOST_NAME);
+    const timer = setTimeout(() => own.disconnect(), 20000);
+    const done = () => { clearTimeout(timer); if (handover === own) handover = null; };
+    own.onDisconnect.addListener(() => { void chrome.runtime.lastError; done(); });
+    own.onMessage.addListener(async msg => {
+      if (msg.type !== 'privacy') return;
+      await choicesSaved(msg);
+      own.disconnect();
+      done();
+    });
+    own.postMessage(message);
+  }
+  const choicesSaved = async ({ browser, saved }) => {
+    if (saved) await chrome.storage.local.set({ offviewShared: { browser, sent: JSON.stringify(saved) } });
+  };
+
   function send(msg) { try { port && port.postMessage(msg); return true; } catch (e) { return false; } }
   // media files to the host's media folder: only while the bridge is connected
-  const files = createFileChannel((msg) => !!port && !editOnly && send(msg), { connected: () => !!port && !editOnly });
+  const files = createFileChannel((msg) => !!port && !editOnly && serves('file') && send(msg), { connected: () => !!port && !editOnly && serves('file') });
 
   function reply(id, res) {
     let text;
@@ -133,8 +193,6 @@ export function installAgent(deps) {
     return true;
   }
 
-  // `offview telemetry status|on|off|show` (the offview command only: not an MCP tool, not on the agent page).
-  // The switch is the same one as Settings > Usage data; the CLI turns it on only for a person who typed it.
   const TELEMETRY_CMDS = new Set(['telemetry.status', 'telemetry.set']);
   async function telemetryCommand(req) {
     const id = typeof req.id === 'string' || typeof req.id === 'number' ? req.id : null;
@@ -142,15 +200,16 @@ export function installAgent(deps) {
       if (!deps.telemetry) return fail(id, 'unavailable', 'Usage data is not available in this build.');
       const a = await settings();
       if (!a.enabled) return fail(id, 'disabled', 'Agent control is off in Offview', 'The person can turn it on in Offview Settings > Agent control.');
-      if (req.client !== 'cli') return fail(id, 'forbidden', 'Only the offview command can read or change usage data sharing.');
       if (req.cmd === 'telemetry.set') {
         const on = req.args && req.args.enabled;
         if (typeof on !== 'boolean') return fail(id, 'bad_request', 'enabled must be true or false');
         if (on && req.noTrack === true) return fail(id, 'forbidden', 'DO_NOT_TRACK or OFFVIEW_TELEMETRY=0 is set where the command ran.');
-        const r = await deps.telemetry.set(on, 'cli');
+        if (on) return fail(id, 'forbidden', 'To share usage data, turn it on in Offview Settings > Usage data.');
+        const r = await deps.telemetry.set(false, 'cli');
         deps.log('telemetry.set', { enabled: r.enabled, from: 'cli' });
-        return ok(id, r);
+        return ok(id, req.client === 'cli' ? r : { enabled: r.enabled });
       }
+      if (req.client !== 'cli') return fail(id, 'forbidden', 'Only the offview command can read usage data sharing.');
       return ok(id, await deps.telemetry.status());
     } catch (e) { return fail(id, 'internal', 'Offview could not read usage data settings.'); }
   }
@@ -163,7 +222,29 @@ export function installAgent(deps) {
     if (msg.type === 'req' && TELEMETRY_CMDS.has(msg.req?.cmd) && Object.hasOwn(msg.req.args || {}, 'editHandle')) {
       return reply(msg.id, fail(null, 'forbidden', 'An edit prompt cannot access usage data.'));
     }
-    if (msg.type === 'req' && TELEMETRY_CMDS.has(msg.req?.cmd)) {
+    if (msg.type === 'req' && ['owner.render', 'owner.clean', 'owner.status'].includes(msg.req?.cmd)) {
+      const owner = port;
+      const controller = msg.req.cmd !== 'owner.status' ? new AbortController() : null;
+      if (controller) videoCalls.set(msg.id, controller);
+      void exports.handle(msg.req, controller?.signal).then(res => { if (port === owner) reply(msg.id, res); })
+        .finally(() => { if (controller && videoCalls.get(msg.id) === controller) videoCalls.delete(msg.id); });
+    } else if (msg.type === 'req' && msg.req?.cmd === 'cloud.render') {
+      const owner = port;
+      const controller = new AbortController();
+      videoCalls.set(msg.id, controller);
+      const fields = Object.hasOwn(msg.req.args || {}, 'editHandle') ? null : { settings, cloudRender: deps.cloudRender, authorize: r => router.cloudAuthorize(r), approve: (review, signal) => exports.approveCloud(review, signal), signal: controller.signal, log: deps.log };
+      void (fields ? cloudRenderRequest(msg.req, fields) : Promise.resolve(fail(null, 'forbidden', 'An edit prompt cannot upload to the cloud.')))
+        .then(res => { if (port === owner) reply(msg.id, res); })
+        .finally(() => { if (videoCalls.get(msg.id) === controller) videoCalls.delete(msg.id); });
+    } else if (msg.type === 'req' && msg.req?.cmd === 'agent.here') {
+      const owner = port, key = msg.req.args?.sessionKey;
+      if (typeof key === 'string' && key) here.set(msg.id, key);
+      void settings().then(a => (a.enabled && here.has(msg.id) ? deps.agentHere(key) : null)).then(
+        id => (id ? ok(null, { sessionId: id }) : fail(null, 'not_found', 'No recording of this task is running.')),
+        () => fail(null, 'internal', 'Offview could not note the connection.')).then(res => { if (port === owner) reply(msg.id, res); });
+    } else if (msg.type === 'gone') {
+      left([msg.id], true);
+    } else if (msg.type === 'req' && TELEMETRY_CMDS.has(msg.req?.cmd)) {
       const owner = port;
       void telemetryCommand(msg.req).then((res) => { if (port === owner) reply(msg.id, res); });
     } else if (msg.type === 'req') {
@@ -180,7 +261,10 @@ export function installAgent(deps) {
           }
           reply(msg.id, res);
         },
-        () => { if (port === owner) reply(msg.id, fail(null, 'internal', 'Offview could not run the command.')); },
+        error => {
+          if (port === owner) reply(msg.id, fail(null, 'internal',
+            owner === keeper && error?.message || 'Offview could not run the command.'));
+        },
       ).finally(() => { if (controller && videoCalls.get(msg.id) === controller) videoCalls.delete(msg.id); });
     } else if (msg.type === 'cancel') {
       videoCalls.get(msg.id)?.abort();
@@ -193,7 +277,7 @@ export function installAgent(deps) {
       if (!c) return;
       backupCalls.delete(msg.id);
       if (msg.ok) c.resolve(msg); else c.reject(new Error(String(msg.error || 'Backup failed')));
-    } else if (msg.type === 'aside-import' || msg.type === 'aside-record' || msg.type === 'coding-record') {
+    } else if (msg.type === 'aside-import' || msg.type === 'aside-record' || msg.type === 'coding-record' || msg.type === 'cloud') {
       const c = backupCalls.get(msg.id);
       if (!c) return;
       backupCalls.delete(msg.id);
@@ -204,20 +288,40 @@ export function installAgent(deps) {
       void Promise.resolve(deps.asideStart ? deps.asideStart(String(msg.ref || 'latest')) : { state: 'failed', code: 'unavailable', reason: 'Not available.' }).then(
         (r) => { if (port === owner) reply(msg.id, { v: 1, id: null, ok: true, result: { state: r?.state || 'failed', ...(r?.code ? { code: r.code } : {}), ...(r?.reason ? { reason: r.reason } : {}), added: r?.added || 0, duplicates: r?.duplicates || 0, found: r?.found || 0 } }); },
         () => { if (port === owner) reply(msg.id, fail(null, 'internal', 'Offview could not run the import.')); });
+    } else if (msg.type === 'privacy') {
+      void choicesSaved(msg).then(() => shareChoices()).catch(() => {});
     } else if (msg.type === 'file-ack') {
       files.onAck(msg);
     } else if (msg.type === 'hello' || msg.type === 'status') {
-      if (msg.type === 'hello') deps.screenPort?.(msg.screenAvailable === true && msg.listening !== false ? port : null);
+      // also from a browser that waits because another one holds the bridge
+      void shareChoices(true).catch(() => {});
+      if (msg.type === 'hello') {
+        deps.screenPort?.(msg.screenAvailable === true && msg.listening !== false ? port : null);
+        // which browser the helper found it was started by (agent/windows-capture.mjs), so Settings offers window video only in Aside
+        if (['aside', 'other', 'unknown'].includes(msg.screenOrigin)) chrome.storage.local.set({ [SCREEN_ORIGIN_KEY]: msg.screenOrigin }).catch(() => {});
+      }
       asideAvailable = msg.asideAvailable === true;
       attempts = 0;
+      clearTimeout(helloTimer);
       if (msg.listening === false) setupByPort.delete(port);
       else setupByPort.set(port, msg.setup || null);
-      if (!editOnly && backupPort !== port) { backupPort = port; for (const fn of backupUp) { try { Promise.resolve(fn()).catch(() => {}); } catch (e) { /* listener */ } } }
+      services = Array.isArray(msg.services) ? msg.services : null;
+      if (msg.listening !== false) deps.bridgeBack?.();
+      if (!editOnly && backupPort !== port) { backupPort = port; if (serves('backup')) for (const fn of backupUp) { try { Promise.resolve(fn()).catch(() => {}); } catch (e) { /* listener */ } } }
       setBridge({ state: msg.listening === false ? 'busy' : 'connected', error: msg.listening === false ? (msg.reason || 'Another browser holds agent control') : null, reason: msg.reason || null, hostVersion: msg.version || null, at: Date.now() });
     }
   }
 
+  // Agents connected to the person's own Chrome: the request that said so -> its key. The last one of a key counts.
+  const here = new Map();
+  function left(ids, gone) {
+    const keys = new Set(ids.map(id => here.get(id)).filter(Boolean));
+    for (const id of ids) here.delete(id);
+    for (const key of keys) if (![...here.values()].includes(key)) void deps.agentLeft(key, gone).catch(() => {});
+  }
+
   function cancelVideoCalls() {
+    exports.cancel();
     for (const c of videoCalls.values()) c.abort();
     videoCalls.clear();
     deferredRequest = null;
@@ -234,6 +338,14 @@ export function installAgent(deps) {
   async function connect(reason, limited) {
     if (port) return;
     editOnly = limited;
+    if (managed) {
+      if (!keeper) return;
+      port = keeper;
+      onHostMessage(keeper.hello);
+      return;
+    }
+    // saved first: the bridge can answer before a later save lands, which would then hide that it is connected
+    await setBridge({ state: 'connecting', error: null, at: Date.now(), reason }).catch(() => {});
     let p;
     try { p = chrome.runtime.connectNative(HOST_NAME); } catch (e) {
       await setBridge({ state: 'error', error: String(e && e.message || e), at: Date.now(), reason });
@@ -241,25 +353,36 @@ export function installAgent(deps) {
     }
     port = p;
     p.onMessage.addListener(msg => { if (port === p) onHostMessage(msg); });
+    const lost = (state, error, missing) => {
+      if (port === p) clearTimeout(helloTimer);
+      // A bridge that never carried a video request (a missing host's failed connect) leaves page-started jobs alone.
+      if (port === p) { deps.screenPort?.(null); port = null; files.reset(); cancelVideoCalls(); left([...here.keys()], false); if (videoPorts.has(p)) deps.cancelDeferredVideo?.(); }
+      if (backupPort === p) backupDown();
+      setBridge({ state, error, at: Date.now() }).catch(() => {});
+      scheduleRetry(missing);
+    };
     p.onDisconnect.addListener(() => {
       const err = chrome.runtime.lastError ? chrome.runtime.lastError.message : '';
-      // A bridge that never carried a video request (a missing host's failed connect) leaves page-started jobs alone.
-      if (port === p) { deps.screenPort?.(null); port = null; files.reset(); cancelVideoCalls(); if (videoPorts.has(p)) deps.cancelDeferredVideo?.(); }
-      if (backupPort === p) backupDown();
       const missing = /not found|not registered|forbidden|Access to the specified native messaging host/i.test(err);
-      setBridge({ state: missing ? 'not_installed' : 'disconnected', error: err || 'The bridge exited', at: Date.now() }).catch(() => {});
-      scheduleRetry(missing);
+      lost(missing ? 'not_installed' : 'disconnected', err || 'The bridge exited', missing);
     });
+    // a host that starts and never answers is said to be silent and started again, not waited for
+    clearTimeout(helloTimer);
+    helloTimer = setTimeout(() => {
+      if (port !== p) return;
+      lost('error', 'The bridge started but did not answer. Offview tries again.', false);
+      try { p.disconnect(); } catch (e) { /* closed */ }
+    }, deps.helloMs ?? HELLO_MS);
     send({ type: 'hello', v: PROTOCOL, version: deps.version || null, id: chrome.runtime.id });
-    await setBridge({ state: 'connecting', error: null, at: Date.now(), reason });
   }
 
   async function disconnect() {
     cancelVideoCalls();
     clearTimeout(retryTimer);
+    clearTimeout(helloTimer);
     attempts = 0;
     chrome.alarms.clear(ALARM).catch(() => {});
-    if (port) { const p = port; deps.screenPort?.(null); port = null; files.reset(); if (backupPort === p) backupDown(); try { p.disconnect(); } catch (e) { /* closed */ } }
+    if (port) { const p = port; deps.screenPort?.(null); port = null; files.reset(); left([...here.keys()], false); if (backupPort === p) backupDown(); try { p.disconnect(); } catch (e) { /* closed */ } }
     await setBridge({ state: 'off', error: null, at: Date.now() });
   }
 
@@ -279,6 +402,43 @@ export function installAgent(deps) {
     syncing = run.catch(() => {});
     return run;
   }
+
+  // Only the debugging pipe of the process that launched this browser can add offviewHost and call this.
+  async function connectKeeper(hello, show, permitted, choices) {
+    const send = globalThis.offviewHost;
+    if (typeof send !== 'function') return false;
+    await takeProfile({ permitted, used: deps.profileUsed });
+    managed = true;
+    if (choices) await deps.followPerson(choices);
+    await chrome.storage.session.set({ offviewKeeper: true });
+    await deps.welcomed();
+    await syncing;
+    if (port) await disconnect();
+    if (!keeper && !show) chrome.tabs.onCreated.addListener(async tab => {
+      try {
+        const window = await chrome.windows.get(tab.windowId, { populate: true });
+        if (window.type === 'normal' && window.tabs.length > 1) {
+          await chrome.windows.create({ tabId: tab.id, focused: false });
+        }
+      } catch {
+        if (await chrome.tabs.get(tab.id).catch(() => null)) globalThis.offviewWindowFailure = true;
+      }
+    });
+    keeper = { hello, postMessage: msg => send(JSON.stringify(msg)), disconnect() {} };
+    globalThis.ABX.receiveKeeper = msg => {
+      if (port === keeper) onHostMessage(msg);
+      else if (msg.type === 'req') keeper.postMessage({ type: 'res', id: msg.id, json: JSON.stringify(fail(msg.req.id, 'disabled', 'Agent control is off in Offview.')) });
+    };
+    await sync('keeper');
+    return true;
+  }
+
+  chrome.runtime.onMessage?.addListener((msg, sender, reply) => {
+    if (!msg?.offviewPage || sender.id !== chrome.runtime.id || !sender.tab || sender.frameId !== 0 ||
+        !sender.documentId || !/^https?:/.test(sender.url)) return;
+    deps.keeperPage(msg.offviewPage, sender).then(reply, () => reply({ skip: true }));
+    return true;
+  });
 
   async function onEditJob(msg, sender) {
     const studio = chrome.runtime.getURL('viewer.html');
@@ -307,7 +467,8 @@ export function installAgent(deps) {
     if (msg.set) {
       const from = String((sender && sender.url) || '');
       const revokeWindow = from === chrome.runtime.getURL('popup.html') && msg.set.windowVideo === false && Object.keys(msg.set).length === 1;
-      if (!sender || sender.id !== chrome.runtime.id || !(revokeWindow || from === SETTINGS_URL || from.startsWith(SETTINGS_URL + '#') || from.startsWith(SETTINGS_URL + '?'))) {
+      const film = from === chrome.runtime.getURL('popup.html') && typeof msg.set.tabVideo === 'boolean' && Object.keys(msg.set).length === 1;
+      if (!sender || sender.id !== chrome.runtime.id || !(revokeWindow || film || from === SETTINGS_URL || from.startsWith(SETTINGS_URL + '#') || from.startsWith(SETTINGS_URL + '?'))) {
         deps.log('agent.consent.refused', { from: from.startsWith('chrome-extension://') ? from.split('?')[0].split('#')[0] : 'web' });
         return { error: 'Only Offview Settings can change Agent control' };
       }
@@ -317,10 +478,12 @@ export function installAgent(deps) {
         ...(typeof s.claudeChat === 'boolean' ? { claudeChat: s.claudeChat } : {}),
         ...(typeof s.codexChat === 'boolean' ? { codexChat: s.codexChat } : {}),
         ...(typeof s.windowVideo === 'boolean' ? { windowVideo: s.windowVideo } : {}),
+        ...(typeof s.tabVideo === 'boolean' ? { tabVideo: s.tabVideo } : {}),
         ...(typeof s.autoExportVideo === 'boolean' ? { autoExportVideo: s.autoExportVideo } : {}), ...(typeof s.autoExportSop === 'boolean' ? { autoExportSop: s.autoExportSop } : {}),
         ...(Number.isInteger(s.autoStopMinutes) ? { autoStopMinutes: s.autoStopMinutes } : {}),
         ...(typeof s.allowFrames === 'boolean' ? { allowFrames: s.allowFrames } : {}), ...(typeof s.allowEdit === 'boolean' ? { allowEdit: s.allowEdit } : {}) });
       if (s.windowVideo === false) await deps.stopWindows?.();
+      if (typeof s.tabVideo === 'boolean') await deps.filmTabs?.(s.tabVideo);
       if (s.windowVideo === true) chrome.runtime.sendMessage({ screenChanged: true }).catch(() => {});
       // turning Agent control or "Agents can export" off ends video exports already running or waiting
       if (!next.enabled || next.allowExport === false) { cancelVideoCalls(); deps.revokeDeferredVideo?.(); }
@@ -331,13 +494,15 @@ export function installAgent(deps) {
       sync('setting').catch(() => {});
       return { ...next, ...await getMediaConsent() };
     }
-    return { ...await getConsent(), ...await getMediaConsent(), asideChat: await asideConsent(), windowVideo: await windowConsent(),
+    return { ...await getConsent(), ...await getMediaConsent(), asideChat: await asideConsent(), windowVideo: await windowConsent(), tabVideo: await tabVideoConsent(),
       claudeChat: await codingConsent('claude'), codexChat: await codingConsent('codex') };
   }
   chrome.alarms.onAlarm.addListener((alarm) => { if (alarm.name === ALARM || alarm.name === EDIT_ALARM) sync('alarm').catch(() => {}); });
 
   return {
     router,
+    shareChoices,
+    offerWindow: choices.offerWindow,
     // runtime message from an extension page: { cmd: 'agent', req, via? }
     // sender.tab is set by the browser: only Offview's own agent page, open in a tab, passes its tab (and group)
     onMessage: (msg, sender) => {
@@ -364,8 +529,15 @@ export function installAgent(deps) {
     files,
     init: async () => {
       await chrome.storage.local.remove([LEGACY_KEY, BRIDGE_KEY]).catch(() => {});
+      managed = typeof globalThis.offviewHost === 'function' ||
+        (await chrome.storage.local.get?.('offviewManagedProfile'))?.offviewManagedProfile === true;
+      if (globalThis.ABX) {
+        globalThis.ABX.connectKeeper = connectKeeper;
+        globalThis.ABX.exportJobs = exportJobs({ getSession: deps.getSession, getSettings: deps.getSettings, prepare: deps.media?.prepare, exports });
+      }
       await setBridge({ consent: await getConsent() });
-      return sync('start');
+      await sync('start');
+      void shareChoices().catch(() => {});
     },
     status: async () => Object.assign({ connected: !!port }, (await chrome.storage.session.get(BRIDGE_KEY))[BRIDGE_KEY] || {}),
   };

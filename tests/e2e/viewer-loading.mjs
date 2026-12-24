@@ -5,6 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
 import { root } from './export-lib.mjs';
+import { blurOn } from './blur-on.mjs';
 
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'abx-viewer-loading-'));
 const ext = path.resolve(process.env.ABX_TEST_EXTENSION || path.join(root, 'extension'));
@@ -20,6 +21,7 @@ try {
   const origin = `chrome-extension://${new URL(sw.url()).host}`;
   const page = ctx.pages()[0];
   await page.goto(`${origin}/settings.html`);
+  await blurOn(page);
   await page.evaluate(async () => {
     const { openDB, txDone } = await import('/db.js');
     const db = await openDB();
@@ -157,24 +159,28 @@ try {
       await page.waitForFunction(() => window.__abx.blurs.has(1));
       await page.evaluate(() => {
         const { selfTerms, siteWords, knownNames, blurs } = window.__abx;
-        const blur = blurs.get(1), setOptions = blur.setOptions, rescan = blur.rescan;
+        const blur = blurs.get(1), setOptions = blur.setOptions;
         const iframe = window.__abx.stage.tiles.get(1).r.iframe;
         knownNames.add('Wattleberry');
         selfTerms.add('previousidentifier');
-        const dict = window.__loadingProbe.dict = { selfTerms, siteWords, knownNames, blur, iframe, rescans: 0 };
+        const dict = window.__loadingProbe.dict = { selfTerms, siteWords, knownNames, blur, iframe };
         blur.setOptions = (opts) => {
+          dict.before = blur.stats.texts;
           dict.matches = ['Wattleberry', 'zirconquill'].map((term) => window.ABX.detect.findAll(term, opts).map((m) => m.kind));
           setOptions(opts);
         };
-        blur.rescan = () => { dict.rescans++; rescan(); };
         window.__loadingProbe.release();
       });
       await full();
+      await page.waitForFunction(() => {
+        const d = window.__loadingProbe.dict;
+        return d.blur.stats.texts > d.before;
+      });
       const dict = await page.evaluate(() => {
         const s = window.__abx, d = window.__loadingProbe.dict;
         return { same: s.selfTerms === d.selfTerms && s.siteWords === d.siteWords && s.knownNames === d.knownNames && s.blurs.get(1) === d.blur && s.stage.tiles.get(1).r.iframe === d.iframe,
           learned: s.selfTerms.has('previousidentifier') && s.knownNames.has('Wattleberry'),
-          site: s.siteWords.has('wattleberry'), self: s.selfTerms.has('zirconquill'), matches: d.matches, rescanned: d.rescans > 0 };
+          site: s.siteWords.has('wattleberry'), self: s.selfTerms.has('zirconquill'), matches: d.matches, rescanned: d.blur.stats.texts > d.before };
       });
       assert.deepEqual(errors, []);
       assert.deepEqual(dict, { same: true, learned: true, site: true, self: true, matches: [[], ['handle']], rescanned: true });
@@ -208,7 +214,7 @@ try {
         return (await cdp.send('DOMDebugger.getEventListeners', { objectId: result.objectId })).listeners.map((l) => l.type).sort();
       };
       try {
-        assert.equal((await listeners('#tlView')).length, 7);
+        assert.deepEqual(await listeners('#tlView'), ['click', 'keydown', 'pointercancel', 'pointerdown', 'pointerleave', 'pointermove', 'pointerup', 'wheel']);
         const before = await page.evaluate(() => {
           const lane = document.querySelector('.tl-lane[data-tab="1"]');
           const r = lane.getBoundingClientRect();

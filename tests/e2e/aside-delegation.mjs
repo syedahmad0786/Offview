@@ -7,6 +7,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { chromium } from 'playwright';
 import { waitFor } from './crash-safe-lib.mjs';
+import { holdTabs } from './held-tabs.mjs';
 
 if (process.platform === 'win32') process.exit(0);
 const home = mkdtempSync(path.join(os.tmpdir(), 'offview-delegation-'));
@@ -15,7 +16,7 @@ const env = { ...process.env, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: pa
   OFFVIEW_AGENT_DIR: dir, OFFVIEW_MEDIA_DIR: path.join(home, 'media'), OFFVIEW_ASIDE_DB: path.join(home, 'bayside.sqlite') };
 mkdirSync(profile);
 const db = new DatabaseSync(env.OFFVIEW_ASIDE_DB), state = new DatabaseSync(path.join(home, 'state.db'));
-db.exec('CREATE TABLE bayside_events(session TEXT, seq INTEGER, at INTEGER, kind TEXT, body TEXT, PRIMARY KEY(session,seq))');
+db.exec('PRAGMA journal_mode=WAL; CREATE TABLE bayside_events(session TEXT, seq INTEGER, at INTEGER, kind TEXT, body TEXT, PRIMARY KEY(session,seq))');
 state.exec('CREATE TABLE sessions(id TEXT PRIMARY KEY, parent_id TEXT, trigger TEXT)');
 const parent = 'ParentTask', children = ['ChildNorth', 'ChildSouth'];
 const save = db.prepare('INSERT INTO bayside_events VALUES(?,?,?,?,?)');
@@ -108,8 +109,9 @@ try {
   };
   await refused(prior, first);
   const other = await open(page);
-  const parallel = await call('start', { sessionKey: 'parallel-key', asideTask: 'UnrelatedTask', scope: 'tabs', tabIds: [other.id] });
+  const parallel = await call('start', { sessionKey: 'parallel-key', asideTask: 'UnrelatedTask' });
   assert.ok(parallel.ok && parallel.result.sessionId !== sessionId);
+  await holdTabs(sw, 'parallel-key', other.id);
   await refused(other, first);
   assert.equal((await call('stop', { sessionKey: 'parallel-key' })).result.sessionId, parallel.result.sessionId);
   await refused(await open(), first.replace('&url=', '&start=true&url='));
@@ -130,7 +132,8 @@ try {
   event(parent, 'Private handoff ' + first);
   const late = await open();
   await navigate(late, first, 'Later');
-  assert.equal((await own('tabs.add', { tabIds: [known.id] })).tabs[0].outcome, 'added');
+  assert.equal((await own('tabs.add', { tabIds: [known.id] })).tabs[0].outcome, 'not_yours', 'a number is no claim');
+  await holdTabs(sw, key, known.id);
   const work = [root, a, b, late, known];
   for (const tab of [...work, orphan]) {
     await tab.page.click('button');
@@ -161,7 +164,7 @@ try {
   assert.match(guide, /North/);
   assert.match(guide, /South/);
   await refused(await open(), first);
-  await own('start', { scope: 'tabs', tabIds: [root.id], asideTask: parent });
+  await own('start', { asideTask: parent });
   await refused(await open(), first);
   assert.equal((await stats()).issued, 0);
   await own('stop');

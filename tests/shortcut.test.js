@@ -1,4 +1,4 @@
-// F6: the start/stop key comes from chrome.commands; when Chrome left it unassigned, nothing advertises a dead key.
+// The start/stop key comes from chrome.commands; when Chrome left it unassigned, nothing advertises a dead key.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 

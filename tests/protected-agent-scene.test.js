@@ -90,11 +90,11 @@ test('refuses unavailable recorded typed privacy and aborts before any output wo
 });
 
 test('prices and amounts follow the person\'s setting; names are always scanned', () => {
-  const snap = snapshot(10, [el(7, 'p', [text(8, 'Total due $1,240.00 to Dana Finch at dana@x.test')])]);
+  const snap = snapshot(10, [el(7, 'p', [text(8, 'Total due $1,240.00 to Dana Finch at dana@x.com')])]);
   const scene = (blur) => textIn(createProtectedSceneWindow([chunk('p', [meta(9), snap])], tab, {}, blur)(12));
   const off = scene({ amounts: false, names: false });
   assert.match(off, /\$1,240\.00/, 'off (the default): the price reads as in step text and video: ' + off);
-  assert.doesNotMatch(off, /Dana Finch|dana@x\.test/, 'names and emails stay covered even with names off: ' + off);
+  assert.doesNotMatch(off, /Dana Finch|dana@x\.com/, 'names and emails stay covered even with names off: ' + off);
   assert.match(scene({}), /\$1,240\.00/, 'no setting given: not blurred');
   const on = scene({ amounts: true });
   assert.doesNotMatch(on, /1,240/, 'the switch on: covered: ' + on);

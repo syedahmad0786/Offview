@@ -2,13 +2,14 @@
 import { icon } from './ui/icons.js';
 import { BRAND_MARK } from './ui/brand.js';
 import { mountShell } from './ui/shell.js';
-import { fmtTime, fmtBytes, fmtDate, monoColor, monoInitials, esc } from './core/format.js';
+import { fmtTime, fmtBytes, fmtDate, monoColor, monoInitials, esc, neutralFileBase } from './core/format.js';
 import { installCheatsheet, openCheatsheet, isTyping, GLOBAL_SHORTCUTS, LIBRARY_SHORTCUTS } from './ui/cheatsheet.js';
 import { installDiag } from './ui/diag-client.js';
 import { recordingBytes, liveDiskBytes, diskScale } from './core/storage.js';
 import { recordingFiles } from './ui/storage-files.js';
 import { applyShortcut } from './ui/shortcut.js';
-// On-disk sizes: the per-session model, scaled so the recordings add up to what the browser really uses (F9).
+import { mountExportJobs } from './ui/export-jobs.js';
+// On-disk sizes: the per-session model, scaled so the recordings add up to what the browser really uses.
 let scale = 1;
 let files = new Map();
 const sz = (s) => Math.round(recordingBytes(s, files.get(s.id)) * scale);
@@ -21,7 +22,12 @@ import { displayName, groupOf } from './core/library-search.js';
 import { librarySearch } from './ui/library-search.js';
 import { createPosters } from './ui/library-posters.js';
 import { mountSafeNotice, marksHtml } from './ui/safe-notice.js';
+import { RELOAD_TEXT, RELOAD_TITLE, openExtensionsPage, workerMissing } from './ui/worker-missing.js';
+import { mountUpgradeNotice } from './ui/upgrade-notice.js';
 import { get, openDB } from './db.js';
+import { recordingTime } from './core/summary.js';
+import { UNFINISHED } from './core/password-cleaning.js';
+import { isSample, welcomeHtml, ensureSample, copyAgentLine } from './ui/welcome.js';
 
 installDiag('library');
 
@@ -31,6 +37,8 @@ const WELCOME_KEY = 'abx.welcome';
 
 let sessions = null;     // null = loading
 let loadError = '';
+let noWorker = false;
+const workerCheck = workerMissing();
 let stats = null;
 let query = '';
 let menuFor = null;
@@ -158,6 +166,8 @@ function emptyHtml() {
 }
 
 function errorHtml() {
+  if (noWorker) return '<div class="empty-state lb-empty" role="alert">' + icon('refresh-cw', 28) +
+    '<h2>' + RELOAD_TITLE + '</h2><p>' + RELOAD_TEXT + '</p><button type="button" class="btn btn-primary" data-act="extensions">Open Extensions page</button></div>';
   return '<div class="empty-state lb-empty" role="alert">' + icon('database', 28) +
     '<h2>Could not open storage</h2><p>Offview could not read its recordings on this computer. Nothing has been deleted. If Retry does not help, restart the browser and open the library again.</p>' +
     (loadError ? '<span class="lb-detail">' + esc(loadError) + '</span>' : '') +
@@ -201,6 +211,11 @@ function render() {
 }
 
 // ---------- recording now ----------
+function liveTime(startedAt) {
+  const { durationMs } = recordingTime({ startedAt }, true);
+  return durationMs == null ? '—' : fmtTime(durationMs);
+}
+
 function renderLive() {
   const box = $('live');
   const id = activeId();
@@ -208,9 +223,9 @@ function renderLive() {
   const s = stats.session || {};
   const t = stats.tabs && typeof stats.tabs === 'object' ? stats.tabs : { total: +stats.tabs || 0, captured: +stats.tabs || 0 };
   const frozen = (t.frozen || 0) + (t.discarded || 0);
-  const started = stats.state.startedAt || s.startedAt || Date.now();
+  const started = stats.state.startedAt ?? s.startedAt;
   const html = '<section class="lb-live" aria-label="Recording now">' +
-    '<div class="lb-live-id"><span class="badge badge-rec">REC</span><span class="lb-live-time" role="timer" id="live-time">' + fmtTime(Date.now() - started) + '</span>' +
+    '<div class="lb-live-id"><span class="badge badge-rec">REC</span><span class="lb-live-time" role="timer" id="live-time">' + liveTime(started) + '</span>' +
     '<div style="min-width:0"><b>' + nameHtml(displayName(s)) + '</b><span class="subtle">Started ' + esc(fmtDate(started)) + '</span></div></div>' +
     '<dl class="lb-live-stats">' +
       '<div><dt>Tabs</dt><dd>' + (t.captured || 0) + ' <small>/ ' + (t.total || 0) + '</small></dd></div>' +
@@ -236,7 +251,8 @@ function renderLive() {
 
 // ---------- welcome ----------
 // The full welcome until the first recording; after that it collapses into a one-line tip.
-const hasRecordings = () => Array.isArray(sessions) && sessions.some((s) => s && s.id !== activeId());
+// The bundled sample is not the person's own recording: the welcome stays until they have made one.
+const hasRecordings = () => Array.isArray(sessions) && sessions.some((s) => s && s.id !== activeId() && !isSample(s.id));
 function renderWelcome() {
   const params = new URLSearchParams(location.search);
   try { if (params.get('welcome') === '1' && localStorage.getItem(WELCOME_KEY) !== 'dismissed') localStorage.setItem(WELCOME_KEY, 'show'); } catch (e) { /* storage blocked */ }
@@ -253,15 +269,7 @@ function renderWelcome() {
     return;
   }
   $('live').before(box);
-  box.innerHTML = '<section class="lb-welcome" aria-labelledby="welcome-h">' + BRAND_MARK +
-    '<h2 id="welcome-h">This is Studio: your recordings, replays and settings</h2>' +
-    '<ul>' +
-      '<li>' + icon('circle-dot', 16) + '<span>Click the Offview toolbar button to open the control panel. Then choose what to record and press Record.</span></li>' +
-      '<li>' + icon('keyboard', 16) + '<span class="lb-key-line"><span>Or start and stop from any tab:</span><span data-shortcut><kbd class="kbd">Alt</kbd><kbd class="kbd">Shift</kbd><kbd class="kbd">R</kbd></span></span></li>' +
-      '<li>' + icon('square', 16) + '<span>Stop from the same place; the replay opens here in Director.</span></li>' +
-    '</ul>' +
-    '<p class="lb-local">' + icon('shield-check', 14) + 'Offview stores recordings on this computer and does not upload them. Online replay can contact the original asset hosts.</p>' +
-    close.replace('Dismiss tip', 'Dismiss welcome') + '</section>';
+  box.innerHTML = welcomeHtml({ icon, close: close.replace('Dismiss tip', 'Dismiss welcome') });
   applyShortcut(box);
 }
 
@@ -315,6 +323,7 @@ async function load() {
   if (sessions === null) render();
   const [list, st] = await Promise.all([send({ cmd: 'sessions' }), send({ cmd: 'stats' })]);
   stats = st && !st.error ? st : null;
+  if (!Array.isArray(list)) await workerCheck;
   if (!Array.isArray(list)) { loadError = (list && list.error) || 'Unexpected response'; sessions = []; }
   else sessions = list.slice().sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0));
   search.reset();
@@ -489,7 +498,7 @@ async function exportJson(id) {
     const blob = new Blob([JSON.stringify(dump)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = (displayName(s).replace(/[^\w\- ,.]+/g, '').trim() || 'recording') + '.offview.json';
+    a.download = neutralFileBase(s.startedAt) + '.offview.json';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
     toast('Exported ' + fmtBytes(blob.size) + '. Unblurred; typed-echo blur is not portable.', 'download');
@@ -498,10 +507,12 @@ async function exportJson(id) {
   }
 }
 
-function confirmExport(id) {
+async function confirmExport(id) {
   closeMenu(true);
+  const store = await import('./db.js');
+  const clean = await store.cleanRecording(await openDB(), id).catch(() => false);
   const d = dialog('<div class="dlg-head"><h2 id="export-h">Export recording JSON?</h2></div>' +
-    '<div class="dlg-body"><p>This file contains the stored recording, without replay blur. It may include private page content and saved images.</p>' +
+    '<div class="dlg-body">' + (clean ? '' : '<p data-unfinished><strong>' + esc(UNFINISHED) + '</strong> Check it before you share this file.</p>') + '<p>This file contains the stored recording, without replay blur. It may include private page content and saved images.</p>' +
     '<p>Personal settings, typed-echo tags and their key are not included. Typed-echo blur will not work after import. Nothing is uploaded by Offview.</p></div>' +
     '<div class="dlg-foot"><button type="button" class="btn" data-close autofocus>Cancel</button>' +
     '<button type="button" class="btn btn-primary" data-download>Export JSON</button></div>');
@@ -509,8 +520,45 @@ function confirmExport(id) {
   d.querySelector('[data-download]').onclick = () => { d.close(); exportJson(id); };
 }
 
+// A recording file made by "offview export --as file" (safe/handover.js): copied into this extension's own storage
+// in pieces, then read by the worker as untrusted data. It becomes a new recording and never replaces one.
+const FILE_MAGIC = [0x41, 0x42, 0x58, 0x53, 0x41, 0x46, 0x45, 0x31];
+async function importRecordingFile(file) {
+  const token = Array.from(crypto.getRandomValues(new Uint8Array(12)), (n) => n.toString(16).padStart(2, '0')).join('');
+  const root = await navigator.storage.getDirectory();
+  const area = await root.getDirectoryHandle('handover-v1', { create: true });
+  const dir = await area.getDirectoryHandle('in-' + token, { create: true });
+  const piece = 8 * 1024 * 1024;
+  try {
+    for (let n = 0, at = 0; at < file.size || !n; n++, at += piece) {
+      const out = await (await dir.getFileHandle(String(n).padStart(8, '0'), { create: true })).createWritable();
+      try { await out.write(file.slice(at, at + piece)); await out.close(); } catch (e) { await out.abort().catch(() => {}); throw e; }
+    }
+    const got = await send({ cmd: 'library.importFile', token });
+    if (!got?.id) throw new Error(got?.error || 'The file could not be read');
+    return got;
+  } catch (e) {
+    await area.removeEntry('in-' + token, { recursive: true }).catch(() => {});
+    throw e;
+  }
+}
+
 async function importFile(file) {
   if (!file) return;
+  const head = new Uint8Array(await file.slice(0, FILE_MAGIC.length).arrayBuffer());
+  if (head.length === FILE_MAGIC.length && FILE_MAGIC.every((b, i) => head[i] === b)) {
+    try {
+      const got = await importRecordingFile(file);
+      highlight = got.id;
+      await load();
+      focusCard(got.id);
+      toast('Imported “' + (got.name || 'recording') + '”' + (got.omitted?.length ? '. ' + got.omitted.join(' ') : ''), 'upload');
+      setTimeout(() => { highlight = null; }, 600);
+    } catch (e) {
+      toast('Could not import: ' + (e && e.message || e), 'triangle-alert');
+    }
+    return;
+  }
   let dump;
   try { dump = JSON.parse(await file.text()); } catch (e) { toast('That file is not an Offview recording (not valid JSON)', 'triangle-alert'); return; }
   if (!dump || typeof dump !== 'object' || !(dump.format === 'afr-session' || dump.session)) { toast('That file is not an Offview recording', 'triangle-alert'); return; }
@@ -525,6 +573,21 @@ async function importFile(file) {
     setTimeout(() => { highlight = null; }, 600);
   } catch (e) {
     toast('Could not import: ' + (e && e.message || e), 'triangle-alert');
+  }
+}
+
+// The welcome's sample: imported once from the file in the extension, then opened in Studio's Task view, which shows
+// the conversation, the tabs being worked in and the agents together.
+async function openSample(button) {
+  const status = $('sample-status');
+  button.disabled = true;
+  if (status) status.textContent = 'Opening the sample…';
+  try {
+    const id = await ensureSample();
+    location.href = 'viewer.html?session=' + encodeURIComponent(id) + '&mode=task';
+  } catch (e) {
+    button.disabled = false;
+    if (status) status.textContent = 'The sample could not be opened: ' + (e && e.message || e);
   }
 }
 
@@ -654,8 +717,11 @@ document.addEventListener('click', (e) => {
   else if (act === 'menu' && id) { if (menuFor === id) closeMenu(true); else openMenu(id, b); }
   else if (act === 'import') $('import-file').click();
   else if (act === 'retry') { sessions = null; load(); }
+  else if (act === 'extensions') openExtensionsPage();
   else if (act === 'clear') { $('q').value = ''; query = ''; render(); $('q').focus(); }
-  else if (act === 'welcome-close') {
+  else if (act === 'sample-open') openSample(b);
+  else if (act === 'copy-line') copyAgentLine(b);
+  else if (act === 'welcome-close' || act === 'welcome-skip') {
     try { localStorage.setItem(WELCOME_KEY, 'dismissed'); } catch (err) { /* ignore */ }
     $('welcome').innerHTML = '';
     $('q').focus();
@@ -720,7 +786,31 @@ let qTimer = 0;
 $('q').addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTimeout(() => { query = $('q').value.trim(); render(); }, 80); });
 installCheatsheet([GLOBAL_SHORTCUTS, LIBRARY_SHORTCUTS]);
 renderWelcome();
+mountExportJobs($('exports-block'), $('exports'), { max: 5, cloud: true });
+mountUpgradeNotice($('upgrade'));
+// Agents that record in their own browser save to the Offview library, which is another browser profile: a person
+// who looks for those recordings here is told where they are. Not shown inside a browser Offview opened itself.
+(async () => {
+  if (!globalThis.chrome?.storage?.session) return;
+  const [local, session] = await Promise.all([chrome.storage.local.get('offviewManagedProfile'), chrome.storage.session.get('abxAgentBridge')]).catch(() => [{}, {}]);
+  if (local.offviewManagedProfile === true || session.abxAgentBridge?.state !== 'connected') return;
+  const box = $('agent-library');
+  box.innerHTML = icon('film', 16) + '<span>Recordings your agents make in their own browser are kept in the Offview library, not here. To open it, run <code>offview studio</code> in a terminal.</span>';
+  box.hidden = false;
+})();
 mountSafeNotice($('safe'), { afterDismiss: () => $('main').focus(), onChange: (shown) => { if (shown && sessions) load(); } });
 load();
-setInterval(pollLive, 1000);
-setInterval(() => { const el = $('live-time'); if (el && stats && stats.state && stats.state.startedAt) el.textContent = fmtTime(Date.now() - stats.state.startedAt); }, 250);
+void workerCheck.then(missing => {
+  if (!missing) return;
+  noWorker = true;
+  loadError = RELOAD_TITLE;
+  render();
+});
+// a round is left out while the one before is still waiting for its answer, for at most ten seconds
+let polling = 0;
+setInterval(() => {
+  if (Date.now() - polling < 10000) return;
+  const began = polling = Date.now();
+  pollLive().catch(() => {}).finally(() => { if (polling === began) polling = 0; });
+}, 1000);
+setInterval(() => { const el = $('live-time'); if (el && stats?.state) el.textContent = liveTime(stats.state.startedAt ?? stats.session?.startedAt); }, 250);

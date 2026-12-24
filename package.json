@@ -3,19 +3,22 @@
   "repository": "github:syedahmad0786/Offview",
   "homepage": "https://github.com/syedahmad0786/Offview#readme",
   "bugs": "https://github.com/syedahmad0786/Offview/issues",
-  "version": "1.0.0",
-  "private": true,
-  "files": ["agent", "extension", "docs/AGENT-CONTROL.md", "docs/COMPATIBILITY.md", "THIRD_PARTY_NOTICES.md"],
-  "description": "Flight recorder for browser agents (Chrome MV3 extension). The extension in extension/ needs no build.",
+  "version": "1.1.0",
+  "files": ["agent", "extension", "cloud/worker.js", "cloud/schema.sql", "cloud/wrangler.jsonc", "cloud/render/Dockerfile", "cloud/render/Dockerfile.dockerignore", "cloud/render/server.mjs", "cloud/render/package.json", "cloud/render/package-lock.json", "cloud/THIRD_PARTY_NOTICES.md", "cloud/README.md", "docs/AGENT-CONTROL.md", "docs/AGENT-MEDIA.md", "docs/AGENTS-GUIDE.md", "docs/ARCHITECTURE.md", "docs/CLOUD.md", "docs/COMMANDS.md", "docs/COMPATIBILITY.md", "docs/CONVERSATION.md", "docs/DIRECTOR.md", "docs/PROVENANCE.md", "docs/SCREEN-CAPTURE.md", "docs/SYNC-PLAYER.md", "docs/TELEMETRY.md", "docs/TERMINAL.md", "docs/VIDEO-EXPORT-PERSISTENCE.md", "docs/WINDOW-CAPTURE.md", "docs/offview.svg", "samples", "scripts/probe-synthetic-replay.js", "tests/fixtures/screen-window-clock.html", "CHANGELOG.md", "PRIVACY.md", "SECURITY.md", "THIRD_PARTY_NOTICES.md", "CONTRIBUTING.md", "EXPORTS.md", "LICENSE"],
+  "description": "Background screen recorder for AI agents. Set up with: npx offview install",
   "type": "module",
+  "engines": { "node": ">=24" },
   "bin": { "offview": "agent/offview.mjs" },
-  "license": "MIT",
+  "license": "FSL-1.1-MIT",
   "scripts": {
     "test": "node --import ./tests/no-network.mjs --test \"tests/**/*.test.js\"",
     "test:e2e": "node tests/e2e/run.mjs",
     "perf": "node perf/run.mjs",
     "test:perf": "node tests/e2e/perf-heavy.mjs",
-    "test:agent": "node tests/e2e/agent.mjs"
+    "test:agent": "node tests/e2e/agent.mjs",
+    "test:cloud": "node --import ./tests/no-network.mjs --test cloud/test.mjs",
+    "test:all": "npm test && npm run test:cloud",
+    "release": "node scripts/release/build.mjs"
   },
   "devDependencies": {
     "playwright": "^1.65.2"

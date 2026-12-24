@@ -141,7 +141,10 @@ try {
   await waitFor(async () => (await bridgeState()) === 'not_installed', 'the not-installed state');
   if (!await control.evaluate(() => document.querySelector('#agent .st-advanced')?.open ?? true)) await control.click('#agent .st-advanced > summary');
   await control.click('label[for="backup-on"]');
-  const notInstalled = await waitFor(async () => { const t = await control.textContent('#backup-state'); return /not installed/.test(t) && t; }, 'the not-installed sentence');
+  const notInstalled = await waitFor(async () => {
+    const t = await control.textContent('#backup-state');
+    return /Not installed\./.test(await control.textContent('#agent-bridge')) && t.includes('Backups need the local bridge. Follow the installation instructions above.') && t;
+  }, 'the not-installed sentence');
   if (shots) { fs.mkdirSync(shots, { recursive: true }); await (await control.$('#agent')).screenshot({ path: path.join(shots, 'backup-not-installed.png') }); }
   pass('off by default; Settings shows the bridge is not installed', notInstalled);
   const desc = await control.textContent('label[for="backup-on"]');

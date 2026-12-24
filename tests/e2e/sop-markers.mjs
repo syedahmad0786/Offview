@@ -1,4 +1,4 @@
-// SOP screenshots match their steps (round 3, item 11). Three local tabs (tests/fixtures/marker.html?tab=A|B|C)
+// SOP screenshots match their steps. Three local tabs (tests/fixtures/marker.html?tab=A|B|C)
 // paint k + 1 solid bands in the tab's colour (A red, B green, C blue) at step k; a click on "Go Xn" moves tab X to
 // step n. The steps alternate quickly between the tabs, so the Director's hysteresis would keep the previous tab on
 // screen. The SOP zip is exported from the real extension and every step image is read back (ffmpeg, raw RGB) along
@@ -72,7 +72,7 @@ for (let k = 5; k <= 8; k++) {
   await pause(105);
 }
 await pause(1200);
-// seven rapid Space-key activations of the focused button (regression re-review of c9f9c91: 7 page advances, 3 steps)
+// seven rapid Space-key activations of the focused button (once 7 page advances gave 3 steps)
 await rapid.locator('#go').evaluate((el) => { el.setAttribute('aria-label', 'Advance by key'); el.focus(); });
 const keyBurst = [];
 for (let k = 9; k <= 15; k++) {

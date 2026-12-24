@@ -7,9 +7,12 @@ import { indexedSopOptions, sopOptions } from '../core/names.js';
 import { icon, ICONS } from '../ui/icons.js';
 import { traceView } from '../viewer-trace.js';
 import { traceMeasure } from '../core/trace-time.js';
+import { handHidden, uncovered } from '../core/studio-page.js';
 import { handoffModel } from './model.js';
 import { playbackPages } from './pages.js';
 import { playHandoff } from './player.js';
+import { holdScroll } from '../stage/replay-scroll.js';
+import { holdScheme } from '../stage/replay-scheme.js';
 
 async function local(path) {
   const response = await fetch(new URL(path, import.meta.url));
@@ -75,6 +78,7 @@ async function documentFor(data, lanes) {
     <div class="pane" id="steps" hidden></div>
     <div class="pane" id="trace" hidden></div>
     <div class="pane" id="chat" hidden></div>
+    ${data.omittedPictures ? '<p class="notice">This file shows rebuilt pages. The recording also holds real video and still pictures of its tabs, which are not included.</p>' : ''}
     ${data.omittedScreens ? '<p class="notice">Screen and window video is not included in this file.</p>' : ''}
     ${data.hidden ? '<p class="notice">Conversation text was left out of this file.</p>' : ''}
   </aside>
@@ -87,13 +91,14 @@ ${library ? `<script>${library}</script>` : ''}
 <script>
 const ICONS = ${JSON.stringify(icons)};
 const fmtTime = ${fmtTime};
-(${playHandoff})(${data.trace ? traceView : 'null'}, ${icon}, fmtTime, ${upperBound}, ${esc}, ${fmtTimecode}, ${JSON.stringify(problemTypes)}, ${traceMeasure})
+(${playHandoff})(${data.trace ? traceView : 'null'}, ${icon}, fmtTime, ${upperBound}, ${esc}, ${fmtTimecode}, ${JSON.stringify(problemTypes)}, ${traceMeasure}, ${holdScroll}, ${holdScheme})
   .catch(() => { document.getElementById('status').textContent = 'Could not open this recording. Try a current browser or a fresh copy.'; });
 </script>
 </body></html>`;
 }
 
-export async function buildHandoff({ db, id, model, settings, opts, exclude = new Set(), omittedScreens }) {
+// covered: false leaves names, emails and amounts readable; what the person hid by hand is still replaced.
+export async function buildHandoff({ db, id, model, settings, opts, exclude = new Set(), omittedScreens, covered = true }) {
   const { detect, privacy } = globalThis.ABX;
   let indexed = false;
   if (db && id) {
@@ -113,7 +118,7 @@ export async function buildHandoff({ db, id, model, settings, opts, exclude = ne
       settings.privateSites = [...new Set([...settings.privateSites, ...visibleSettings.privateSites])];
     }
     for (const tabId of stored.abxViewer?.['exportHidden:' + id] || []) exclude.add(tabId);
-    const current = await recordingForExport(db, id, { dbm, settings, D: detect });
+    const current = await recordingForExport(db, id, { dbm, settings, D: detect, hold: true, covered });
     indexed = current.replay;
     model = current.model;
     if (visibleSession?.chatHidden && !model.session.chatHidden) throw new Error('Conversation visibility changed. Reopen the recording and try again.');
@@ -127,6 +132,7 @@ export async function buildHandoff({ db, id, model, settings, opts, exclude = ne
     };
   }
   if (!model.session.endedAt) throw new Error('Stop the recording before exporting it.');
+  if (!covered) settings = { ...settings, privateSuggested: false };
   const privateSites = new Map();
   const isPrivate = url => {
     if (!privateSites.has(url)) privateSites.set(url, !!url && privacy.privateFor(url, settings));
@@ -134,7 +140,7 @@ export async function buildHandoff({ db, id, model, settings, opts, exclude = ne
   };
   const learned = indexed ? await indexedSopOptions(opts, model, detect, dbm.sopChunks(db, model.session)) : sopOptions(opts, model, detect);
   const { data, tabs, project, redact } = handoffModel(model, {
-    opts: learned, exclude, isPrivate, detect, omittedScreens, hideChat: settings.chatInVideo === false,
+    opts: covered ? learned : uncovered(learned, handHidden(settings, model.session).overrides), exclude, isPrivate, detect, omittedScreens, hideChat: settings.chatInVideo === false,
   });
   const captured = model.session.settings;
   const blocked = url => isPrivate(url) || privacy.excludedBy(url, settings) ||

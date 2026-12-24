@@ -4,6 +4,7 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 import { traceFixture } from '../trace-fixture.mjs';
 import { root } from './export-lib.mjs';
+import { blurOn } from './blur-on.mjs';
 
 const dump = traceFixture(), start = dump.session.startedAt;
 const contact = 'Mara Maplewood', hours = 'Open hours: nine to five';
@@ -35,6 +36,7 @@ try {
   const worker = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
   const origin = new URL('/', worker.url()).href, p = await ctx.newPage();
   await p.goto(origin + 'library.html');
+  await blurOn(p);
   const id = await p.evaluate(async dump => {
     const { openDB, importDump } = await import('/db.js'), db = await openDB();
     try { return await importDump(db, dump); } finally { db.close(); }

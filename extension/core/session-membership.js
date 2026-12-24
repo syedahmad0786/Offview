@@ -6,7 +6,7 @@
 //   scope = { mode, tabIds, descendants, removed, shared, baseline, groupId, windowId, follow, followOpeners }
 //   tabIds        tabs claimed for the recording (at start, by add, by open, or admitted by a rule below)
 //   baseline      the tabs that were open when the recording started. They are somebody's own tabs: no rule below
-//                 ever admits one and none becomes a descendant. Only a claim of that exact tab by id takes it.
+//                 ever admits one and none becomes a descendant, and an agent's command cannot claim one by id.
 //   descendants   tabs opened from an owned tab (followOpeners)
 //   removed       tabs taken out by hand; no rule admits them again
 //   shared        owned tabs the caller asked to share with whichever recording already had them
@@ -98,8 +98,8 @@ export function replaceMember(scope, removedId, addedId) {
 }
 
 // After a browser restart every id is stale and may name somebody else's tab, and the tabs the browser brings back
-// are old tabs under new ids that no baseline knows. The recording owns nothing and has no rule left: it gets tabs
-// only by claim (and the tabs opened from those).
+// are old tabs under new ids. The recording owns nothing and has no rule left: it gets tabs only by claim (and the
+// tabs opened from those), and the caller puts the tabs that came back in the baseline.
 export function orphaned(scope) {
   return { ...scope, mode: 'tabs', tabIds: [], descendants: [], removed: [], shared: [], baseline: [], follow: [], groupId: null, windowId: null, orphaned: true };
 }

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { workerURL } from './worker-url.mjs';
 import { createServer } from 'node:http';
 import { rm } from 'node:fs/promises';
 import { mediaBrowser, pageUrl } from './agent-media-lib.mjs';
@@ -84,7 +85,7 @@ try {
     return data.captured === 3 && data.stepOnly.includes(empty.id) && data.clicks.length === 3;
   }, 'summary after the click-only write', 18000);
   assert.deepEqual((await read()).saved.sort(), intended);
-  const worker = await b.ctx.target(pageUrl('sw.js'));
+  const worker = await b.ctx.target(workerURL);
   const stats = () => worker.evaluate(async id => (await globalThis.ABX.sessions.stats({ sessionId: id, callerKey: 'startup' })).tabs.captured, sessionId);
   assert.equal(await stats(), 3);
   const end = await call('stop');

@@ -1,4 +1,4 @@
-// regression contract: an agent that only opens and reads pages (no clicks, no typing) still gets an SOP that lists
+// An agent that only opens and reads pages (no clicks, no typing) still gets an SOP that lists
 // the pages, its marks and its notes in time order, never "No steps were captured". Pages are opened in the task's
 // tab group before and during the recording, scrolled and read, through the agent page like an Aside task.
 // Usage: node tests/e2e/sop-read-only.mjs
@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { holdTabs } from './held-tabs.mjs';
 
 const ext = process.env.ABX_EXT || fileURLToPath(new URL('../../extension', import.meta.url));
 const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'abx-sop-read-'));
@@ -54,8 +55,8 @@ try {
   }
   const read = async (p) => { for (let i = 0; i < 4; i++) { await p.page.mouse.wheel(0, 600); await sleep(250); } };
 
-  // An agent's start with no scope claims no tab (regression, 11 Dec), and a tab that was open before the start is never
-  // taken by a rule: the task names its group, claims the page it already has open by its id, and the page it opens
+  // An agent's start with no scope claims no tab, and a tab that was open before the start is never
+  // taken by a rule: the task names its group, the page that is already open is refused by its id, and the page it opens
   // in the group afterwards joins by the group rule.
   const guide = await open('/guide');
   const groupId = await group([guide.tab.id]);
@@ -63,7 +64,8 @@ try {
   const id = start.result?.sessionId;
   check('start records the task group', start.ok && start.result.scope.mode === 'group', JSON.stringify(start.result || start.error));
   const claim = await agent('cmd=tabs.add&agent=aside&tabIds=' + guide.tab.id, groupId);
-  check('the page that was already open joins only when claimed by its id', claim.ok && claim.result.tabs?.[0]?.outcome === 'added' && claim.result.tabs[0].preexisting === true, JSON.stringify(claim.result || claim.error));
+  check('the page that was already open is refused by its id', claim.ok && claim.result.tabs?.[0]?.outcome === 'not_yours', JSON.stringify(claim.result || claim.error));
+  await holdTabs(worker, null, guide.tab.id);
   await sleep(800);
   await read(guide);
   const mark = await agent('cmd=mark&agent=aside&label=' + encodeURIComponent('agent: reading the install guide'), groupId);

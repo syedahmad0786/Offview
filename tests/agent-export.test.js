@@ -1,4 +1,4 @@
-// regression findings 1, 2 and 5: the redacted agent export is a closed projection (no planted string survives anywhere
+// The redacted agent export is a closed projection (no planted string survives anywhere
 // in the serialised file, the typed-echo key and tags never leave), and agents cannot loosen privacy settings.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -98,7 +98,7 @@ function plantedDump() {
 
 const leaks = (out, P) => Object.entries(P).filter(([k]) => out.includes(k)).map(([k, w]) => w);
 
-test('export projection: no planted string survives anywhere in the serialised file (finding 1)', () => {
+test('export projection: no planted string survives anywhere in the serialised file', () => {
   const { dump, P } = plantedDump();
   const out = JSON.stringify(projectDump(dump, { R: null, salt: 'fixed' }));
   assert.deepEqual(leaks(out, P), []);
@@ -152,7 +152,7 @@ test('export projection: class names hash consistently within a file and differe
   assert.ok(JSON.stringify(a.chunks[0].events[1]).includes('.' + cls(a) + '::before{color:red}'), 'stylesheet and element share the hash');
 });
 
-test('router export: the typed-echo key and tags, blur terms and site lists never leave (findings 1 and 2)', async () => {
+test('router export: the typed-echo key and tags, blur terms and site lists never leave', async () => {
   const { deps, db } = fakeDeps();
   const { dump, P } = plantedDump();
   deps.loadSession = async () => dump;
@@ -173,7 +173,7 @@ test('router export: the typed-echo key and tags, blur terms and site lists neve
   for (const k of Object.keys(P).filter((k) => /typed|blur term|exclusion|private site/.test(P[k]))) assert.ok(!JSON.stringify(raw.result).includes(k), 'raw export leaked ' + P[k]);
 });
 
-test('router text output: typed-echo tags and private sites hide text as Studio does (finding 2)', async () => {
+test('router text output: typed-echo tags and private sites hide text as Studio does', async () => {
   const { deps, db } = fakeDeps();
   const D = globalThis.ABX.detect;
   const key = D.newTypedKey();
@@ -196,7 +196,20 @@ test('router text output: typed-echo tags and private sites hide text as Studio 
   assert.equal(res.result.tabs[0].title, '');
 });
 
-test('settings.set: agents can tighten but not loosen without the person\'s switch (finding 5)', async () => {
+test('settings.set: an agent cannot choose blur off for the person, which would uncover recordings from 1.0.0', async () => {
+  const { deps, db } = fakeDeps(), off = { enabled: false, names: true, amounts: false, terms: [] };
+  const set = () => createRouter(deps).handle(req('settings.set', { blur: { enabled: false } }));
+  db.settings = { ...db.settings, blur: { ...off } }; // a profile where nobody chose blur: off is only the start
+  const refused = await set();
+  assert.deepEqual([refused.ok, refused.error?.code, db.settings.blur.chosen], [false, 'forbidden', undefined]);
+  db.agent.allowLoosen = true;
+  assert.equal((await set()).ok, true);
+  assert.deepEqual([db.settings.blur.enabled, db.settings.blur.chosen], [false, true]);
+  db.agent.allowLoosen = false;
+  assert.equal((await set()).ok, true, 'the person had chosen off: nothing changes');
+});
+
+test('settings.set: agents can tighten but not loosen without the person\'s switch', async () => {
   const { deps, db } = fakeDeps();
   db.settings.exclusions = ['bank.com'];
   db.settings.strictPrivacy = true;
@@ -224,4 +237,6 @@ test('settings.set: agents can tighten but not loosen without the person\'s swit
   assert.deepEqual(db.settings.exclusions, []);
   assert.deepEqual(loosened({ blur: { terms: ['Acme'] } }, { blur: { terms: ['acme '] } }), []);
   assert.deepEqual(loosened({ blur: { terms: ['Acme'] } }, { blur: { terms: [] } }), ['blur.terms']);
+  assert.deepEqual(loosened({ studioAmounts: true, blur: { amounts: false } }, { studioAmounts: false, blur: { amounts: false } }), ['blur.amounts'], 'Prices and amounts on by default is the switch agents must not turn off');
+  assert.deepEqual(loosened({ studioAmounts: false, blur: { amounts: false } }, { studioAmounts: true, blur: { amounts: true } }), []);
 });

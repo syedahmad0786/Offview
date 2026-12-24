@@ -3,7 +3,7 @@ import { chromium } from 'playwright';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { root, startExport, exportWindow, ffprobe, lumaScan, memSampler } from './export-lib.mjs';
+import { root, startExport, exportWindow, frontAfterInstall, ffprobe, lumaScan, memSampler } from './export-lib.mjs';
 import { HOUR, START, makeLongFixture } from '../../perf/long-fixture.mjs';
 
 const ext = process.env.ABX_EXT || path.join(root, 'extension');
@@ -22,6 +22,7 @@ try {
   const origin = new URL('/', sw.url()).href;
   let p = await ctx.newPage();
   await p.goto(origin + 'settings.html');
+  await frontAfterInstall(p);
   const tabs = walkthrough ? 8 : 3;
   const fixture = makeLongFixture({ tabs });
   const actions = walkthrough ? Array.from({ length: 480 }, (_, n) => [1 + Math.floor(n / 3) % tabs, n * 60000 + 300])
@@ -44,12 +45,18 @@ try {
   }, id);
   const viewerUrl = origin + 'viewer.html?session=' + encodeURIComponent(id);
   await p.goto(viewerUrl);
-  await p.waitForFunction(() => window.__abx?.stage);
+  await p.waitForFunction(() => window.__abx?.stage && !document.body.classList.contains('loading-tabs'));
+  await p.evaluate(() => { window.__abxExportInStudio = true; });
   assert.equal(await p.evaluate(() => !!window.__abx.replay), true);
   const memory = memSampler(profile);
   if (walkthrough) { memory.take(); sampler = setInterval(memory.take, 5000); }
-  const options = { kind: 'video', format: '16x9', skip: true };
+  const options = { kind: 'video', format: '16x9', skip: true, windowMs: 120000 };
+  p.setDefaultTimeout(120000); // Studio reads all eight hours before the Export pane opens, and again before the export window
   const start = await startExport(p, options);
+  // Studio reads all eight hours first: it says so at once, and a second Export does nothing meanwhile
+  await p.waitForFunction(() => /Preparing the video/.test(document.querySelector('.xbar-status')?.textContent), null, { timeout: 5000 });
+  await p.evaluate(() => document.querySelector('#export').click());
+  assert.deepEqual(await p.evaluate(() => [document.querySelectorAll('.xbar').length, document.querySelectorAll('#insExport[data-open]').length]), [1, 0]);
   let pop = await exportWindow(p);
   await pop.waitForFunction(() => window.__abxExportDiag?.verified, null, { timeout: 30000 });
   if (!walkthrough) assert.equal(await p.evaluate(() => typeof window.__abx.exportHost?.recordingRevision), 'string');
@@ -60,7 +67,8 @@ try {
     ctx = await launch();
     p = await ctx.newPage();
     await p.goto(viewerUrl);
-    await p.waitForFunction(() => window.__abx?.stage);
+    await p.waitForFunction(() => window.__abx?.stage && !document.body.classList.contains('loading-tabs'));
+    await p.evaluate(() => { window.__abxExportInStudio = true; });
     await startExport(p, options);
     pop = await exportWindow(p);
     await pop.waitForFunction(() => window.__abxExportDiag?.resumedFrames > 0, null, { timeout: 30000 });

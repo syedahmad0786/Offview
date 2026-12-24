@@ -21,7 +21,7 @@ export function skillTaskFixture() {
       meta.data.href = url;
       snapshot.timestamp = t0 + 1;
       if (title === 'Sky search') {
-        const heading = { id: 5, type: 2, tagName: 'h1', attributes: {}, childNodes: [{ id: 6, type: 3, textContent: title }] };
+        const heading = { id: 16, type: 2, tagName: 'h1', attributes: {}, childNodes: [{ id: 17, type: 3, textContent: title }] };
         snapshot.data.node.childNodes[1].childNodes[1].childNodes = [heading];
       }
       dump.chunks.push({ sessionId: id, tabId, pageId: 'doc-' + ms, t0, t1: t0 + 1, events: [meta, snapshot] });

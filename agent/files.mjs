@@ -40,7 +40,7 @@ export function preparePrivateFile(out, { dir = agentDir(), mcp = false } = {}) 
   if (folder) {
     const roots = path.isAbsolute(out) ? [folder, cwd] : [folder];
     hint = 'Use a relative path under ' + folder + ', or an absolute path under ' + folder + ' or ' + cwd + '.';
-    if (!roots.some((root) => inside(root, target) && inside(realLocation(root), parent))) {
+    if (!roots.some((root) => inside(realLocation(root), realLocation(target)) && inside(realLocation(root), parent))) {
       throw badPath('Export is outside the allowed folders', hint);
     }
   }

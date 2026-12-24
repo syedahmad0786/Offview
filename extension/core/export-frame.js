@@ -1,4 +1,4 @@
-// The export frame (regression, plan slice B): one geometry for the video composition and for Studio's preview of it,
+// The export frame: one geometry for the video composition and for Studio's preview of it,
 // so what Studio shows is what exports. Sizes are in composition pixels (FRAME_FORMATS); Studio scales the
 // result to its stage. FRAME_FORMATS repeats the W, H and unit of viewer-export.js's FORMATS (a test keeps
 // them equal).
@@ -11,7 +11,11 @@ export const FRAME_FORMATS = {
 // size, fitted; 9:16 fills the column), the captions bar along the bottom, and the conversation panel when there
 // is one (room: ChatRail.room, a column on the right in 16:9 or a band under the page in 9:16).
 export function exportFrameLayout(W, H, { plain = false, vertical = false, captions = false, unit = 1, src = { w: 16, h: 9 }, room = null } = {}) {
-  if (plain) return { frame: { x: 0, y: 0, w: W, h: H }, headTop: 0 };
+  if (plain) {
+    // a page that misses the shape of the video by a pixel or two loses those pixels instead of getting a dark edge
+    const k = Math.max(W / src.w, H / src.h), w = src.w * k, h = src.h * k;
+    return { frame: { x: 0, y: 0, ...(w - W <= 2 && h - H <= 2 ? { w, h } : { w: W, h: H }) }, headTop: 0 };
+  }
   const pad = 48 * (W / (vertical ? 1080 : 1920));
   const capH = captions ? (vertical ? 0.15 * H : 0.11 * H) : 0;
   const capFont = vertical ? 0.034 * W * 1.18 : 0.0165 * W;

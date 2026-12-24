@@ -452,7 +452,10 @@ export function compileEdit(input, timeline, { maxOutputMs = EDIT_LIMITS.maxOutp
   const tl = readTimeline(timeline);
   const recorded = edit.cards?.task;
   const transcript = recorded && timeline.chatInVideo !== false ? asideTranscript(tl.chat) : [];
-  if (recorded) edit.segments = recordedOrder(timeline, transcript);
+  if (recorded) {
+    edit.segments = recordedOrder(timeline, transcript);
+    if (edit.segments.note) warnings.push(edit.segments.note);
+  }
   const taskCards = recorded && hasRecordedTask(transcript) && edit.segments.some(s => s.card);
   const dur = tl.durationMs;
   const exists = new Set(tl.lanes.map((l) => l.lane));

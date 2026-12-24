@@ -1,4 +1,4 @@
-// The director end to end in Chromium (regression, docs/DIRECTOR.md): a task that worked in several tabs at once ends
+// The director end to end in Chromium (docs/DIRECTOR.md): a task that worked in several tabs at once ends
 // with one finished walkthrough, made from inside the task with no person editing.
 //   with the bridge:    storyboard, direct (the golden cut, the video, the clip list with a reason per clip, the guide),
 //                       a direction that changes the cut, the full cut, and the same over MCP
@@ -6,10 +6,10 @@
 //                       information in an ok result
 //   in Studio:          the person's side of the same cut, in the Edits dialog (ONLY=studio runs this part alone)
 //   the conversation:   the panel beside the page clips, a long request that ends at a sentence, a plan posted
-//                       twice kept once (regression; ONLY=chat runs this part alone)
+//                       twice kept once (ONLY=chat runs this part alone)
 //   one walkthrough:    on a real recording, stop with export walkthrough, an agent's video with cut walkthrough and
 //                       Studio's Length Walkthrough give the same clips, in the same order, for the same number of
-//                       frames (regression; in the live part, ONLY=live runs it alone)
+//                       frames (in the live part, ONLY=live runs it alone)
 // Run alone: node tests/e2e/director.mjs
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -25,6 +25,7 @@ import { chromium } from 'playwright';
 import { poll } from './agent-video-browser.mjs';
 import { ffprobe as probeFile, finishExport } from './export-lib.mjs';
 import { mediaBrowser, storyFixture, pageUrl } from './agent-media-lib.mjs';
+import { holdTabs } from './held-tabs.mjs';
 
 if (process.platform === 'win32') {
   console.log('Skipped: this suite uses a disposable native host profile without Windows registry changes.');
@@ -46,8 +47,10 @@ function share(file, color, at, tolerance = 28) {
   for (let i = 0; i < buf.length; i += 3) if (Math.abs(buf[i] - color[0]) <= tolerance && Math.abs(buf[i + 1] - color[1]) <= tolerance && Math.abs(buf[i + 2] - color[2]) <= tolerance) n++;
   return n / (w * h);
 }
-// the same in one part of the 1280x720 frame: [x, y, w, h]
-function shareIn(file, color, at, [x, y, w, h], tolerance = 10) {
+// the same in one part of the frame: [x, y, w, h] in the painter's 1280x720 layout, which a video draws at 1920x1080
+function shareIn(file, color, at, box, tolerance = 10) {
+  const k = probe(file).width / 1280;
+  const [x, y, w, h] = box.map((v) => Math.round(v * k));
   const buf = execFileSync('ffmpeg', ['-v', 'error', '-ss', (at / 1000).toFixed(3), '-i', file, '-frames:v', '1', '-vf', `crop=${w}:${h}:${x}:${y}`, '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], { maxBuffer: 16 << 20 });
   let n = 0;
   for (let i = 0; i < buf.length; i += 3) if (Math.abs(buf[i] - color[0]) <= tolerance && Math.abs(buf[i + 1] - color[1]) <= tolerance && Math.abs(buf[i + 2] - color[2]) <= tolerance) n++;
@@ -138,7 +141,7 @@ async function withBridge() {
       assert.equal(statSync(f.path).size, f.bytes);
     }
     const p = probe(d.video.path);
-    assert.deepEqual([p.codec_name, p.width, p.height, Number(p.nb_read_frames)], ['h264', 1280, 720, d.output.frames]);
+    assert.deepEqual([p.codec_name, p.width, p.height, Number(p.nb_read_frames)], ['h264', 1920, 1080, d.output.frames]);
     assert.equal(d.video.durationMs, d.output.durationMs);
     assert.ok(d.output.durationMs < 30000, 'the walkthrough is shorter than the recording though it shows two tabs that overlapped');
     showsTheCut(d.video.path, d.output);
@@ -149,7 +152,7 @@ async function withBridge() {
     assert.deepEqual(side.clips.map((c) => c.site), GOLDEN.clips.map((c) => c[0]));
     const guide = readFileSync(d.sop.path, 'utf8');
     assert.ok(guide.includes('shop.example') && guide.includes('supplier.example'), 'the guide covers both working tabs');
-    ok('direct: one call gives the golden cut, a 1280x720 H.264 video that shows it, the clip list with a reason per clip, and the guide');
+    ok('direct: one call gives the golden cut, a 1920x1080 H.264 video that shows it, the clip list with a reason per clip, and the guide');
 
     // ---------- the automatic camera ----------
     // The shop's clicks are low on the right: on a click the view is there and the header at the top is out of it.
@@ -292,8 +295,9 @@ async function withoutBridge({ offscreen }) {
     await new Promise((r) => setTimeout(r, 400));
     await b.settings.evaluate(() => document.getElementById('agent-export').click());
     const ended = await poll(() => second.evaluate(() => ['ok', 'error'].includes(document.body.dataset.state) && { state: document.body.dataset.state, title: document.title, line: document.getElementById('result-status').textContent, res: window.offviewResult }), 'the cancelled render on the agent page', 60000);
-    assert.deepEqual([ended.state, ended.title, ended.res.result.status, ended.res.result.video], ['error', 'Offview agent: error cancelled · media.direct', 'cancelled', undefined], JSON.stringify(ended).slice(0, 500));
-    assert.match(ended.line, /^The render cancelled: The person turned "Agents can export" off\./);
+    assert.deepEqual([ended.state, ended.title, ended.res.result.status, ended.res.result.video], ['error', 'Offview agent: error cancelled · media.direct · Recording warning', 'cancelled', undefined], JSON.stringify(ended).slice(0, 500));
+    assert.ok(ended.res.result.recordingAlert && ended.line.startsWith('Recording warning: ' + ended.res.result.recordingAlert + '\n'), ended.line);
+    assert.match(ended.line, /^The render cancelled: The person turned "Agents can export" off\./m);
     assert.equal(b.ctx.downloadStarts.length, 1, 'no second download');
     ok(`agent page (${offscreen ? 'offscreen document' : 'inactive tab'}): a render that is cancelled ends as an error in the tab title and the page state, with its reason`);
   } finally { await b.close(); await rm(b.dir, { recursive: true, force: true }).catch(() => {}); }
@@ -329,7 +333,8 @@ async function live() {
     await supplier.goto(base + '/supplier');
     const ids = await settings.evaluate(async (b) => (await chrome.tabs.query({})).filter((t) => t.url.startsWith(b)).map((t) => t.id), base);
     assert.equal(ids.length, 2);
-    await good('start', { scope: 'tabs', tabIds: ids });
+    await good('start');
+    await holdTabs(worker, 'task-live', ids);
     await good('note', { title: 'Task', text: 'Approve the order and confirm the quote' });
     // the conversation, as the task posts it while it runs: the plan a second time is not kept
     await good('say', { role: 'person', kind: 'instruction', text: ASKED });
@@ -379,7 +384,8 @@ async function live() {
     // exports off: the stop still stops, and says why there is no walkthrough
     // (a Strict privacy recording: its stored text is masked, so two different messages look the same in storage;
     // only the plan sent again is left out, the different message is kept)
-    const strict = await good('start', { scope: 'tabs', tabIds: ids, strict: true });
+    const strict = await good('start', { strict: true });
+    await holdTabs(worker, 'task-live', ids);
     const masked = await good('say', { kind: 'plan', text: 'Send the quote to alice.archer@example.com first' });
     const other = await good('say', { kind: 'action', text: 'Send the quote to carol.barker@example.com first' });
     const repeat = await good('say', { text: 'Send the quote to alice.archer@example.com first' });
@@ -406,15 +412,27 @@ async function live() {
   }
 }
 
-// One walkthrough (regression, from the live Aside run on 1f21a12, where stop gave 28.3 s and the other two 35.9 s of
+// One walkthrough (from a live Aside run, where stop gave 28.3 s and the other two 35.9 s of
 // the same recording): the recording live() just stopped, through the other two surfaces. stop's walkthrough (w,
 // job) is the director's cut; an agent's video with cut walkthrough and Studio's Length Walkthrough play that cut.
 const CONTACT = 'dana.finch@example.com';
 async function oneWalkthrough({ browser, worker, good, id, w, job }) {
   const fps = 15;
   const clips = w.output.clips, cards = w.output.cards;
-  const fast = clips.filter((c) => c.speed > 1);
-  assert.ok(fast.length === 1 && fast[0].srcToMs - fast[0].srcFromMs > 4000 && fast[0].outToMs - fast[0].outFromMs <= 2100, 'the wait while the shop page fills in plays fast, in two seconds: ' + JSON.stringify(clips));
+  // The wait plays from the end of the click's own clip past the page's last change, and the still time after it is cut.
+  const library = await browser.newPage();
+  await library.goto(new URL('/library.html', worker.url()).href);
+  const filled = await library.evaluate(async (id) => {
+    const { openDB, loadSession } = await import('./db.js');
+    const { session, chunks } = await loadSession(await openDB(), id);
+    const last = chunks.flatMap((c) => c.events).find((e) => e.type === 3 && e.data.source === 0 && JSON.stringify(e.data).includes('part 16 of 16'));
+    return last ? last.timestamp - session.startedAt : null;
+  }, id);
+  await library.close();
+  assert.ok(filled > 0, 'the page finished filling in the recording');
+  const fast = clips.filter((c) => c.speed > 1), clicked = clips[clips.indexOf(fast[0]) - 1];
+  assert.ok(fast.length === 1 && clicked?.lane === fast[0].lane && clicked.srcToMs === fast[0].srcFromMs && fast[0].srcToMs >= filled && fast[0].srcToMs <= filled + 1500 &&
+    fast[0].outToMs - fast[0].outFromMs <= 2100, 'the wait while the shop page fills in plays fast to its last change, in two seconds: ' + JSON.stringify({ filled, clips }));
   const chapter = cards.find((c) => c.title === 'Supplier');
   assert.ok(chapter && !chapter.text.includes(CONTACT) && /^Ask .+ for the quote$/.test(chapter.text), 'the stop draws the note redacted: ' + JSON.stringify(cards));
 
@@ -441,6 +459,7 @@ async function oneWalkthrough({ browser, worker, good, id, w, job }) {
   const studio = await browser.newPage();
   await studio.goto(new URL('/viewer.html?session=' + id, worker.url()).href);
   await studio.waitForFunction(() => window.__abx && window.__abx.model && window.__abx.stage, null, { timeout: 60000 });
+  await studio.evaluate(() => { window.__abxExportInStudio = true; });
   // the plan Studio plays, from the cut the worker hands it
   const planned = await studio.evaluate(async ([id, fps]) => {
     const { planFromStory, planOutline } = await import('./core/walkthrough-plan.js');
@@ -484,7 +503,7 @@ async function oneWalkthrough({ browser, worker, good, id, w, job }) {
     await studio.click('[data-kind="video"]');
     await studio.click('[data-fps="' + fps + '"]');
     await studio.click('[data-length="walkthrough"]');
-    if (unblurred) await studio.evaluate(() => { const i = document.getElementById('xdUnblur'); i.checked = true; i.dispatchEvent(new Event('change')); });
+    await studio.evaluate((on) => { const i = document.getElementById('xdBlur'); i.checked = on; i.dispatchEvent(new Event('change')); }, !unblurred);
     await studio.evaluate(() => { window.__abxLastExport = null; });
     studio.__abxDownload = null;
     studio.once('download', (d) => { studio.__abxDownload = d; });
@@ -514,7 +533,7 @@ async function oneWalkthrough({ browser, worker, good, id, w, job }) {
   ok('one walkthrough: stop with export walkthrough, an agent\'s video with cut walkthrough and Studio\'s Length Walkthrough give the same clips and cards in the same order for the same ' + job.video.frames + ' frames; the wait while a page fills in plays fast in each; a Studio export with blur off draws the person\'s own words in the same card for the same frames');
 }
 
-// The conversation in the walkthrough (regression, from the first live Aside run): the task posts the person's request
+// The conversation in the walkthrough (from the first live Aside run): the task posts the person's request
 // and its plan with say; the default walkthrough draws them in a panel beside every page clip, the request card ends
 // where a sentence ends, and the plan sent a second time as a reply is kept once.
 const ASKED = 'Order the parts for the March repair and get a quote from the supplier before anything is paid. '
@@ -684,7 +703,7 @@ async function inStudio() {
     const out = await studio.evaluate((id) => chrome.runtime.sendMessage({ cmd: 'agent.media', op: 'describe', id, version: 2 }), ID);
     assert.deepEqual(out.clips.map((c) => [c.site, c.srcFromMs, c.srcToMs]), [['shop.example', 300, 5500], ['shop.example', 7300, 12500], ['shop.example', 8300, 19000]]);
     const v = probe(item.file);
-    assert.deepEqual([v.codec_name, v.width, v.height], ['h264', 1280, 720]);
+    assert.deepEqual([v.codec_name, v.width, v.height], ['h264', 1920, 1080]);
     assert.ok(Math.abs(Number(v.nb_read_frames) - Math.round(out.durationMs * 15 / 1000)) <= 2, v.nb_read_frames + ' frames for ' + out.durationMs + ' ms');
     showsTheCut(item.file, out);
     await keep(item.file, 'walkthrough-studio-edit.mp4');
@@ -699,7 +718,8 @@ async function inStudio() {
     await click('#edits');
     await wait(() => !!document.querySelector('.ve-row[data-version="3"] [data-act="show"]'), 'the agent\'s version in the list');
     await click('.ve-row[data-version="3"] [data-act="show"]');
-    await clipsAre(3, 'the agent\'s cut');
+    // the cut shown before has three clips as well: this one's own row has to hold them
+    await wait(() => document.querySelectorAll('.ve-row[data-version="3"] #editsDetail:not([aria-busy]) .ve-clip').length === 3, 'the agent\'s cut');
     assert.match((await text('.ve-row[data-version="3"] .ve-main small'))[0], /saved by someone|saved by media-e2e|saved by an agent/);
     assert.deepEqual(await text('#editsDetail .ve-out b'), ['Tab 3 · supplier.example · Clicked Price list', 'Tab 4 · docs.example', 'Tab 2 · down.example']);
     assert.equal(await studio.evaluate(() => document.querySelectorAll('#editsDetail .ve-out [data-act]').length), 0, 'a sequence does not say where a part would go back');

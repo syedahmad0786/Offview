@@ -44,7 +44,7 @@ test('minimum scene is about 3 s of viewed time (session time scales with speed,
   assert.equal(minShotMs(8), 12000);
 });
 
-// F7 (Aside round 1): the human hovers and scrolls the focused tab while an agent acts in a background tab.
+// The human hovers and scrolls the focused tab while an agent acts in a background tab.
 function focusVsAgent() {
   const act = [];
   const tabs = [{ tabId: 1, name: 'YouTube' }, { tabId: 2, name: 'Wikipedia' }];
@@ -55,7 +55,7 @@ function focusVsAgent() {
   return { tabs, act };
 }
 
-test('F7: Director shows the acting tab, not the focused one, from the first frame', () => {
+test('Director shows the acting tab, not the focused one, from the first frame', () => {
   const m = focusVsAgent();
   const dir = createDirector();
   let onAgent = 0, n = 0;
@@ -64,7 +64,7 @@ test('F7: Director shows the acting tab, not the focused one, from the first fra
   assert.ok(onAgent / n > 0.95, 'agent tab on screen ' + Math.round(100 * onAgent / n) + '%');
 });
 
-test('round 3 item 9: a tab with only background activity never wins the stage; with no steps the stage holds', () => {
+test('a tab with only background activity never wins the stage; with no steps the stage holds', () => {
   // tab 2 (an agent) works until 20 s; tab 1 (Gmail) has scrolling, inputs from the page and mouse moves all along
   const act = [];
   for (let t = 0; t <= 40000; t += 100) act.push({ ts: t, tabId: 1, w: 0.1 }, { ts: t + 50, tabId: 1, w: 0.4 });
@@ -224,7 +224,7 @@ test('camera follows the container growing after the action (an appended "Saved"
   assert.ok(contains(viewRect(at, 16 / 9), grown), 'grown card in view after the move: ' + JSON.stringify(viewRect(at, 16 / 9)));
 });
 
-test('fast playback visits every working tab: a quiet scene may end early, a busy one holds its minimum (F7/F8)', () => {
+test('fast playback visits every working tab: a quiet scene may end early, a busy one holds its minimum', () => {
   const m = buildSession(sample);
   for (const speed of [4, 8]) {
     const dir = createDirector();

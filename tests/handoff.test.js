@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import '../extension/shared/words.js';
 import '../extension/shared/detect.js';
+import { hideHome } from '../extension/core/aside-display.js';
+import { uncovered } from '../extension/core/studio-page.js';
 import { handoffModel } from '../extension/handoff/model.js';
 import { projectCss } from '../extension/agent/export.js';
 import { buildSession } from '../extension/core/session.js';
@@ -209,6 +211,51 @@ test('a trimmed page starts from its current content, without the earlier histor
   assert.equal(shorter.lanes.length, 1);
 });
 
+test('the colour scheme a page was shown in reaches the offline file, also when the start is trimmed away', () => {
+  const dump = traceFixture(), t = dump.session.startedAt;
+  const note = (at, dark) => ({ type: 5, timestamp: at, data: { tag: 'abx-scheme', payload: { dark } } });
+  const schemes = lane => lane.filter(e => e.type === 5 && e.data.tag === 'abx-scheme').map(e => [e.timestamp - t, e.data.payload]);
+  const events = dump.chunks[0].events;
+  events.splice(2, 0, note(events[1].timestamp, true)); // as the recorder writes it: after the snapshot, at its time
+  assert.deepEqual(schemes(project(dump).lanes[0]), [[events[1].timestamp - t, { dark: true }]], 'the note passes the projection, with nothing but the flag');
+  events[2].data.payload = { dark: 'yes', page: 'https://private.example/path' };
+  assert.deepEqual(schemes(project(dump).lanes[0])[0][1], { dark: false }, 'only a true flag counts, and nothing else in the note passes');
+  events[2].data.payload = { dark: true };
+  dump.session.trim = { from: t + 4700, to: t + 10300 };
+  const cut = project(dump).lanes[0];
+  assert.deepEqual(schemes(cut), [[4700, { dark: true }]], 'a trimmed lane carries the last note to its new start');
+  assert.ok(cut.findIndex(e => e.type === 5 && e.data.tag === 'abx-scheme') > cut.findIndex(e => e.type === 2), 'after the page it belongs to');
+});
+
+test('a page keeps its own word on the colour schemes it allows, and no other metadata', () => {
+  const dump = traceFixture();
+  const head = dump.chunks[0].events[1].data.node.childNodes[1].childNodes[0];
+  assert.equal(head.tagName, 'head');
+  const meta = (id, attributes) => ({ type: 2, id, tagName: 'meta', attributes, childNodes: [] });
+  head.childNodes.push(meta(9001, { name: 'color-scheme', content: 'light dark' }), meta(9002, { name: 'Color-Scheme', content: 'only DARK; url(https://private.example)' }),
+    meta(9003, { name: 'description', content: 'Private summary of the account' }), meta(9004, { name: 'color-scheme', content: 'sepia' }));
+  const lane = project(dump).lanes[0];
+  const metas = [];
+  (function walk(n) { if (n.tagName === 'meta') metas.push(n.attributes); for (const c of n.childNodes || []) walk(c); })(lane.find(e => e.type === 2).data.node);
+  assert.deepEqual(metas.filter(a => a.name), [{ name: 'color-scheme', content: 'light dark' }, { name: 'color-scheme', content: 'only' }, { name: 'color-scheme', content: 'normal' }]);
+  assert.doesNotMatch(JSON.stringify(lane), /Private summary|private\.example|sepia|description/);
+});
+
+test('a later change to a page\'s color-scheme meta passes with checked words; a change to other metadata does not', () => {
+  const dump = traceFixture();
+  const events = dump.chunks[0].events;
+  const head = events[1].data.node.childNodes[1].childNodes[0];
+  head.childNodes.push({ type: 2, id: 9001, tagName: 'meta', attributes: { name: 'color-scheme', content: 'light dark' }, childNodes: [] },
+    { type: 2, id: 9003, tagName: 'meta', attributes: { name: 'description', content: 'First summary' }, childNodes: [] });
+  const change = (at, id, attributes) => ({ type: 3, timestamp: events[1].timestamp + at, data: { source: 0, texts: [], removes: [], adds: [], attributes: [{ id, attributes }] } });
+  events.splice(2, 0, change(10, 9001, { content: 'light' }), change(20, 9003, { content: 'Second private summary' }),
+    change(30, 9001, { content: 'DARK https://private.example/x' }), change(40, 9001, { content: 'sepia' }), change(50, 9001, { content: null }));
+  const lane = project(dump).lanes[0];
+  const seen = lane.filter(e => e.type === 3 && e.data.source === 0).flatMap(e => e.data.attributes).filter(a => a.id === 9001 || a.id === 9003).map(a => [a.id, a.attributes]);
+  assert.deepEqual(seen, [[9001, { content: 'light' }], [9003, {}], [9001, { content: 'dark' }], [9001, { content: 'normal' }], [9001, { content: null }]]);
+  assert.doesNotMatch(JSON.stringify(lane), /summary|private\.example|sepia/);
+});
+
 test('a trimmed checkpoint folds in projected style changes, removals and priorities', () => {
   const dump = traceFixture(), t = dump.session.startedAt;
   dump.session.trim = { from: t + 4700, to: t + 7700 };
@@ -227,4 +274,51 @@ test('offline Trace keeps Studio problem times, not unmasked titles', () => {
   assert.deepEqual(trace.problems.map(p => [p.kind, p.ts - start]), planted);
   assert.doesNotMatch(JSON.stringify(trace.problems), /observation table/);
   assert.match(trace.problems.find(p => p.kind === 'wait').rule, /gap/);
+});
+
+test('a folder of the person is in no step title, note, tab label or title of the HTML file', () => {
+  const dump = structuredClone(traceFixture()), where = '/home/jordan-examplesson/project/report.md', step = dump.steps.find(s => s.tabId && s.kind !== 'chat');
+  dump.session.name = 'Work in ' + where;
+  for (const t of dump.tabs) t.title = 'Index of ' + where;
+  dump.steps.push({ ...step, ts: step.ts + 1, kind: 'click', label: `Clicked "${where}"`, verb: undefined, target: undefined },
+    { ...step, ts: step.ts + 2, kind: 'note', title: 'Saved to ' + where, label: 'Saved to ' + where, text: 'A copy is in ' + where });
+  const data = project(dump), said = JSON.stringify([data.title, data.tabs, data.steps, data.chat, data.trace]);
+  assert.ok(!said.includes('jordan-examplesson'), said.slice(Math.max(0, said.indexOf('jordan-examplesson') - 200)));
+  assert.ok(data.steps.some(s => s.label === 'Saved to [local file]' && s.note === 'A copy is in [local file]'));
+  assert.equal(data.title, 'Work in [local file]');
+});
+
+test('the narrow rule takes a path through a person’s own folder and nothing after it, not addresses, routes or code', () => {
+  for (const [text, shown] of [
+    ['Saved /home/alex/report.md; click Save to finish.', 'Saved [local file]; click Save to finish.'], ['It is in /home/ada/plan.md. The total is 412 EUR.', 'It is in [local file]. The total is 412 EUR.'],
+    ['Compare /home/ada/a.md and /Users/ada/b.md, then stop', 'Compare [local file] and [local file], then stop'], ['(see /Users/ada/a)', '(see [local file])'],
+    ['C:\\Users\\Ada Lovelace\\My plan\\b.txt is ready', '[local file] plan\\b.txt is ready'], ['c:/users/ada/b.txt', '[local file]'], ['"C:\\\\Users\\\\Ada\\\\b.txt"', '"[local file]"'],
+    ['\\\\srv\\Team Files\\Users\\Ada Lovelace\\e.txt', '[local file]'], ['\\\\srv\\Users\\ada\\e', '[local file]'], ['file:///home/ada/b', '[local file]'], ['file:///C:/Users/ada/b', '[local file]'],
+    ['/mnt/c/users/ada/d', '[local file]'], ['/mnt/c/Users/ada/d', '[local file]'], ['/var/home/ada/d', '[local file]'], ['cat "/home/ada/x" | head', 'cat "[local file]" | head'], ['/home/ada', '[local file]'],
+    ['Open "C:\\Users\\Ada Lovelace" and look', 'Open "[local file]" and look'], ["'\\\\srv\\Team Files\\Users\\Ada Lovelace'", "'[local file]'"], ['"C:\\\\Users\\\\Ada Lovelace"', '"[local file]"'],
+    ['Open "C:\\Users\\Ada\\x.md" and "that"', 'Open "[local file]" and "that"'], ['/Volumes/Old Mac HD/Users/ada/x', '[local file]'], ['/c/Users/ada/x', '[local file]'], ['/data/home/ada/x', '[local file]'],
+    ['See /mnt/disk and /home/ada/x', 'See /mnt/disk and [local file]'],
+  ]) assert.equal(hideHome(text), shown, text);
+  for (const text of ['GET /users/41 then verify that status is 200.', 'GET /clients/home/landing', 'GET /api/v1/Users/7, then stop', 'https://shop.example/home/sofas', 'shop.example/users/1', "import x from './a/users/b.js'", 'Clicked /pricing', 'and/or', 'src/home/index.js', 'Opened /home/', 'at 10: users/x']) assert.equal(hideHome(text), text);
+  const began = performance.now();
+  for (const part of ['/a', '/', '\\', 'c:\\a ', '\\\\a b\\', '/home', '/home/', 'C:\\Users\\', '"C:\\Users\\a ', '/mnt/a b']) hideHome(part.repeat(100000));
+  assert.ok(performance.now() - began < 2000, 'long texts stay cheap: ' + (performance.now() - began));
+});
+
+test('a password, a code or a key is hidden by the label in the element before it and over several elements, with and without blur', () => {
+  const key = 'ghp_' + 'MadeUp0123456789abcdefABCDEF01234567';
+  let id = 10;
+  const text = textContent => ({ id: id++, type: 3, textContent }), tag = (tagName, ...childNodes) => ({ id: id++, type: 2, tagName, attributes: {}, childNodes });
+  const body = () => tag('body', tag('p', tag('b', text('Password:')), text(' made-up-1')), tag('table', tag('tr', tag('td', text('Password')), tag('td', text('made-up-2'))), tag('tr', tag('td', text('Password')), tag('td', text('Strong')))),
+    tag('p', text('One-time code')), tag('p', text('482913')), tag('p', text('Code: '), ...[...'482914'].map(c => tag('b', text(c)))), tag('p', ...'4111 1111 1111 1111'.split(' ').flatMap(c => [tag('span', text(c)), text(' ')])),
+    tag('p', tag('span', text('Key ' + key.slice(0, 18))), tag('span', text(key.slice(18)))), tag('p', tag('span', text('😀Dana.Finch1@example.com')), tag('span', text('madeup'))), tag('p', text('Postal code')), tag('p', text('90210')), tag('p', text('Password settings')), tag('p', text('Version 2.1'))), read = opts => {
+    const events = [{ type: 4, timestamp: 1, data: { href: 'https://a.test/', width: 10, height: 10 } }, { type: 2, timestamp: 2, data: { node: { type: 0, id: 1, childNodes: [tag('html', body())] }, initialOffset: { left: 0, top: 0 } } }];
+    const tab = { tabId: 1, start: 0, end: 100, url: 'https://a.test/', firstUrl: 'https://a.test/', navs: [], events, life: [], failed: [], spans: [] };
+    const made = handoffModel({ start: 0, end: 100, session: {}, tabs: [tab], steps: [], chat: [] }, { opts, isPrivate: () => false, detect: globalThis.ABX.detect });
+    const out = [];
+    (function walk(n) { if (n.type === 3) out.push(n.textContent); for (const c of n.childNodes || []) walk(c); })(made.project(tab, null).find(e => e.type === 2).data.node);
+    return out.join('|').replace(/•+/g, '•');
+  };
+  // what a text hides by itself stays hidden when it is read with its neighbours
+  for (const [opts, mail] of [[uncovered({}), '😀Dana.Finch1@example.com|madeup'], [{ names: true }, '😀•|•']]) assert.equal(read(opts), 'Password:| •|Password|•|Password|Strong|One-time code|•|Code: ' + '|•'.repeat(13) + '| |Key •|•|' + mail + '|Postal code|90210|Password settings|Version 2.1');
 });

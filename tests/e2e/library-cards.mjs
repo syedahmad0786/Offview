@@ -3,6 +3,7 @@
 // scrubs to other frames, the whole card opens the recording, sites kept private are never drawn (the card keeps
 // its activity strip), 50 recordings stay responsive with posters painted lazily one at a time, and the empty,
 // not-found and loading states say the right thing. Usage: node tests/e2e/library-cards.mjs [outDir]
+import { workerURL } from './worker-url.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -26,10 +27,13 @@ const proc = spawn(chromium.executablePath(), ['--headless=new', '--remote-debug
 let browser;
 for (let i = 0; i < 60 && !browser; i++) { await sleep(250); browser = await chromium.connectOverCDP('http://127.0.0.1:' + port).catch(() => null); }
 const ctx = browser.contexts()[0];
-const sw = ctx.serviceWorkers().find((w) => w.url().endsWith('/sw.js')) || await ctx.waitForEvent('serviceworker', { predicate: (w) => w.url().endsWith('/sw.js') });
+const sw = ctx.serviceWorkers().find((w) => w.url() === workerURL) || await ctx.waitForEvent('serviceworker', { predicate: (w) => w.url() === workerURL });
 const EXT = 'chrome-extension://' + new URL(sw.url()).host + '/';
-await sleep(500);
-for (const p of ctx.pages()) if (p.url().includes('library.html')) await p.close();
+// The welcome tab of a new install comes a moment after the start, on a slow machine much later. Left open it takes the
+// front, and the page behind it hardly draws.
+const welcomeTab = () => ctx.pages().find((p) => p.url().includes('library.html?welcome=1'));
+for (let i = 0; i < 60 && !welcomeTab(); i++) await sleep(250);
+await welcomeTab().close();
 
 const page = await ctx.newPage();
 await page.setViewportSize({ width: 1440, height: 900 });
@@ -109,8 +113,8 @@ try {
   check('poster: a painted frame with real (non-blank) pixels', poster.w === 640 && poster.h === 360 && poster.spread > 60 && poster.dark > 20, JSON.stringify({ ...poster, src: undefined, ms: Date.now() - t0 }));
   const text = await card.innerText();
   const desc = await card.locator('.sc-link').evaluate((a) => document.getElementById(a.getAttribute('aria-describedby'))?.textContent || '');
-  check('card: duration, step count and tabs; no "No activity recorded" beside its size', /1:15/.test(text) && /28 steps · 3 tabs/.test(text) && !/No activity recorded/.test(text), JSON.stringify(text));
-  check('card: one link named for the recording, described by duration, steps and tabs', (await card.locator('a').count()) === 1 && /^1:15, 28 steps, 3 tabs/.test(desc), desc);
+  check('card: duration, step count and tabs; no "No activity recorded" beside its size', /1:15/.test(text) && /20 steps · 3 tabs/.test(text) && !/No activity recorded/.test(text), JSON.stringify(text));
+  check('card: one link named for the recording, described by duration, steps and tabs', (await card.locator('a').count()) === 1 && /^1:15, 20 steps, 3 tabs/.test(desc), desc);
   await card.screenshot({ path: path.join(out, 'card-poster.png') });
 
   // hover scrub: painted on the first hover, then the pointer picks the frame

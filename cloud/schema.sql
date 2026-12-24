@@ -1,0 +1,27 @@
+CREATE TABLE IF NOT EXISTS invites (digest TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS devices (digest TEXT PRIMARY KEY, paired INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS videos (
+  id TEXT PRIMARY KEY,
+  created INTEGER NOT NULL,
+  bytes INTEGER NOT NULL,
+  timing TEXT NOT NULL,
+  upload TEXT,
+  state TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS by_state ON videos(state, created DESC, id);
+CREATE TABLE IF NOT EXISTS renders (
+  id TEXT PRIMARY KEY,
+  created INTEGER NOT NULL,
+  updated INTEGER NOT NULL,
+  bytes INTEGER NOT NULL,
+  options TEXT NOT NULL,
+  upload TEXT,
+  state TEXT NOT NULL,
+  progress INTEGER NOT NULL DEFAULT 0,
+  video TEXT,
+  error TEXT,
+  metrics TEXT
+);
+CREATE INDEX IF NOT EXISTS renders_by_state ON renders(state, updated);
+CREATE TABLE IF NOT EXISTS cleanup (key TEXT PRIMARY KEY, since INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS install (id TEXT PRIMARY KEY, account TEXT NOT NULL, created INTEGER NOT NULL);

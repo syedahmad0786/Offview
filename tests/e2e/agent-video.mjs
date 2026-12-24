@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { workerURL } from './worker-url.mjs';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
@@ -118,7 +119,7 @@ try {
   });
   ctx = await nativeBrowser(profile, extension, dir);
   const pageUrl = (url) => `chrome-extension://${EXTENSION_ID}/${url}`;
-  await poll(async () => (await ctx.targets()).some(t => t.url === pageUrl('sw.js')), 'extension service worker');
+  await poll(async () => (await ctx.targets()).some(t => t.url === workerURL), 'extension service worker');
   const countViewers = async () => (await ctx.targets()).filter(p => p.url.includes('/viewer.html')).length;
   const fixture = path.join(dir, 'fixture.json');
   execFileSync(process.execPath, [path.join(root, 'perf/static-export-fixture.mjs'), fixture]);
@@ -241,7 +242,7 @@ try {
     assert.equal(r.id, id);
     assert.equal(r.delivery, 'viewer-requested');
     assert.equal(r.status, 'done');
-    assert.match(item.suggestedFilename, /^offview-recording-16x9\.(mp4|webm)$/i);
+    assert.match(item.suggestedFilename, /^offview-\d{4}-\d{2}-\d{2}-\d{4}-16x9\.(mp4|webm)$/i);
     const file = item.file;
     assert.equal((await stat(file)).size, r.bytes);
     const decoded = ffprobe(file);

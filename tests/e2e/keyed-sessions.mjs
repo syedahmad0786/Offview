@@ -1,4 +1,4 @@
-// Several agent tasks at once, the way Aside runs them (regression slice 2): every task's tabs sit in ONE shared tab
+// Several agent tasks at once, the way Aside runs them: every task's tabs sit in ONE shared tab
 // group, so each task passes its own session key and claims its pages through agent.html?cmd=open. Each key gets
 // its own recording; the recordings never see each other's pages, are marked, noted and stopped separately, and a
 // command under one key never reaches another key's recording.
@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { holdTabs } from './held-tabs.mjs';
 
 const ext = process.env.ABX_EXT || fileURLToPath(new URL('../../extension', import.meta.url));
 const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'abx-keyed-'));
@@ -95,7 +96,8 @@ try {
   check('task A: open with start=true starts its recording', stA.ok && stA.result.recording === true && !!stA.result.sessionId, JSON.stringify(stA));
   const idA = stA.result?.sessionId;
   // the first live failure in Aside: a second task's start answered "Already recording"
-  const startB = await agent('cmd=start&sessionKey=task-b&agent=aside&scope=tabs&tabIds=' + seed.tab.id, groupId);
+  const startB = await agent('cmd=start&sessionKey=task-b&agent=aside', groupId);
+  await holdTabs(worker, 'task-b', seed.tab.id);
   check('REGRESSION concurrent start under another key gets its own recording', startB.ok && startB.result.recording === true && !!startB.result.sessionId && startB.result.sessionId !== idA && !startB.result.joined, JSON.stringify(startB));
   const idB = startB.result?.sessionId;
   const b1 = await claim('task-b', '/b1', groupId, '&agent=aside');
@@ -103,7 +105,7 @@ try {
   const loose = await open('/unclaimed', groupId);
   const again = await agent('cmd=start&sessionKey=task-a&agent=aside', groupId);
   check('a second start under the same key returns the same recording', again.ok && again.result.sessionId === idA && again.result.reused === true, JSON.stringify(again));
-  check('no key is shown in any answer', !/task-a|task-b/.test(JSON.stringify([stA, startB, again])), JSON.stringify([stA, startB, again]));
+  check('no key is shown in any answer', !/task-[ab](?![\w-]{21})/.test(JSON.stringify([stA, startB, again])), JSON.stringify([stA, startB, again]));
 
   // Memory Saver must not put an agent's background tabs to sleep while they are recorded
   const discardable = (ids) => settings.evaluate(async (list) => Promise.all(list.map(async (id) => (await chrome.tabs.get(id)).autoDiscardable)), ids);
@@ -175,7 +177,7 @@ try {
   check('the web tab is the active tab of the focused window', await activate(front.tab.id) === front.tab.id);
   const liveBefore = await liveCount();
   const t0 = await keyedStart('tab-0', 'tab');
-  check('start with scope tab and no id is refused and creates nothing: an open tab is taken only by its id', t0.ok === false && t0.code === 'needs-tab-id' && /only by its id/.test(t0.error) && await liveCount() === liveBefore, t0);
+  check('start with scope tab and no id is refused and creates nothing: an open tab is never taken', t0.ok === false && t0.code === 'needs-tab-id' && /never takes an open tab/.test(t0.error) && await liveCount() === liveBefore, t0);
   const viaPage = await agent('cmd=start&scope=tab&sessionKey=tab-3&agent=aside');
   check('asked from the agent page it is refused too', viaPage.ok === false && await liveCount() === liveBefore, JSON.stringify(viaPage));
   const t1 = await keyedStart('tab-1', 'tab', { tabIds: [front.tab.id] });

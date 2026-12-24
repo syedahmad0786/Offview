@@ -72,6 +72,29 @@ test('stale, moved, disconnected and revoked choices cannot start', async t => {
   assert.equal(starts.length, 0);
 });
 
+test('only a current matching popup can consume the pending lane, without starting another task', async t => {
+  const { choices, starts, owner, list } = fixture(t, true);
+  let documentId = 'popup-A', received;
+  chrome.runtime.getContexts = async () => [{ documentId }];
+  const offer = await choices.offerWindow(7, () => true, async binding => { received = binding; binding.finish(true); return true; });
+  const [item] = await list();
+  assert.equal(item.number, offer.number);
+  assert.equal(item.windowOnly, true);
+  assert.equal(received, undefined);
+  const msg = { action: 'record', token: item.token, windowId: 7, proof: 'a'.repeat(32) };
+  assert.equal((await choices.popup({ ...msg, windowId: 8 }, owner)).ok, false);
+  assert.equal((await choices.popup(msg, { ...owner, tab: {} })).ok, false);
+  assert.equal((await choices.popup(msg, { ...owner, documentId: 'old' })).ok, false);
+  assert.equal((await choices.popup(msg, owner)).result.verified, true);
+  assert.equal(received.proof, msg.proof);
+  assert.equal(await received.valid(), true);
+  documentId = 'popup-B';
+  assert.equal(await received.valid(), false);
+  assert.equal((await choices.popup(msg, owner)).ok, false);
+  assert.deepEqual(await list(), []);
+  assert.deepEqual(starts, []);
+});
+
 test('a waiting controller expires without a start or fallback', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'] });
   const { request, list, decide, starts } = fixture(t);

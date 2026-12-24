@@ -1,4 +1,4 @@
-// The director (regression, docs/DIRECTOR.md): one story from the lanes of a recording. Pure: no DOM, no chrome, no
+// The director (docs/DIRECTOR.md): one story from the lanes of a recording. Pure: no DOM, no chrome, no
 // clock and no randomness, so the same timeline gives the same cut. It reads the public media timeline
 // (core/media-timeline.js) and returns an ordinary edit list (core/edit-list.js) with one reason per segment.
 //   directStory(timeline, opts)            the default cut, no model involved
@@ -8,7 +8,9 @@
 import { compileEdit, EDIT_LIMITS, shorten } from './edit-list.js';
 import { fmtTime } from './format.js';
 import { DIRECTION_MARKER } from './legacy.js';
-import { playWaits } from './waits.js';
+import { changeParts, playWaits, withoutFailed } from './waits.js';
+import { LEFT_MS, byWeight, framesMs, leftCard, leftNote, mostMs, mostThatFit } from './cut-budget.js';
+import { hideHome, listBullets, saidText } from './aside-display.js';
 import { asideTranscript, asideTurns, hasTaskChat, studioOnly, taskLabel } from './conversation.js';
 
 export const STORY = Object.freeze({
@@ -28,7 +30,7 @@ export const STORY = Object.freeze({
   whatSteps: 3, whatChars: 60, messageChars: 240, noteChars: 240,
 });
 const S = STORY;
-const QUIET = new Set(['focus', 'open', 'close', 'frozen', 'resumed', 'discarded', 'restored', 'excluded', 'gap', 'scope', 'screen', 'screen-end', 'back', 'note', 'mark', 'marker', 'loaderror', 'uncaptured', 'chat']);
+const QUIET = new Set(['focus', 'open', 'close', 'frozen', 'resumed', 'discarded', 'restored', 'excluded', 'gap', 'scope', 'screen', 'screen-end', 'back', 'note', 'mark', 'marker', 'loaderror', 'uncaptured', 'chat', 'term']);
 const WORK = new Set(['click', 'type', 'key', 'select', 'toggle']);
 // auto: the walkthrough's one rule (core/waits.js): a wait where the page changes plays fast-forward, a wait where
 // nothing changes is cut
@@ -50,9 +52,20 @@ const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const list = (v) => (Array.isArray(v) ? v.filter(isObj) : []);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 // text made to fit: never cut inside a word (edit-list.js shorten)
-const clip = shorten;
+// words for a picture: without the person's folder, then cut to length
+const clip = (text, max) => shorten(hideHome(text), max);
 const readMs = (text) => clamp(1500 + 45 * text.length, 2000, 6000);
+// a turn of an Aside task: a glance at the transcript between page clips. The conversation panel beside every page
+// clip carries the words, so the card is not held for reading (a held still picture is most of a frozen video).
+const TURN_MAX_MS = 1900;
+const turnMs = (text) => clamp(800 + 10 * text.length, 1200, TURN_MAX_MS);
+// A wait plays only where a page in the cut visibly changes: each change with PART_LEAD before and PART_TAIL after.
+// Changes closer than PART_JOIN are one part, whichever lanes they are on (core/waits.js changeParts); a wait whose parts need more than PART_BUDGET of video joins them more coarsely; a part shorter than
+// PART_MIN (a sliver before a cut) is not played. Still time is cut.
+const PART_LEAD = 500, PART_TAIL = 1000, PART_JOIN = 2500, PART_BUDGET = 12000, PART_MS = 1500, PART_MIN = 800;
 const noteMs = (length) => clamp(2500 + 25 * length, 2500, 6000);
+// the opening card: the task's name with the request under it
+const OPEN_MS = 3000;
 const secs = (ms) => Math.round(ms / 100) / 10 + ' s';
 const byStart = (a, b) => a.from - b.from || a.lane - b.lane;
 
@@ -61,7 +74,8 @@ function read(t) {
   const within = (v) => clamp(num(v), 0, durationMs);
   const span = (x) => ({ lane: num(x.lane), from: within(x.fromMs), to: within(x.toMs) });
   const lanes = list(t?.lanes).map((l) => ({ lane: num(l.lane), kind: str(l.kind) || 'page', site: str(l.site) || 'Lane ' + num(l.lane), from: within(l.fromMs), to: within(l.openToMs ?? l.toMs ?? durationMs),
-    first: within(l.firstPageMs ?? l.fromMs), viewable: l.viewable === true, flags: Array.isArray(l.flags) ? l.flags.map(String) : [], copyOf: num(l.copyOf) || null }));
+    first: within(l.firstPageMs ?? l.fromMs), viewable: l.viewable === true, flags: Array.isArray(l.flags) ? l.flags.map(String) : [], copyOf: num(l.copyOf) || null,
+    failed: list(l.failed).map((x) => ({ from: within(x.fromMs), to: within(x.toMs) })) }));
   const byLane = new Map(lanes.map((l) => [l.lane, l]));
   const steps = list(t?.steps).map((s) => ({ t: within(s.t), lane: num(s.lane), kind: str(s.kind), text: str(s.text) })).filter((s) => !QUIET.has(s.kind)).sort((a, b) => a.t - b.t);
   // a timeline from before the director has no busy spans: the steps give them
@@ -69,14 +83,14 @@ function read(t) {
     .map((s) => ({ lane: s.lane, from: Math.max(byLane.get(s.lane).first, s.t - S.leadMs), to: Math.min(byLane.get(s.lane).to, s.t + S.tailMs) }));
   busy = busy.filter((x) => x.to > x.from).sort(byStart);
   return {
-    durationMs, lanes, byLane, steps, busy, ending: t?.ending,
+    durationMs, lanes, byLane, steps, busy, ending: t?.ending, keep: Array.isArray(t?.keep) ? t.keep : [],
     notes: list(t?.notes).map((n) => ({ t: within(n.t), lane: num(n.lane) || null, title: str(n.title), text: str(n.text) })).sort((a, b) => a.t - b.t),
     marks: list(t?.marks).map((m) => ({ t: within(m.t), lane: num(m.lane) || null, text: str(m.label) })).filter((m) => m.text).sort((a, b) => a.t - b.t),
     gaps: list(t?.gaps).map(span), loads: list(t?.loads).map(span).filter((x) => x.to - x.from >= S.loadMinMs),
     // where a lane's page visibly changed (only a timeline that was scanned for it has this)
     changing: list(t?.changing).map(span),
     taskLabel: hasTaskChat(t?.conversation) ? taskLabel(t.conversation) : null,
-    chat: list(t?.chatInVideo === false ? [] : t?.conversation).map((m) => ({ t: within(m.t), role: m.role === 'person' ? 'person' : 'agent', intent: str(m.intent || m.kind), text: str(m.text),
+    chat: list(t?.chatInVideo === false ? [] : t?.conversation).map((m) => ({ t: within(m.t), role: m.role === 'person' ? 'person' : 'agent', intent: str(m.intent || m.kind), text: str(m.role === 'person' ? m.text : listBullets(m.text)),
       ...(m.task ? { task: m.task } : {}), ...(m.inferred ? { inferred: true } : {}) })).filter((m) => m.text && !studioOnly(m)).sort((a, b) => a.t - b.t),
   };
 }
@@ -140,7 +154,10 @@ function plan(tl) {
         beats.push(b);
       }
     } else if (r.role === 'read' || RESTORABLE.includes(r.reason)) {
-      const from = r.tied ? clamp(tied.get(l.lane) - S.leadMs, l.first, Math.max(l.first, l.to - S.readMs)) : l.first;
+      // a tab nobody acted on is shown where its page first changes after it was drawn (work done in the background)
+      const change = tl.changing.find((c) => c.lane === l.lane && c.from > l.first + 1000 && c.from < l.to - 500);
+      const at = r.tied ? tied.get(l.lane) : change ? change.from : null;
+      const from = at != null ? clamp(at - S.leadMs, l.first, Math.max(l.first, l.to - S.readMs)) : l.first;
       beats.push({ lane: l.lane, kind: 'read', from, to: Math.min(l.to, from + S.readMs), then: { wait: 'end', ms: 0 }, ...(r.role === 'dead' ? { dead: true } : {}) });
     }
   }
@@ -161,7 +178,8 @@ function sayItem(tl, m, title, reason = null) {
   const who = (m.role === 'person' ? 'The person' : 'The agent') + ' wrote this at ' + fmtTime(m.t) + '.';
   const to = Math.min(tl.durationMs, m.t + readMs(m.text));
   if (convo && to > m.t) return { clip: { from: m.t, to, lane: convo.lane }, why: reason || { code: 'conversation', text: who }, message: m.id };
-  return { card: { title, text: clip(m.text, EDIT_LIMITS.maxCardText), ms: readMs(m.text) }, why: reason || { code: 'conversation', text: who }, message: m.id };
+  const text = saidText(m); // a card draws plain text: an answer's **bold** would show as asterisks
+  return { card: { title, text: clip(text, EDIT_LIMITS.maxCardText), ms: readMs(text) }, why: reason || { code: 'conversation', text: who }, message: m.id };
 }
 
 // The cards, conversation moments and captions the default story adds around the beats. panel: the conversation is
@@ -174,7 +192,7 @@ function narration(tl, p, panel = true) {
   const answer = p.messages.findLast((m) => m.role === 'agent' && m.intent === 'result') || null;
   const nativeAsk = aside && !!ask?.task;
   const title = task?.text && !nativeAsk && (!aside || task.text === ask?.text) ? { text: clip(task.text, EDIT_LIMITS.maxText) } : null;
-  const turn = m => ({ t: m.t, card: { title: tl.taskLabel, asideAt: m.t, ms: readMs(m.text) },
+  const turn = m => ({ t: m.t, card: { title: tl.taskLabel, asideAt: m.t, ms: turnMs(m.text) },
     why: { code: 'conversation', text: tl.taskLabel + ' at ' + fmtTime(m.t) + '.' }, message: m.id });
   const opening = ask && !(title && ask.text === task.text) ? aside ? turn(ask) : sayItem(tl, ask, 'The request') : null;
   const turns = aside ? asideTurns(p.messages).filter(m => m !== ask).map(turn)
@@ -192,7 +210,12 @@ function narration(tl, p, panel = true) {
     ...tl.marks.map((m) => ({ t: m.t, lane: m.lane, text: m.text })),
     ...(panel || tl.taskLabel ? [] : p.messages.filter((m) => m.role === 'agent' && m !== answer).map((m) => ({ t: m.t, lane: null, text: m.text }))),
   ];
-  return { title, titleNote: title ? task.t : null, opening, between, closing: aside ? nativeAsk ? null : turns.at(-1) : closing, captions, aside };
+  // A recording with a name opens on it: the name large and the request under it on one card for three seconds, where
+  // the request alone would have been a card of words for up to six. A Task note that gives the title keeps it, and
+  // so does a request that is shown as a moment of the conversation.
+  const named = !title && tl.name && opening?.card ? { text: clip(tl.name, EDIT_LIMITS.maxText), subtitle: clip(ask.text, EDIT_LIMITS.maxText), ms: OPEN_MS } : null;
+  return { title: named || title, titleNote: title ? task.t : null, titleMessage: named ? ask.id : null, opening: named ? null : opening, between,
+    closing: aside ? nativeAsk ? null : turns.at(-1) : closing, captions, aside };
 }
 
 const sharedFrameMs = 200;
@@ -220,12 +243,34 @@ function cardsOf(between, entries, a, b) {
   return between.filter((x) => x.t > lo && x.t <= hi);
 }
 
+// The parts of a wait (w: { from, to, lane }) that play: where a lane of the cut visibly changes and no beat of that
+// lane already shows the time. The lane the wait is on goes first when two lanes change at once.
+function waitParts(tl, w, lanes, worked) {
+  const partsAt = (join) => {
+    const all = [];
+    for (const c of tl.changing) {
+      const l = tl.byLane.get(c.lane);
+      // (a lane's first page being drawn is its own beat's start, not a change to wait through)
+      if (!l || !lanes.has(c.lane) || c.to <= w.from || c.from >= w.to || c.to <= l.first + 50) continue;
+      const a = Math.max(w.from, l.first, c.from - PART_LEAD), b = Math.min(w.to, l.to, c.to + PART_TAIL);
+      if (b > a && !worked(c.lane, a, b)) all.push({ lane: c.lane, from: a, to: b });
+    }
+    return changeParts(all, { lane: w.lane, join, minMs: PART_MIN, fits: (lane, from, to) => {
+      const l = tl.byLane.get(lane);
+      return from >= l.first && to <= l.to && !worked(lane, from, to);
+    } });
+  };
+  let join = PART_JOIN, out = partsAt(join);
+  while (out.length * PART_MS > PART_BUDGET && join < w.to - w.from) out = partsAt(join *= 2);
+  return out;
+}
+
 // Turns an ordered list of entries ({ beat } | { card, why } | { clip, why }) into an edit list with one reason per
 // segment. narrate: the default story's own cards, conversation moments and captions.
 // beats: every beat of the recording (the plan's), so a wait never shows work that is not in the cut.
 function assemble(tl, entries, options = {}) {
   const { waits = 'auto', camera = 'auto', panel = true, title = null, closing = null, by = null, narrate = null,
-    beats = [], sequence = false, speed = 1, maxBreaks = EDIT_LIMITS.maxSegments } = options;
+    beats = [], sequence = false, speed = 1, maxBreaks = EDIT_LIMITS.maxSegments, left = null } = options;
   const segments = [], why = [], shots = [], captions = [...(narrate?.captions || [])];
   const push = (segment, reason, extra = {}) => { segments.push(segment); why.push(by && !reason.by ? { ...reason, by } : reason); shots.push(extra); };
   // (a card's shot says where its words came from: a conversation message, or a note by its time)
@@ -267,12 +312,17 @@ function assemble(tl, entries, options = {}) {
     let reason;
     if (b.kind === 'read') {
       reason = { code: 'read', text: 'Recording started on ' + name(l) + ' at ' + fmtTime(l.from) + '. No click, scroll or typing was recorded. It is shown once for ' + secs(b.to - b.from) + (caught ? '.' : ', after the work it overlapped.') };
+      // the pages that changed before it are played as a wait first, as before a cut to a working tab
+      const last = segments[at0 - 1], from = prev ? Math.max(prev.to, hw) : Infinity;
+      if (waits === 'auto' && caught && b.from > from && last && !last.card) {
+        held = hold(at0, { from, to: b.from, lane: prev.lane, name: Name(tl.byLane.get(prev.lane)), what: prev.then?.wait === 'load' ? 'waiting for a page' : 'with nothing happening', before: null });
+      }
     } else if (!prev) {
       reason = shown.size ? { code: 'handoff', text: Name(l) + ' is next: its work starts at ' + fmtTime(b.from) + '.' }
         : { code: 'open', text: 'The walkthrough starts where the work starts: ' + name(l) + ' at ' + fmtTime(b.from) + '.' };
     } else if (prev.lane === b.lane && b.from >= prev.to) {
       const gap = b.from - prev.to;
-      const what = prev.then?.wait === 'load' ? 'waiting for a page' : prev.then?.wait === 'gap' ? 'with no capture' : 'with nothing happening';
+      const what = prev.then?.wait === 'load' ? 'waiting for a page' : prev.then?.wait === 'gap' ? 'with no capture' : prev.then?.wait === 'work' ? 'more work, left out to be no longer than the recording' : 'with nothing happening';
       const before = Name(l) + ' keeps working at ' + fmtTime(b.from) + '. The ' + secs(gap) + ' before it (' + what + ') ';
       reason = { code: 'continue', text: before + (waits === 'cut' || waits === 'auto' ? 'are cut.' : waits === 'fast' ? 'play fast.' : 'are kept.') };
       if (continuous) {
@@ -292,7 +342,7 @@ function assemble(tl, entries, options = {}) {
           place(card);
         }
         keepUntil(b.from);
-      } else if (gap > 0 && waits === 'auto' && at0 && !segments[at0 - 1].card && !works(b.lane, prev.to, b.from, prev, b)) held = hold(at0, { from: prev.to, to: b.from, lane: b.lane, name: Name(l), what, before });
+      } else if (gap > 0 && waits === 'auto' && at0 && !segments[at0 - 1].card && !works(b.lane, prev.to, b.from, prev, b) && Math.max(prev.to, hw) < b.from) held = hold(at0, { from: Math.max(prev.to, hw), to: b.from, lane: b.lane, name: Name(l), what, before });
       else if (gap > 0 && waits !== 'cut' && waits !== 'auto' && segments.length && !segments.at(-1).card) {
         const speed = waits === 'fast' ? clamp(Math.ceil(gap / S.fastMs * 4) / 4, 1, S.fastMaxSpeed) : 1;
         const from = waits === 'fast' ? Math.max(prev.to, b.from - S.fastMs * speed) : prev.to;
@@ -312,22 +362,23 @@ function assemble(tl, entries, options = {}) {
             mark = Math.max(mark, n.beat.to);
           }
           others.delete(prev.lane);
-          push({ card: { title: 'Meanwhile', text: others.size > 1 ? 'in ' + others.size + ' other tabs' : 'in ' + l.site, ms: S.cardMs } },
+          // "in en.wikipedia.org" tells nothing when the shot before was on that site too: then it is another tab of it
+          push({ card: { title: 'Meanwhile', text: others.size > 1 ? 'in ' + others.size + ' other tabs' : l.site === pl.site ? 'in another ' + l.site + ' tab' : 'in ' + l.site, ms: S.cardMs } },
             { code: 'meanwhile-card', text: (others.size > 1 ? 'The next shots happened' : 'The next shot happened') + ' at the same time as the work before.' });
         }
         parallel = true;
       } else if (shown.has(b.lane)) reason = { code: 'return', text: 'Back to ' + name(l) + ': its next work starts at ' + fmtTime(b.from) + ', the earliest left.' };
       else if (later(i, prev.lane)) {
         const w = prev.then || { wait: 'idle', ms: 0 };
-        reason = { code: 'cutaway', text: Name(pl) + (w.wait === 'load' ? ' waits for a page' : ' has nothing happening') + ' from ' + fmtTime(prev.to) + ' to ' + fmtTime(prev.to + w.ms) + '. ' + Name(l) + ' starts working at ' + fmtTime(b.from) + '.' };
+        reason = { code: 'cutaway', text: Name(pl) + (w.wait === 'load' ? ' waits for a page' : w.wait === 'work' ? ' goes on working' : ' has nothing happening') + ' from ' + fmtTime(prev.to) + ' to ' + fmtTime(prev.to + w.ms) + '. ' + Name(l) + ' starts working at ' + fmtTime(b.from) + '.' };
       } else reason = { code: 'handoff', text: Name(pl) + ' has no work left. ' + Name(l) + ' starts at ' + fmtTime(b.from) + '.' };
       // The wait before a cut to another tab follows the same rule: time in which no tab works plays fast when the
       // page on screen changes in it, or else when the page the cut goes to does (it is still loading); a wait
       // where neither changes is cut. Only right after the clip of the work before, and only time not yet shown.
-      const last = segments[at0 - 1];
-      if (waits === 'auto' && caught && b.from > prev.to && prev.to >= hw && last && !last.card && last.lane === prev.lane && last.to === prev.to) {
-        const on = [pl, l].map((x) => ({ x, from: Math.max(prev.to, x.first), to: Math.min(b.from, x.to) })).find((w) => w.to > w.from && !works(w.x.lane, w.from, w.to, prev, b) && changes(w.x.lane, w.from, w.to));
-        if (on) held = hold(at0, { from: on.from, to: on.to, lane: on.x.lane, name: Name(on.x), what: on.x === pl && prev.then?.wait === 'load' ? 'waiting for a page' : 'with nothing happening', before: null });
+      // (the parts of it a page changes in, on the tab on screen or the tab that changes: core/story.js waitParts)
+      const last = segments[at0 - 1], from = Math.max(prev.to, hw);
+      if (waits === 'auto' && caught && b.from > from && last && !last.card) {
+        held = hold(at0, { from, to: b.from, lane: pl.lane, name: Name(pl), what: prev.then?.wait === 'load' ? 'waiting for a page' : 'with nothing happening', before: null });
       }
     }
     // another tab chosen for the time of this beat: the beat keeps its place in the story, the picture is the other tab's
@@ -335,7 +386,7 @@ function assemble(tl, entries, options = {}) {
     if (other) reason = { code: 'show', text: Name(other) + ' is shown from ' + fmtTime(b.from) + ' to ' + fmtTime(b.to) + ', in place of ' + name(l) + ', which worked then.' };
     const on = other ? other.lane : b.lane;
     if (held) held.next = segments.length;
-    let from = b.from, shot = { beat: b.id, ...(other ? { show: on } : {}) };
+    let from = b.from, shot = { ...(e.more ? {} : { beat: b.id }), ...(other ? { show: on } : {}) };
     while (breaks < maxBreaks && !other && !narrate?.aside && between.length) {
       const at = chapterBreak(tl, b, between[0], speed, continuous && prev.steps.at(-1));
       if (at == null) break;
@@ -367,21 +418,58 @@ function assemble(tl, entries, options = {}) {
   }
   for (const x of between) place(x);
   const end = closing || narrate?.closing || null;
+  if (left) place(left);
   if (end && !(narrate?.aside && end.message && shots.at(-1)?.message === end.message)) place(end);
-  // waits: 'auto'. Each wait on the lane that stays on screen: fast-forward when its page changes, else cut.
-  const played = playWaits(pending, (from, to) => changes(pending.find((w) => w.from === from && w.to === to).lane, from, to));
+  // waits: 'auto'. A wait plays the stretches in which a page in the cut changes, fast-forward; still time is cut.
+  // only lanes this cut shows (a dropped lane, or one a direction replaced, never comes back through a wait)
+  const inCut = new Set(entries.filter((e) => e.beat).map((e) => e.show ?? e.beat.lane));
+  const parts = pending.map((w) => waitParts(tl, w, inCut, (lane, a, b) => works(lane, a, b, null, null)));
+  const flat = parts.flat();
+  const played = playWaits(flat, () => true);
+  let first = flat.length;
   for (let k = pending.length - 1; k >= 0; k--) {
-    const w = pending[k], p = played[k];
-    if (!p) {
+    const w = pending[k];
+    first -= parts[k].length;
+    const shown = parts[k].map((part, i) => ({ part, p: played[first + i] })).filter((x) => x.p);
+    if (!shown.length) {
       if (w.before) why[w.next].text = w.before + 'are cut: nothing on the page changes.';
       for (const list of [segments, why, shots]) list.splice(w.at, 1);
       continue;
     }
-    const speed = Math.round((p.rate || 1) * 100) / 100, from = Math.round(p.from);
-    segments[w.at] = { from, to: w.to, lane: w.lane, ...(speed !== 1 ? { speed } : {}) };
-    why[w.at].text = w.name + ' waits ' + w.what + ' from ' + fmtTime(w.from) + ' to ' + fmtTime(w.to) + ' while its page changes' + (speed !== 1 ? ', played at ' + speed + '×' : '')
-      + (from > w.from ? ' (the last ' + secs(w.to - from) + '; the ' + secs(from - w.from) + ' before are cut).' : '.');
-    if (w.before) why[w.next].text = w.before + (speed !== 1 ? 'play fast: the page changes.' : 'are kept: the page changes.');
+    const fast = shown.some((x) => (x.p.rate || 1) > 1 + 1e-9);
+    if (w.before) why[w.next].text = w.before + (fast ? 'play fast: the page changes.' : 'are kept: the page changes.');
+    const segs = [], whys = [];
+    for (const { part, p } of shown) {
+      const speed = Math.round((p.rate || 1) * 100) / 100, from = Math.round(p.from);
+      const name = part.lane === w.lane ? w.name : Name(tl.byLane.get(part.lane));
+      segs.push({ from, to: part.to, lane: part.lane, ...(speed !== 1 ? { speed } : {}) });
+      whys.push({ ...why[w.at], ...(part.changed.length > 1 ? { changed: part.changed } : {}), text: (part.lane === w.lane ? name + ' waits ' + w.what : name + ' changes while no tab is worked on') + ' from ' + fmtTime(part.from) + ' to ' + fmtTime(part.to) +
+        (part.lane === w.lane ? ' while its page changes' : '') + (speed !== 1 ? ', played at ' + speed + '×' : '') + (from > part.from ? ' (the last ' + secs(part.to - from) + '; the ' + secs(from - part.from) + ' before are cut).' : '.') +
+        (part.changed.length > 1 ? ' Pages changed then in lanes ' + part.changed.join(', ') + '.' : '') });
+    }
+    segments.splice(w.at, 1, ...segs);
+    why.splice(w.at, 1, ...whys);
+    shots.splice(w.at, 1, ...segs.map(() => ({})));
+  }
+  // a page that failed to load stays out, unless it is all there is to show or a direction asked for this very clip
+  const loaded = segments.map((s, i) => (s.card || why[i].code === 'clip' ? [s] : withoutFailed(s, tl.byLane.get(s.lane)?.failed)));
+  if (loaded.some((p) => p.some((s) => !s.card))) {
+    for (let i = segments.length - 1; i >= 0; i--) {
+      const [first, ...rest] = loaded[i], s = segments[i], reason = why[i], shot = shots[i];
+      if (first === s) continue;
+      const left = { ...reason, text: reason.text + ' The time in which its page had failed to load is left out.' };
+      const on = rest.map(() => ({ ...(reason.by ? { by: reason.by } : {}), code: 'continue', text: Name(tl.byLane.get(s.lane)) + ' continues after the page that failed to load.' }));
+      segments.splice(i, 1, ...loaded[i]);
+      why.splice(i, 1, ...(first ? [left, ...on] : []));
+      shots.splice(i, 1, ...(first ? [shot, ...rest.map(() => ({}))] : [])); // a beat is named once, by its first clip
+    }
+  }
+  // two transcript cards of the same moment draw the same picture: one card for both
+  for (let i = segments.length - 1; i > 0; i--) {
+    const a = segments[i - 1].card, b = segments[i].card;
+    if (a?.asideAt == null || b?.asideAt !== a.asideAt) continue;
+    a.ms = TURN_MAX_MS;
+    for (const list of [segments, why, shots]) list.splice(i, 1);
   }
   const overflow = segments.length - EDIT_LIMITS.maxSegments;
   if (breaks && overflow > 0) return assemble(tl, entries, { ...options, maxBreaks: Math.max(0, breaks - overflow) });
@@ -396,7 +484,7 @@ function assemble(tl, entries, options = {}) {
   }
   const head = title || narrate?.title || null;
   const edit = { offviewEdit: 1, ...(head ? { title: head } : {}), segments, ...(items.length ? { captions: { items } } : {}), ...(camera === 'auto' ? { camera: 'auto' } : {}), ...(panel && tl.chat.length && !tl.taskLabel ? { conversation: 'panel' } : {}) };
-  return { edit, why, shots, titleNote: !title && narrate?.title ? narrate.titleNote ?? null : null };
+  return { edit, why, shots, titleNote: !title && narrate?.title ? narrate.titleNote ?? null : null, titleMessage: !title && narrate?.title ? narrate.titleMessage ?? null : null };
 }
 
 const droppedOf = (tl, p, restored = new Set()) => tl.lanes.filter((l) => p.roles.get(l.lane).role === 'dead' && !restored.has(l.lane))
@@ -404,7 +492,7 @@ const droppedOf = (tl, p, restored = new Set()) => tl.lanes.filter((l) => p.role
 
 function finalChange(tl, entry, beats) {
   const b = entry?.beat, end = tl.ending;
-  if (!end || !b || b.kind !== 'work' || entry.show || b.lane !== end.lane || b !== beats.findLast(x => !x.dead)) return null;
+  if (!end || !b || b.kind !== 'work' || entry.show || b.lane !== end.lane || b.id !== beats.findLast(x => !x.dead)?.id) return null;
   const l = tl.byLane.get(b.lane);
   if (end.t < b.from || end.t > l.to) return null;
   const change = tl.changing.findLast(c => c.lane === b.lane && c.to >= b.from && c.to <= end.t);
@@ -429,7 +517,64 @@ function finish(tl, timeline, p, built, dropped = droppedOf(tl, p)) {
     errors.push(...compiled.errors);
     warnings.push(...compiled.warnings);
   }
-  return { ok: !errors.length, errors, warnings, edit: built.edit, why: built.why, shots: built.shots, titleNote: built.titleNote ?? null, dropped, durationMs: compiled?.durationMs ?? 0, summary: compiled?.summary ?? null, beats: p.beats, lanes: p.roles, messages: p.messages };
+  if (built.note) warnings.push(built.note);
+  return { ok: !errors.length, errors, warnings, edit: built.edit, why: built.why, shots: built.shots, titleNote: built.titleNote ?? null, titleMessage: built.titleMessage ?? null, dropped, durationMs: compiled?.durationMs ?? 0, summary: compiled?.summary ?? null, beats: p.beats, lanes: p.roles, messages: p.messages };
+}
+
+// ---------- no longer than the recording ----------
+// A beat of a tab that was worked in while others were, as its shots: the first look, each action with its result (of
+// typing only what stands there after it), and the last state.
+function shotsOf(tl, e, first, last) {
+  const b = e.beat, shots = [], add = (from, to) => { from = Math.max(b.from, from); to = Math.min(b.to, to); if (to - from >= 300) shots.push({ lane: b.lane, e, from, to }); };
+  if (first) add(b.from, b.from + S.arriveMs);
+  for (const s of b.steps) if (WORK.has(s.kind)) s.kind === 'type' ? add(s.t, s.t + 1000) : add(s.t - S.leadMs, s.t + S.tailMs);
+  if (last || !shots.length) add(b.to - S.arriveMs, b.to);
+  return shots.sort((a, b) => a.from - b.from);
+}
+
+// The entries with fewer shots of parallel work when the cut they give is longer than the recording, or null when it
+// is not. lengthOf(entries): that length, Infinity when one video cannot hold so many clips. span: the recording time the entries are about.
+function fitted(tl, entries, lengthOf, span = tl.durationMs) {
+  const most = mostMs(span), whole = lengthOf(entries, true);
+  if (whole <= most) return null;
+  const inCut = new Set(entries.map((e) => e.beat?.id));
+  // the work that overlapped gives way first, and all of it only when that is not enough
+  const all = entries.filter((e) => e.beat), parallel = all.filter((e) => e.beat.parallel.some((id) => inCut.has(id)));
+  let out = null;
+  for (const many of [parallel, new Set(all.map((e) => e.beat.lane)).size > 1 ? all : []]) if (many.length && (!out || out.ms > most || out.left.length)) out = fewer(tl, entries, many, lengthOf, most);
+  return out;
+}
+function fewer(tl, entries, many, lengthOf, most) {
+  const of = (lane) => many.filter((e) => e.beat.lane === lane);
+  const shots = many.flatMap((e) => shotsOf(tl, e, e === of(e.beat.lane)[0], e === of(e.beat.lane).at(-1)));
+  const order = byWeight(shots.sort(byStart), new Set(many.filter((e) => e.beat.steps.some((s) => WORK.has(s.kind))).map((e) => e.beat.lane)), tl.keep);
+  const fixed = entries.filter((e) => !many.includes(e)), lanesOf = (list) => new Set(list.map((e) => e.beat?.lane));
+  const pick = (n) => {
+    const kept = new Map();
+    for (const s of order.slice(0, n)) kept.set(s.e, [...(kept.get(s.e) || []), s]);
+    const pieces = [...kept].flatMap(([e, list]) => {
+      const parts = [];
+      for (const s of list.sort((a, b) => a.from - b.from)) if (parts.length && s.from - parts.at(-1).to < 1000) parts.at(-1).to = Math.max(parts.at(-1).to, s.to); else parts.push({ from: s.from, to: s.to });
+      return parts.map((p, i) => ({ ...e, ...(i ? { more: true, caption: undefined } : {}), beat: { ...e.beat, from: p.from, to: p.to, steps: e.beat.steps.filter((s) => s.t >= p.from && s.t < p.to),
+        then: i < parts.length - 1 ? { wait: 'work', ms: parts[i + 1].from - p.to } : e.beat.then } }));
+    });
+    const out = [...fixed, ...pieces].sort((a, b) => (a.beat && b.beat ? byStart(a.beat, b.beat) : 0));
+    const has = lanesOf(out), left = [...lanesOf(many)].filter((l) => !has.has(l)).sort((a, b) => a - b).map((l) => tl.byLane.get(l));
+    return { entries: out, left, note: leftNote(left, n, order.length, lanesOf(entries).size) };
+  };
+  const n = mostThatFit(order.length, (k) => { const c = pick(k); return !!c.entries.length && lengthOf(c.entries) + (c.left.length ? LEFT_MS : 0) <= most; });
+  const c = pick(Math.max(1, n));
+  return { ...c, ms: lengthOf(c.entries) + (c.left.length ? LEFT_MS : 0) };
+}
+
+const spanOf = (entries) => { const beats = entries.filter((e) => e.beat).map((e) => e.beat); return Math.max(...beats.map((b) => b.to)) - Math.min(...beats.map((b) => b.from)); };
+const outputMs = ({ title, segments }) => (title ? [{ card: { ms: 2500, ...title } }, ...segments] : segments).reduce((n, s) => n + framesMs(s.card ? s.card.ms ?? 2000 : (s.to - s.from) / (s.speed || 1)), 0);
+// make(entries, extra): the cut of those entries (assemble's result). -> the cut, no longer than the recording
+function within(tl, entries, make, waits, span) {
+  const built = make(entries);
+  if (waits === 'keep') return built;
+  const less = fitted(tl, entries, (list, all) => { const { edit } = make(list); return all || edit.segments.length < EDIT_LIMITS.maxSegments ? outputMs(edit) : Infinity; }, span);
+  return less ? { ...make(less.entries, less.left.length ? { left: { card: leftCard(less.left), why: { code: 'left-out', text: less.note } } } : {}), note: less.note } : built;
 }
 
 const waitsOf = (v, fallback = 'auto') => (WAITS.includes(v) ? v : fallback);
@@ -440,8 +585,10 @@ const panelOf = (d, opts) => (d?.conversation || opts.conversation) !== 'off';
 // A recording with more work than one video holds (the edit list's limits: clips and cards, output length) still
 // gets a walkthrough: the first beats that fit, with `partial` and a warning that names the range for the rest.
 // Every beat keeps its id either way, so storyboard pages reach all of them and a direction can name any.
+// opts.name: the recording's name, for the opening card (see narration).
 export function directStory(timeline, opts = {}) {
   const tl = read(timeline), p = plan(tl);
+  tl.name = str(opts.name);
   const entries = p.beats.filter((b) => !b.dead).map((beat) => ({ beat }));
   const panel = panelOf(null, opts);
   if (panel && tl.taskLabel && tl.chat.length && !tl.lanes.some(l => l.viewable)) {
@@ -455,7 +602,8 @@ export function directStory(timeline, opts = {}) {
     const all = narration(tl, p, panel);
     return n >= entries.length ? all : { ...all, between: cardsOf(all.between, entries, 0, n - 1), closing: null };
   };
-  const cut = (n) => finish(tl, timeline, p, assemble(tl, entries.slice(0, n), { waits: waitsOf(opts.waits), camera: opts.camera === 'off' ? 'off' : 'auto', panel, narrate: narrate(n), beats: p.beats, speed: opts.speed }));
+  const cut = (n) => finish(tl, timeline, p, within(tl, entries.slice(0, n), (list, extra) => assemble(tl, list,
+    { waits: waitsOf(opts.waits), camera: opts.camera === 'off' ? 'off' : 'auto', panel, narrate: narrate(n), beats: p.beats, speed: opts.speed, ...extra }), waitsOf(opts.waits), n < entries.length ? spanOf(entries.slice(0, n)) : tl.durationMs));
   const whole = cut(entries.length);
   if (whole.ok || entries.length < 2 || !whole.errors.some((e) => /the limit is/.test(e))) return whole;
   let lo = 1, hi = entries.length - 1, best = null;
@@ -508,7 +656,7 @@ export function storyboard(timeline, opts = {}) {
         ...(story.partial ? { partial: story.partial } : {}), ...(story.errors.length ? { errors: story.errors.slice(0, 5) } : {}) },
     };
   };
-  const size = (b) => JSON.stringify(b).length;
+  const size = (b) => JSON.stringify(b).length + 60; // what is added at the end: truncated and nextFromMs
   let board = view(S.whatSteps, shown.length), truncated = false, count = shown.length;
   for (const detail of [1, 0]) {
     if (size(board) <= S.boardChars) break;
@@ -720,7 +868,10 @@ export function applyDirection(direction, timeline, opts = {}) {
   const title = d.title === undefined ? null : typeof d.title === 'string' ? { text: d.title.trim() } : { text: d.title.text.trim(), ...(d.title.subtitle?.trim() ? { subtitle: d.title.subtitle.trim() } : {}) };
   const closing = d.closing ? { card: { title: d.closing.title.trim(), ...(d.closing.text?.trim() ? { text: d.closing.text.trim() } : {}) }, why: { code: 'closing', text: 'The closing card of the direction.' } } : null;
   const changed = !!(d.sequence || d.drop?.length || d.restore?.length || d.show?.length || d.range);
-  const built = assemble(tl, entries, { waits: d.waits || waitsOf(opts.waits), camera: d.camera || (opts.camera === 'off' ? 'off' : 'auto'), panel, title, closing, by: changed ? opts.by || 'agent' : null, narrate, beats: p.beats, sequence: !!d.sequence, speed: opts.speed });
+  const waits = d.waits || waitsOf(opts.waits);
+  const make = (list, extra) => assemble(tl, list, { waits, camera: d.camera || (opts.camera === 'off' ? 'off' : 'auto'), panel, title, closing, by: changed ? opts.by || 'agent' : null, narrate, beats: p.beats, sequence: !!d.sequence, speed: opts.speed, ...extra });
+  // an order given clip by clip is kept as it is
+  const built = d.sequence ? make(entries) : within(tl, entries, make, waits, d.range ? spanOf(entries) : tl.durationMs);
   const gone = [...droppedOf(tl, p, restored),
     ...[...dropLanes].filter((n) => p.roles.get(n).role !== 'dead').map((n) => ({ lane: n, site: tl.byLane.get(n).site, reason: 'dropped', text: DEAD_TEXT.dropped, restorable: true }))].sort((a, b) => a.lane - b.lane);
   return finish(tl, timeline, p, built, gone);
@@ -750,7 +901,7 @@ export function storyTrack(story, timeline, compiled) {
     const why = it.seg != null ? story.why[it.seg] : null, shot = it.seg != null ? story.shots[it.seg] : null;
     if (it.kind === 'card') return { kind: 'card', ...out, title: it.title, ...(it.text ? { text: it.text } : {}), ...(why ? { why: { code: why.code, text: why.text } } : {}) };
     const b = shot?.beat ? byId.get(shot.beat) : null;
-    const view = { kind: 'clip', ...out, srcFromMs: it.from, srcToMs: it.to, speed: it.speed, lane: it.lane, site: tl.byLane.get(it.lane)?.site ?? null, ...(why ? { why: { code: why.code, text: why.text, ...(why.by ? { by: why.by } : {}) } } : {}) };
+    const view = { kind: 'clip', ...out, srcFromMs: it.from, srcToMs: it.to, speed: it.speed, lane: it.lane, site: tl.byLane.get(it.lane)?.site ?? null, ...(why ? { why: { code: why.code, text: why.text, ...(why.by ? { by: why.by } : {}), ...(why.changed ? { changed: why.changed } : {}) } } : {}) };
     if (!b) return view;
     shownIds.add(b.id);
     const what = b.steps.find((x) => x.text)?.text;

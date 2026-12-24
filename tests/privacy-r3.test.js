@@ -1,4 +1,4 @@
-// Round-3 privacy (REVIEW 8.9): IP addresses, labelled short phones, typed-token keyed hashes, over-blur guards
+// Privacy: IP addresses, labelled short phones, typed-token keyed hashes, over-blur guards
 // (common words, site words, URL hosts, whole tokens only), @handles and profile links.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -90,15 +90,15 @@ test('typed: what is stored is short keyed tags, never the value; tokens under 3
   const key = D.newTypedKey();
   assert.match(key, /^[A-Za-z0-9_-]{43}$/);
   const tags = D.typedHashes(key, 'Round Two Tester');
-  // 3 tokens + the whole value
-  assert.equal(tags.length, 4);
+  // 3 tokens + the whole value + the format marker ("f:2")
+  assert.equal(tags.length, 5);
   for (const t of tags) { assert.match(t, /^[A-Za-z0-9_-]{11}$/); assert.ok(!/round|two|tester/i.test(t)); }
   assert.deepEqual(D.typedHashes(key, 'ab'), []);
   assert.deepEqual(D.typedHashes(key, 'Jo Li'), []);
   assert.deepEqual(D.typedHashes(key, '   '), []);
   assert.deepEqual(D.typedHashes('', 'Round Two Tester'), []);
-  // "Jo" is not a token: only "Smithers" is
-  assert.equal(D.typedHashes(key, 'Jo Smithers').length, 1);
+  // "Jo" is not a token: only "Smithers" is (and the format marker)
+  assert.equal(D.typedHashes(key, 'Jo Smithers').length, 2);
   // two short tokens on the page never match
   expectClear('Jo Li went home', { typed: { key, h: D.typedHashes(key, 'Jo Li') } });
   // same value, same key -> same tags; another key -> different tags
@@ -171,7 +171,7 @@ test('over-blur: real names and handles are still caught', () => {
   assert.deepEqual(D.selfTermsFromEmail('jd42@example.com'), ['jd42']); // digits: shorter is fine
   assert.deepEqual(D.selfTermsFromEmail('janed@example.com'), ['janed']);
   assert.deepEqual(D.selfTermsFromEmail('jane@example.com'), []); // 4 letters
-  assert.equal(D.wordOk('Tovan', SITE), true);
+  assert.equal(D.wordOk('Ahmad', SITE), true);
   for (const w of ['job', 'black', 'recorder', 'google', 'gemini', 'Gen', 'linkedin']) assert.equal(D.wordOk(w, SITE), false, w);
 });
 
@@ -190,7 +190,7 @@ test('names: @handles are caught, at-rules and emails are not handles', () => {
 test('names: profile links on social sites give the handle', () => {
   const ok = [['https://www.linkedin.com/in/jane-doe-12345/', 'jane-doe-12345'], ['https://github.com/octocat', 'octocat'], ['https://github.com/octocat/', 'octocat'],
     ['https://www.threads.net/@zainab.malik', 'zainab.malik'], ['https://www.threads.com/@zainab', 'zainab'], ['https://x.com/TovanMirello', 'TovanMirello'],
-    ['https://twitter.com/jack', 'jack'], ['https://www.instagram.com/jane.doe/', 'jane.doe'], ['https://pk.linkedin.com/in/tovan', 'tovan']];
+    ['https://twitter.com/jack', 'jack'], ['https://www.instagram.com/jane.doe/', 'jane.doe'], ['https://pk.linkedin.com/in/ahmad', 'ahmad']];
   for (const [u, h] of ok) assert.equal(D.profileHandle(u), h, u);
   for (const u of ['https://github.com/octocat/hello-world', 'https://github.com/features', 'https://github.com/settings/profile', 'https://x.com/home',
     'https://x.com/jack/status/20', 'https://www.instagram.com/explore/', 'https://www.linkedin.com/feed/', 'https://example.com/in/jane', 'javascript:alert(1)', '', null,
@@ -215,7 +215,7 @@ test('one malformed URL never aborts profile-name learning for the rest of a pag
   assert.deepEqual([...D.siteWords(['Pebblewick/%bad', 'https://portal.example.test/%'])].sort(), ['example', 'portal', 'test']);
 });
 
-test('round-3 patterns stay linear on 1 MB pathological strings, typed matching included', () => {
+test('the patterns stay linear on 1 MB pathological strings, typed matching included', () => {
   const key = D.newTypedKey();
   const opts = { self: ['janedoe'], knownNames: ['Zainab Malik'], typed: { key, h: D.typedHashes(key, 'Round Two Tester 5550100') }, site: new Set(['google']) };
   const cases = {

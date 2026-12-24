@@ -1,8 +1,9 @@
-// Stay hidden with no Studio tab open (regression contract): a real `offview video <id>` makes the worker open Studio
+// Stay hidden with no Studio tab open: a real `offview video <id>` makes the worker open Studio
 // as an UNSELECTED tab (active:false, no focus) and render the video there in the background. The job id comes back at
 // once, video-status --wait reaches done with surface "background", the decoded frames equal the reported count, and
 // the tab and window the person is looking at never change: Studio is never selected and no window is focused.
 // Usage: node tests/e2e/agent-video-no-studio.mjs   (starts its own Xvfb + openbox, like the other agent video suites)
+import { workerURL } from './worker-url.mjs';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { cp, mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
@@ -38,7 +39,7 @@ try {
     };
   });
   ctx = await nativeBrowser(profile, extension, dir);
-  await poll(async () => (await ctx.targets()).some(t => t.url === pageUrl('sw.js')), 'extension service worker');
+  await poll(async () => (await ctx.targets()).some(t => t.url === workerURL), 'extension service worker');
   const settings = await ctx.page(pageUrl('settings.html#agent'));
   await wait(settings, () => !!document.querySelector('#agent-on'), 'agent consent toggle');
   await settings.evaluate(async dump => {
@@ -80,7 +81,7 @@ try {
   assertDone(status, id, reply.jobId, 'background');
   const item = await poll(() => ctx.downloads[0], 'video download', 60000);
   assert.equal(ctx.downloadStarts.length, starts + 1, 'exactly one download');
-  assert.match(item.suggestedFilename, /^offview-recording-16x9\.(mp4|webm)$/i);
+  assert.match(item.suggestedFilename, /^offview-\d{4}-\d{2}-\d{2}-\d{4}-16x9\.(mp4|webm)$/i);
   assert.equal((await stat(item.file)).size, status.bytes);
   const probed = ffprobe(item.file);
   assert.equal(probed.nb_frames, status.frames, 'decoded frames equal the reported frames');

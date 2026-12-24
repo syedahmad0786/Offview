@@ -1,8 +1,9 @@
 // Click budget, measured in a real Chromium with the unpacked extension. The toolbar icon is clicked
 // through CDP Extensions.triggerAction, which runs the same path as a user's click on the icon; the icon opens
 // the control panel (popup), whose buttons are clicked over the popup's own CDP target (popup-lib.mjs).
-// Round 3 model: Start = icon + Record (2) or the shortcut (0); Stop likewise; Open Studio = icon + Open Studio (2).
+// Start = icon + Record (2) or the shortcut (0); Stop likewise; Open Studio = icon + Open Studio (2).
 // Usage: node tests/e2e/clicks.mjs [outDir]
+import { workerURL } from './worker-url.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -30,7 +31,7 @@ const proc = spawn(chromium.executablePath(), ['--headless=new', `--remote-debug
 let browser;
 for (let i = 0; i < 40 && !browser; i++) { await new Promise((r) => setTimeout(r, 250)); browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch(() => null); }
 const ctx = browser.contexts()[0];
-const sw = ctx.serviceWorkers().find((w) => w.url().endsWith('/sw.js')) || await ctx.waitForEvent('serviceworker', { predicate: (w) => w.url().endsWith('/sw.js') });
+const sw = ctx.serviceWorkers().find((w) => w.url() === workerURL) || await ctx.waitForEvent('serviceworker', { predicate: (w) => w.url() === workerURL });
 const extId = new URL(sw.url()).host;
 const bc = await browser.newBrowserCDPSession();
 await bc.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: out, eventsEnabled: true });
@@ -81,6 +82,7 @@ const clip = await viewer.evaluate(() => window.__clip || '');
 row('Copy SOP', 1, 1, /^# /.test(clip), `${clip.split('\n').length} lines`);
 
 // 4. Export video: Export, then Export video (presets remembered); Chrome's share-this-tab prompt is auto-accepted here.
+await viewer.evaluate(() => { window.__abxExportInStudio = true; });
 const dl = new Promise((r) => bc.on('Browser.downloadProgress', (e) => { if (e.state === 'completed') r(e); }));
 await viewer.click('#export');
 await viewer.waitForSelector('#insExport[data-open]');

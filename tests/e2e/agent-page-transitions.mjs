@@ -15,7 +15,7 @@ fs.mkdirSync(out, { recursive: true });
 const profile = path.join(tmp, 'profile'), ext = path.resolve('extension');
 const env = { ...process.env, OFFVIEW_AGENT_DIR: path.join(tmp, 'agent'), OFFVIEW_MEDIA_DIR: path.join(tmp, 'media'), OFFVIEW_ASIDE_DB: path.join(tmp, 'bayside.sqlite') };
 const db = new DatabaseSync(env.OFFVIEW_ASIDE_DB);
-db.exec('CREATE TABLE bayside_events(session TEXT, seq INTEGER, epoch INTEGER, at INTEGER, kind TEXT, body TEXT, PRIMARY KEY(session,seq))');
+db.exec('PRAGMA journal_mode=WAL; CREATE TABLE bayside_events(session TEXT, seq INTEGER, epoch INTEGER, at INTEGER, kind TEXT, body TEXT, PRIMARY KEY(session,seq))');
 const insert = db.prepare('INSERT INTO bayside_events VALUES (?,?,0,?,?,?)');
 const sites = ['search.test', 'ranking.test', 'reference.test'];
 const colors = ['#107895', '#a02380', '#179545'];
@@ -42,12 +42,12 @@ try {
       return route.fulfill({ contentType: 'text/javascript', body: `addEventListener('load', () => setTimeout(() => document.body.className = 'ready', 220));` });
     }
     const title = ['Find a source', 'Annual ranking', 'Edition details'][i];
-    const load = i ? `<script defer src="/wait.js"></script><style>
+    const load = i ? `<style>
       .loading header { visibility:hidden }
       .shade { position:fixed; inset:0; background:#888; transition:opacity .3s }
       @scope (.ready) { header:not(.open) .shade { opacity:0 } }
     </style><header><div class="shade"></div></header><div hidden>${'<span>Item</span>'.repeat(5500)}</div>` : '';
-    return route.fulfill({ contentType: 'text/html', body: `<!doctype html><title>${title}</title>
+    return route.fulfill({ contentType: 'text/html', body: `<!doctype html><title>${title}</title>${i ? '<script src="/wait.js"></script>' : ''}
       <body class="loading" style="background:${colors[i]};color:white;font:32px sans-serif"><h1>${title}</h1>${load}</body>` });
   });
   const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
@@ -161,12 +161,12 @@ try {
   assert.equal(missing.status, 'done');
   const gaps = JSON.parse(fs.readFileSync(missing.sidecar.path, 'utf8'));
   const withheld = decode(missing.video.path);
-  assert.deepEqual(gaps.held ?? [], []);
+  // the page change stays held although a part of the next page cannot be read: only that one, with the page before it,
+  // and nothing into or out of the private site
+  assert.deepEqual(gaps.held, [side.held[0]]);
+  assert.deepEqual([...new Set(withheld.slice(Math.round(gaps.held[0].outFromMs * side.fps / 1000), Math.round(gaps.held[0].outToMs * side.fps / 1000)))], [sites[0]]);
   assert.ok(gaps.gaps.some(g => g.lane === 1 && g.fromMs === commits[1].t + 100 && g.toMs === commits[1].t + 300));
-  assert.equal(gaps.omitted.length, 1);
-  assert.equal(gaps.omitted[0].outFromMs, side.held[0].outFromMs);
-  assert.equal(gaps.omitted[0].outToMs, side.held[0].outToMs);
-  assert.deepEqual([...new Set(withheld.slice(Math.round(gaps.omitted[0].outFromMs * side.fps / 1000), Math.round(gaps.omitted[0].outToMs * side.fps / 1000)))], ['card']);
+  assert.deepEqual(gaps.omitted, []);
   assert.ok(withheld.includes(sites[1]) && !withheld.includes(sites[2]));
   console.log('Protected transitions, stills, guide, private/excluded sites and capture gap: OK');
 } finally {

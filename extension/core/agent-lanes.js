@@ -6,7 +6,7 @@ export function helperActor({ actor, task }, kind) {
   return { id: task, parentId: actor.parentId, kind, call: actor.call };
 }
 
-export const actorName = id => id > 1 ? `Helper ${id - 1}` : 'Main agent';
+export const actorName = id => id > 1 ? `Subagent ${id - 1}` : 'Main agent';
 export const actorId = m => m.actor?.id ?? 1;
 export const speaker = (m, prev) => m.role === 'agent' &&
   (prev?.role !== 'agent' || actorId(m) !== actorId(prev) || prev?.change || m.change) ? actorName(actorId(m)) : '';

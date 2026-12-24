@@ -1,4 +1,4 @@
-// regression in Studio, in the real extension: the default blur hides a name written right beside an email or phone in
+// The default blur hides a name written right beside an email or phone in
 // the Conversation pane, and "Hide the conversation text" (the eye button) saves chatHidden on the recording, after
 // which Studio shows who spoke and when but none of the words, anywhere on the page; pressing it again shows them.
 // Usage: node tests/e2e/conversation-hidden.mjs [outDir]  (screenshots go to outDir when given)
@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { blurOn } from './blur-on.mjs';
 
 const shots = process.argv[2] || null;
 const work = await fs.mkdtemp(path.join(os.tmpdir(), 'abx-conv-hidden-'));
@@ -44,6 +45,7 @@ try {
   const origin = new URL('/', sw.url()).href;
   const control = await ctx.newPage();
   await control.goto(origin + 'settings.html');
+  await blurOn(control);
   const id = await control.evaluate(async (d) => {
     const { importDump, openDB } = await import('/db.js');
     const db = await openDB();

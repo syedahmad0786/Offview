@@ -97,7 +97,14 @@ local task file, the first personal recording offers **Allow** or **Not now**. A
 control → Record agent tasks → Aside**. An earlier Allow for messages and tool names alone needs fresh approval
 for the expanded recording. A previous Not now stays off. Panel recording does not require enabling control by agents.
 
-While recording, Offview checks the same read-only Bayside database as the importer about every 10 seconds.
+Aside's files can hold thousands of tasks and gigabytes. The bridge reads them in a worker beside its other commands, one
+read at a time, only for the task being recorded and its helpers and only from the end backwards. A read has a limit
+(2 seconds while recording, 4 at Stop) and is stopped there; one that nobody waits for any more is not started. If Stop
+cannot read the chat in time, the result says from when on it is missing, and Offview asks again for three minutes.
+Nothing is read while nothing is recorded.
+
+While recording, Offview checks the same read-only Bayside database as the importer about every 10 seconds, for the
+linked task and the helpers it launched. It uses the account of Aside that has the task.
 New messages enter the recording's normal crash-safe journal. Stop checks the whole recording window once
 more, inclusive of both endpoints. A crash can lose the last interval before a journal write. A task orphaned
 by a browser restart keeps its saved messages but does not read more chat while waiting for a tab claim.
@@ -108,6 +115,8 @@ Without that id, Offview waits for Stop to look for a unique matching command UR
 result, since another task could still use the same key while recording.
 No unique link means no automatic chat for that task. Like the recording key, this id is a routing label,
 not proof of identity. An agent with access to the recording can read its redacted messages.
+Because the chat is linked by finding the keyed command URL in tool results, the key itself appears in those
+logs: use a fresh random key for every task ([session keys](AGENT-CONTROL.md#one-recording-per-task-session-keys)).
 
 An explicit `asideTask` also includes the opening request and introduction of the turn active at Record,
 not earlier turns. Panel and key-only matches never reach back. The lane reconstructs user and assistant
@@ -120,7 +129,12 @@ recognizable secrets in terminal text before saving. Review before sharing: patt
 every sensitive value. Multiple calls have no individual clock: they are spaced between the parent
 event and the next event, never beyond Stop. Linked helper launches use their parent message time so
 parallel helpers can start together. A checkpoint saves the first call immediately and waits
-for that next timestamp or Stop before placing the remaining calls. **Hide conversation text** still masks the lane.
+for that next timestamp or Stop before placing the remaining calls. **Hide conversation text** still masks the lane. A picture or file
+attached to a message is counted (`[1 image attached]`), not saved.
+
+What is missing is named in the Stop result, `status` and Studio's **Recording sources**: a chat that could not be read,
+helpers whose messages are not there, a helper still working at Stop, a closing reply, or the answer to a message sent before Stop, that did not come within three
+minutes. A chat the bridge could not read at Stop is asked for again for up to three minutes.
 
 For an automatic Aside walkthrough, finish the requested checks first. State the answer in the task
 as ordinary assistant text starting with `Result:`, then use a separate `Stop Offview` REPL call.
@@ -130,8 +144,10 @@ An ordinary progress message stays in chat and is not treated as a result just b
 Permission to record task chat is still required. A manual stop always takes precedence.
 
 When a linked Aside task stops its own recording, page recording ends immediately. Offview checks for the
-rest of that same agent turn for up to three minutes, stopping at the turn boundary or a new request. No
-other task, later turn or panel recording is followed. The video returned at Stop includes the messages
+rest of that same agent turn for up to three minutes, stopping at the turn boundary or a new request. A message the
+person sent while the agent worked can get a turn of its own after that one. When it was sent before Stop, that turn is
+read too, within the same three minutes: only a turn that Aside says was begun by that very message, and nothing more
+once ten seconds pass without one. No other task, later turn or panel recording is followed. The video returned at Stop includes the messages
 available then. The delayed reply is saved at its own time for Studio and new exports; the file already
 returned is not overwritten. The Record this task's **As recorded** video follows chat and browser actions
 in order, without a title, summary, automatic zoom or total fast-forward budget. Still waits are skipped;
@@ -151,8 +167,9 @@ Open the new background tab when you’re ready. It doesn’t select a tab, rais
 start recording, add a recorded tab or change where the agent works. Closing it leaves
 the recording running.
 
-Studio shows recorded messages, each captured tab’s last action and the same Trace rules
-as replay. Activity shows the newest step first. Scroll back or select a moment on the
+Studio shows recorded messages, the open tabs with their newest pictures, and the same Trace
+rules as replay. The tab at work stands large; every tab stands below it under the name of
+the agent that has it. Choose a small one to keep it large, and **Follow the work** to go back. Activity shows the newest step first. Scroll back or select a moment on the
 timeline, then use **Back to live** to follow again. **Stop** ends only this recording.
 When recording ends here or elsewhere, this tab switches to the saved replay.
 
@@ -161,8 +178,9 @@ appear after the recorder saves them. Aside uses its existing ten-second checkpo
 a one-second settling window. A group of calls may need the next message to establish
 their times. Tasks without a linked Aside ID wait for Stop. For coding tasks, Studio previews
 complete lines of the matching, permitted session log without writing them to the recording.
-The client can buffer that log. Stop still performs its own import. This is an activity view,
-not a second screen capture or a live view of the pixels.
+The client can buffer that log. Stop still performs its own import. The pictures are the ones
+the recorder keeps for the tab video ([Screen capture](SCREEN-CAPTURE.md#watch-live)); the view films nothing itself.
+A tab without a picture shows its last action and says why.
 
 ## Claude Code and Codex
 
@@ -181,10 +199,28 @@ neither a browser tab nor a vendor API.
 host environment. The browser and client must see the same files. Offview looks for a canonical call
 to start and its successful result, paired by tool-call ID. It checks the recording ID and start time,
 any explicit session key, and digests of the client session and MCP call IDs where available. It does
-not use the newest file, a quoted key, prompt history or time overlap to choose a session. No unique
-match, a stale session ID, disabled persistence, a truncated start result or an unavailable local
-bridge means no automatic chat. Browser recording still works. Archived, compressed, remote and
+not use the newest file, a quoted key, prompt history or time overlap to choose a session. The start may be part of a
+longer command: a chain, a pipe, a script of several lines, `npx` or the full path to Node.
+
+When the start's result is not in the log (it went to a file, was cut or came from a script), the session must be known
+by its own ID, taken from the environment of the start command. Offview then also needs a shell command in that log that
+was running when the recording began. A stale session ID has none, so its chat is not taken.
+
+When a helper runs the start, the recording gets the chat of the session it works for, with that helper and the ones
+launched in the same turn as lanes.
+
+No unique match, a stale session ID, disabled persistence or an unavailable local
+bridge means no automatic chat. Stop says so at once, and both sides can be posted with `say` for three minutes. Browser recording still works. Archived, compressed, remote and
 unlinked logs are not followed.
+
+**A computer that is too busy at Stop.** Stop waits five seconds for the log. When it could not be read by then, Stop
+answers as always and says that the chat is not in the recording yet. Offview goes on reading it for 15 minutes and adds
+it to the saved recording, up to the moment of Stop; the closing reply follows as usual. The
+browser is closed meanwhile and the next recording can begin; one Offview process of about 90 MB stays until the chat is in.
+`offview start --foreground` ends with its recording and leaves the reading to such a process. Where there is no log of this
+recording, Offview looks for three minutes only. A video or guide made before
+that lacks the chat: export again. If it is still missing afterwards, `offview show ID` reads the log once more, in
+Offview's own browser only and from the task that made the recording.
 
 Claude Code supplies user and assistant messages, tool uses and results. Codex supplies completed
 user messages, assistant responses, calls, structured command classifications and selected skills.
@@ -194,7 +230,10 @@ page results, system records, skill bodies, signatures and encrypted reasoning. 
 and available reasoning text or summaries can appear as reasons. Hidden reasoning stays in Studio.
 As with any terminal recording, review the output before sharing; pattern matching is not infallible.
 
-The opening request is placed at recording start. If the client waits for Stop before writing its final
+The opening request is placed at recording start. When Start comes right after a short answer to the agent's own question ("yes"
+to "May I install Offview?"), the conversation begins with the request that question belongs to, then the question, then the
+answer. That needs a sign that they belong together: the request names Offview or the recording's task, or it led to an Offview
+command. Offview never goes back behind a recording that ran before, a cleared conversation or another request. Not for Aside. If the client waits for Stop before writing its final
 reply, the bridge can append that reply for up to three minutes, stopping at a new request or turn end.
 The first video and guide cover what was already written. Re-export to include a later answer.
 **Hide conversation text** suppresses the trace and masks the messages in playback and exports.
@@ -209,6 +248,16 @@ a wait or a pasted result never establishes a link. The same checks apply at eve
   Look in `<session>/subagents/agent-<id>.jsonl`, in the same project as the main transcript. Require
   matching session, agent and sidechain markers and, if present, the matching `.meta.json` tool use ID.
   A foreground call with no persisted result yet cannot be followed.
+  In auto mode a helper ends with a `SubagentHandback` call; its `message` is that helper's closing reply.
+  A helper with a `name` can be a **teammate** (agent teams): the result says `teammate_spawned`, the
+  `.meta.json` has no tool use ID, so its `name` must match instead, and the lane is called "name: description".
+  Its instruction and every later message to it are in its own log as `<teammate-message>`; one from another
+  teammate reads "From NAME: …". Its `SendMessage` to `team-lead` is its report, to others "To NAME: …". The
+  program's own notices (idle, shut down) are left out. In the main log such a message is no request of the
+  person. A helper of an earlier task stays out until a `SendMessage` of this task reaches it: its log must show
+  the same words, and only what it does from then on is taken. An ordinary helper continued this way is read alike;
+  its log holds such a message as a row with `origin.kind: "coordinator"`. Not linked: a teammate with a log outside the session's `subagents` folder, one
+  of an earlier task that another teammate or a message to everyone wakes.
 - **Codex:** `spawn_agent` → completed `CollabAgentToolCall` for that call and sender → one receiver.
   Its own rollout must declare the same parent in `source.subagent.thread_spawn`. A fork also requires
   a history boundary; inherited turns before that boundary aren't helper work.
@@ -216,12 +265,40 @@ a wait or a pasted result never establishes a link. The same checks apply at eve
   read-only `state.db` → the child's `bayside_events` rows. This is an undocumented format tested with
   synthetic databases; it may change. The panel and manual transcript imports don't infer relationships.
 
-Only work recorded by Stop can appear. A missing, ambiguous or unflushed link can leave a launch
-without its lane. Closing-reply checks still follow only the main task. The tree shares the client's
+For Aside, helpers' messages are also saved about every 10 seconds while the task runs, including what a helper sends
+to its task with Aside's own message tool.
+
+**A recording that a helper starts** covers the whole task: the main task with the request that launched the helper, every
+other helper, and all their tabs. Stop by that helper waits for the other helpers, at most 10 minutes, not for the main
+task. Without Stop, the recording ends one minute after the main task and all its helpers are done. The closing words
+saved after Stop are that helper's. While a task is recorded, neither it nor
+any of its helpers can start a second recording of it.
+
+For the other clients only work
+recorded by Stop can appear. A missing, ambiguous or unflushed link can leave a launch
+without its lane. Closing-reply checks follow only the main task, or the Aside helper that recorded. The tree shares the client's
 existing limits, including 5,000 messages, 800 KiB of message data and the code-change budget. At most
 50 agents including the root. Recording-local numbers and a digest of the launching call replace
-client session and helper IDs. Helper instructions derived from tool arguments, raw tool results and
-Aside helper terminal output are omitted.
+client session and helper IDs. Raw tool results and Aside helper terminal output are omitted.
+
+A helper launched in the same message as Start, or before it in the same turn, has its lane when it still works after
+the recording began. Its launch is shown at the start.
+
+**Each Aside agent as its own part.** For a linked Aside task the recording also keeps, for the main task and every
+helper: the title, model, thinking level, state, turns, start and end, and what a helper was told (its first message is
+its instruction). They are on the recording's own row (`session.agents`), not in the chat, so a guide or video never
+takes a helper's instruction for the person's request. The same typed-text, Strict and blur rules apply, and **Hide
+conversation text** hides the titles and instructions. A step keeps when its result came, whether it worked, counts
+such as files read or lines changed, and the kind and name of pictures and files shown, not their content. Each tab
+keeps which agent had it and when. What Aside does not store is named, not guessed. For Claude Code and Codex a
+helper's name and what it was told are kept, in the same place. The name is the short description of its task in Claude Code, the nickname Codex gave it. Code reads all of this through
+`extension/core/agent-parts.js`.
+
+**Whose tab it is, for Claude Code and Codex.** Their agents share one browser, which does not say who opened a tab. At
+Stop, a tab goes to the agent whose command names its page while that command runs: in the command itself, or in a script
+that an agent of the task wrote and the command runs. A page that two agents name at that moment decides nothing. A tab
+opened by a link goes with the tab of the link. The addresses are not stored. A tab that began while subagents worked and
+that no command names has no agent, and the Task view shows it without a name.
 
 Select a lane label or a helper under its starting step to focus both conversation and Trace.
 **Map** shows the tree. Use the agent selector for **Sources**, **Tools & skills**, **Changes**,
@@ -415,15 +492,24 @@ zero-width and bidirectional characters removed.
 
 ## Privacy
 
-- Before a message is stored, any value typed into a recorded page during this recording is replaced with
-  `[typed]` (the same keyed check the step labels get); with Strict privacy, names, numbers and emails are replaced
-  before storing too.
+- A message is stored as it was said, beside a copy in which `[typed]` stands for what was typed into a recorded page
+  during this recording and may be a secret: what looks like a code, and all that was typed into a field whose words
+  ask for one, such as "code" or "card" (the same keyed check the step labels get). Typed passwords are in neither.
+  With Strict privacy only the copy is stored, with names, numbers and emails replaced too.
+- `show` and blurred exports use the copy. An export without blur shows again, in messages, ordinary words from
+  Offview's English word list, colours such as `#F26A1B` and names right after "@". Words stay `[typed]` near one that
+  names a secret, such as "password", and when they may be a recovery phrase: several close together, eight or more in
+  one message, or any in a recording whose messages speak of a recovery phrase, a wallet or a private key. A word that
+  is not in the list stays `[typed]`. A dictionary word given as a secret answer can become readable when nothing near
+  it says so, and so can a recovery phrase told over several messages when none of them names it.
 - When read (Studio, exports, `show`, `timeline`, the SOP), the text passes the same automatic blur as every other
   step text: emails, phone numbers, card and account numbers, names Offview recognises, your blur terms. Names are
   best effort: a name right beside an email address or phone number is blurred with it ("Contact Dana Finch at
-  dana@…" reads "Contact [name] at [email]"), but other plain-text names, and names in non-Latin scripts, are not.
-  Prices and amounts are not blurred by default; Settings > Privacy > Advanced > Prices and amounts, or Strict privacy,
-  hides them. The exact number classes are in extension/USAGE.md, Privacy.
+  dana@…" reads "Contact [name] at [email]"), as is a common given name followed by a surname ("Maria Okafor"), a
+  name after a person label ("Assignee: Okafor", "Created by Chidi Eze") and a company with a legal suffix. A name
+  with an uncommon given name and no label, and names in non-Latin scripts, are not.
+  Prices and amounts follow the recording's blur choice (Settings > Privacy > Advanced > Prices and amounts, on by
+  default, or Amounts in Studio's Blur menu for that recording); Strict privacy replaces them. The exact number classes are in extension/USAGE.md, Privacy.
 - **Hide the conversation text** (Studio, Conversation pane, eye button) is the choice for a conversation that is
   sensitive throughout. It is saved on the recording as `chatHidden: true` (core/conversation.js `maskChat`), and
   every reader gets `[hidden]` for each message's text: Studio's pane and track, the video panel, the SOP quotes,

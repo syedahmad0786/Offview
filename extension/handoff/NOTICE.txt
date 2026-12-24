@@ -1,4 +1,7 @@
-Offview — Copyright (c) 2026 Syed Ahmad Bukhari
+Offview player — Copyright 2026 Syed Ahmad Bukhari
+
+You may use and share this exported file, including this player, with a client or in public, for any purpose. That permission is separate from the Functional Source License that covers Offview's source, and it does not change that licence.
+
 Page replay — Copyright (c) 2018 Contributors (the upstream repository's GitHub contributors page) and SmartX Inc.
 Feather icons — Copyright (c) 2013-present Cole Bemis
 

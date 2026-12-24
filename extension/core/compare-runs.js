@@ -3,13 +3,14 @@ import { chatHidden } from './conversation.js';
 import { exportPrivacyIssue } from './export-privacy.js';
 import { conceal, displayName, maskedMessage } from './library-search.js';
 import { privateModel } from './session.js';
+import { handWords } from './studio-page.js';
 import { traceProblems } from './trace-problems.js';
 
 export function projectRun(model, options, isPrivate = () => false) {
   const { session, start, end } = model;
   const issue = exportPrivacyIssue(session, options);
   if (issue) throw new Error(issue.message);
-  const opts = { ...options, terms: [...(options.terms || []), ...(session.blurNodes || []).map(n => n.text).filter(Boolean)] };
+  const opts = { ...options, terms: [...(options.terms || []), ...(session.blurNodes || []).map(n => n.text).filter(Boolean), ...handWords(session)] };
   const clean = s => conceal(s, opts);
   const safe = privateModel(model, isPrivate);
   const hidden = chatHidden(session);

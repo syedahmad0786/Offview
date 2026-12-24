@@ -20,7 +20,7 @@ test('16:9 video opens at the output size in device px', () => {
   assert.deepEqual([b.w, b.h, b.scale], [960, 540, 1]);
 });
 
-test('the test sizes fit without scaling', () => {
+test('common laptop sizes fit without scaling', () => {
   for (const [w, h, dpr] of [[2040 / 1.65, 1220 / 1.65, 1.65], [2244 / 1.5, 1342 / 1.5, 1.5]]) {
     const r = exportWindowSize({ kind: 'video', format: '16x9' }, scr(Math.floor(w), Math.floor(h)), dpr);
     assert.equal(r.scale, 1);

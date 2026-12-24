@@ -20,6 +20,9 @@ export function excludeMatchesFor(patterns) {
 }
 
 // Initial status of a tab at Start.
+// An empty tab: there is no page in it that a recording could have missed.
+export const isBlank = (url) => /^(?:about:blank(?:[?#].*)?|chrome:\/\/(?:newtab|new-tab-page)\/?)$/.test(url || '');
+
 export function tabStatus(tab, isExcluded) {
   const url = (tab && (tab.url || tab.pendingUrl)) || '';
   if (!/^https?:/i.test(url)) return 'unsupported';

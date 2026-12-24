@@ -24,6 +24,8 @@ export async function videoSpoolDirectory(owner, create = false) {
   return owner ? dir.getDirectoryHandle(owner.dir, { create }) : dir;
 }
 
+export const sameRecording = (session, revision) => session.sourceRevision === revision || !!session.earlierRevisions?.includes(revision);
+
 export async function checkVideoSpoolOwner(owner) {
   if (!owner) return;
   const { openDB, get } = await import('../db.js');
@@ -32,7 +34,7 @@ export async function checkVideoSpoolOwner(owner) {
     const session = await get(db, 'sessions', owner.id);
     if (!session || (owner.startedAt != null && session.startedAt !== owner.startedAt) ||
         (owner.importedAt != null && session.importedAt !== owner.importedAt) ||
-        (owner.revision != null && session.sourceRevision !== owner.revision)) {
+        (owner.revision != null && !sameRecording(session, owner.revision))) {
       throw new DOMException('The source recording changed or was deleted. No video was saved.', 'NotFoundError');
     }
   } finally { db.close(); }

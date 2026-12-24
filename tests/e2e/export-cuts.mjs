@@ -10,11 +10,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { exportWindow, ffprobe, finishExport, launch, lumaScan, memSampler, openViewer, serve, startExport } from './export-lib.mjs';
+import { exportWindow, ffprobe, finishExport, launch, lumaScan, memSampler, openViewer, serve, startExport, unfoldExport } from './export-lib.mjs';
 import { makeAgentTask } from '../fixtures/agent-task.mjs';
+import { CLOSING_HOLD_MS } from '../../extension/core/recording-end.js';
 
 const minutes = Number(process.env.ABX_CUT_MINUTES || 1);
 const seconds = Math.round(minutes * 60);
+const played = seconds * 1000 + CLOSING_HOLD_MS; // what changed last is held after the end
 const fps = 15;
 const frameMs = 1000 / fps;
 const plan = {
@@ -41,7 +43,7 @@ function watch(p, mem) {
 }
 try {
   const p = await openViewer(ctx, base, errors);
-  assert.equal(await p.evaluate(() => window.__abx.model.end - window.__abx.model.start), seconds * 1000);
+  assert.equal(await p.evaluate(() => window.__abx.model.end - window.__abx.model.start), played);
 
   // 1. both lengths before export
   await p.click('#export');
@@ -49,7 +51,7 @@ try {
   const lengths = () => p.evaluate(() => Object.fromEntries([...document.querySelectorAll('[data-length][data-ms]')].map((e) => [e.dataset.length, { ms: Number(e.dataset.ms) }])));
   const line = () => p.textContent('.xd-length');
   const shown = await lengths();
-  assert.equal(shown.full.ms, seconds * 1000, JSON.stringify(shown));
+  assert.equal(shown.full.ms, played, JSON.stringify(shown));
   assert.ok(shown.walkthrough.ms < shown.full.ms * 0.6, 'the walkthrough shortens the waits: ' + JSON.stringify(shown));
   assert.deepEqual(await p.$$eval('[data-length]', (b) => b.map((x) => [x.dataset.length, x.getAttribute('aria-pressed'), x.disabled])),
     [['walkthrough', 'true', false], ['full', 'false', false], ['sel', 'false', true]], 'Walkthrough is the default; no selection');
@@ -61,12 +63,13 @@ try {
   assert.match(await p.textContent('.xd-est'), new RegExp('^Export will be ' + fmt(shown.walkthrough.ms) + ' · MP4'));
   const controls = await p.$$eval('#insExport button, #insExport input[type=checkbox]', (els) => els.length);
   // hide tab 3 from this recording's videos: the full cut still covers the whole recording
+  await unfoldExport(p);
   await p.click('#xdHide2');
   const hidden = await lengths();
-  assert.equal(hidden.full.ms, seconds * 1000, 'full length with a hidden tab: ' + JSON.stringify(hidden));
+  assert.equal(hidden.full.ms, played, 'full length with a hidden tab: ' + JSON.stringify(hidden));
   await p.click('[data-length="full"]');
-  assert.equal(Number(await p.getAttribute('[data-video-length]', 'data-video-length')), seconds * 1000, 'the line says the chosen length');
-  assert.match(await line(), new RegExp('^' + fmt(seconds * 1000) + ' → ' + fmt(seconds * 1000) + ' · Every recorded moment, start to end'));
+  assert.equal(Number(await p.getAttribute('[data-video-length]', 'data-video-length')), played, 'the line says the chosen length');
+  assert.match(await line(), new RegExp('^' + fmt(seconds * 1000) + ' → ' + fmt(played) + ' · Every recorded moment, start to end'));
   // a selection on the timeline becomes the third choice, every moment inside it
   await p.click('[data-close]');
   await p.evaluate(() => { const m = window.__abx.model; window.__abx.tl.setSelection({ from: m.start + 10000, to: m.start + 40000 }); });
@@ -88,8 +91,8 @@ try {
   assert.ok(fullCam.scales.size === 1 && fullCam.moves.size === 1, 'Camera zoom off: one scale and one position: ' + JSON.stringify([[...fullCam.scales], [...fullCam.moves]]));
   assert.equal(full.info?.status, 'done', JSON.stringify(full.info));
   const f = ffprobe(full.file);
-  assert.ok(Math.abs(f.nb_frames - seconds * fps) <= 1, `full: ${f.nb_frames} frames for ${seconds} s`);
-  assert.ok(Math.abs(f.duration * 1000 - seconds * 1000) <= frameMs, `full: ${f.duration} s for ${seconds} s`);
+  assert.ok(Math.abs(f.nb_frames - played / 1000 * fps) <= 1, `full: ${f.nb_frames} frames for ${seconds} s`);
+  assert.ok(Math.abs(f.duration * 1000 - played) <= frameMs, `full: ${f.duration} s for ${seconds} s`);
   assert.deepEqual(lumaScan(full.file).blacks, [], 'no black frame');
   const exported = await p.evaluate(() => window.__abx.prefs?.export || null);
   assert.equal(exported?.cut, 'full', 'the dialog remembers the cut');

@@ -1,4 +1,4 @@
-// An agent task driving Offview through its agent page, the way an Aside task does (regression slice 1): the task's
+// An agent task driving Offview through its agent page, the way an Aside task does: the task's
 // tabs share one tab group with tabs the person already had there; agent.html?cmd=start with no scope claims
 // nothing by itself, the task adds its own tabs by id; note and mark narrate; stop; the step log and the SOP carry
 // the notes, redacted.
@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { holdTabs } from './held-tabs.mjs';
 
 const ext = process.env.ABX_EXT || fileURLToPath(new URL('../../extension', import.meta.url));
 const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'abx-group-agent-'));
@@ -76,7 +77,7 @@ try {
   const tabs = await agent('cmd=tabs.list', groupId);
   const row = (id) => tabs.result.tabs.find((t) => t.tabId === id);
   check('tabs lists each tab with its group id', tabs.ok && row(w1.tab.id)?.groupId === groupId && row(w2.tab.id)?.groupId === groupId && row(old.tab.id)?.groupId === groupId && row(mine.tab.id)?.groupId === -1, JSON.stringify(tabs.result?.tabs?.map((t) => [t.tabId, t.groupId])));
-  const added = await agent('cmd=tabs.add&agent=aside&tabIds=' + w1.tab.id + ',' + w2.tab.id, groupId);
+  const added = { ok: true, result: await holdTabs(browser.serviceWorkers()[0] || worker, null, [w1.tab.id, w2.tab.id]) };
   check('the task adds its own tabs by id', added.ok && added.result.tabs.length === 2 && added.result.tabs.every((t) => t.outcome === 'added' && !('preexisting' in t)), JSON.stringify(added));
   const again = await agent('cmd=start&agent=aside', groupId);
   check('a second unkeyed start joins the running recording and says to pass a key', again.ok && again.result.sessionId === id && again.result.joined === true && /sessionKey/.test(again.result.hint || ''), JSON.stringify(again));
@@ -89,7 +90,7 @@ try {
   const mark = await agent('cmd=mark&agent=aside&label=' + encodeURIComponent('agent: report opened'), groupId);
   check('mark still works beside notes', mark.ok, JSON.stringify(mark));
   const w3 = await open('/task-c', groupId);
-  const added3 = await agent('cmd=tabs.add&agent=aside&tabIds=' + w3.tab.id, groupId);
+  const added3 = { ok: true, result: await holdTabs(browser.serviceWorkers()[0] || worker, null, w3.tab.id) };
   check('a later task tab is added the same way', added3.ok && added3.result.tabs[0]?.outcome === 'added', JSON.stringify(added3));
   await say(w3, 'TASK-C-LATER-TAB');
   await w2.page.close();

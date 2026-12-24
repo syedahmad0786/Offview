@@ -1,0 +1,22 @@
+[hidden] { display: none !important; }
+header, #controls, .folder { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+header { padding: 12px 20px; border-bottom: 1px solid var(--line-2); }
+header strong { font-size: var(--t-16); letter-spacing: -.03em; }
+h1 { font-size: var(--t-14); font-weight: 500; color: var(--ink-2); }
+header a { margin-left: auto; text-decoration: none; }
+#setup { max-width: 504px; margin: 10vh auto 20px; padding-inline: 20px; }
+h2 { font-size: 28px; letter-spacing: -.04em; }
+#setup p { color: var(--ink-2); font-size: var(--t-14); margin: 12px 0 24px; }
+.folder { padding: 16px 0; border-top: 1px solid var(--line-2); }
+.folder + .folder { border-bottom: 1px solid var(--line-2); margin-bottom: 20px; }
+.folder b { background: var(--panel-2); padding: 6px 10px; border-radius: var(--r-6); }
+.folder button, #quality { margin-left: auto; }
+#open { margin-right: 10px; }
+#status:not(:empty) { text-align: center; padding: 8px; font-weight: 500; }
+#controls { padding: 12px 20px; }
+#record-note { padding: 0 20px 12px; color: var(--ink-2); font-size: var(--t-14); }
+#play { min-width: 84px; }
+#pages { display: grid; gap: 8px; padding: 0 12px 12px; }
+figure { margin: 0; min-width: 0; }
+video { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: var(--matte); border-radius: var(--r-6); }
+figcaption { margin-top: 3px; font: 500 var(--t-12)/16px var(--mono); color: var(--ink-2); }

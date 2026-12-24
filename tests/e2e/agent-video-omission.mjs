@@ -6,20 +6,20 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { ffprobe, installExportWindowHook, lumaScan, root, unserialisableSubtree } from './export-lib.mjs';
 import { EXTENSION_ID } from '../../extension/agent/protocol.js';
+import { CLOSING_HOLD_MS } from '../../extension/core/recording-end.js';
 import { nativeBrowser, poll } from './agent-video-browser.mjs';
 import { assertStarted, cliJson, mcpSession, settle } from './agent-video-jobs-lib.mjs';
 
 const run = promisify(execFile);
 const pageUrl = f => `chrome-extension://${EXTENSION_ID}/${f}`;
 const script = f => path.join(root, 'agent', f);
-const timelineDurationMs = 4800;
-const openMessage = 'Open the Aside window; export will continue';
+const openMessage = 'Show the browser window containing Offview Studio; export will continue';
 const clock = ms => `00:00:${String(Math.floor(ms / 1000)).padStart(2, '0')}.${String(ms % 1000).padStart(3, '0')}`;
 const toastTime = ms => clock(ms).slice(4);
 const tag = (id, tagName, attributes = {}, childNodes = []) => ({ type: 2, id, tagName, attributes, childNodes });
 const text = (id, textContent) => ({ type: 3, id, textContent });
 
-function fixture(id, fromMs) {
+function fixture(id, fromMs, timelineDurationMs) {
   const start = Date.now() - 10000;
   const sites = ['https://safe-workflow.example/visible', 'https://unverifiable-workflow.example/content'];
   const at = [start, start + fromMs];
@@ -104,7 +104,7 @@ function verifyVideo(file, frames, card, splitFrame) {
   return { safeFrames, cardFrames };
 }
 
-async function scenario({ name, transport, fromMs, midRender = false, fails = false }) {
+async function scenario({ timelineDurationMs = 4800, name, transport, fromMs, midRender = false, fails = false }) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'ov-agent-omission-'));
   const extension = path.join(dir, 'extension'), profile = path.join(dir, 'profile'), id = `omission-${name}`;
   const env = { ...process.env, OFFVIEW_AGENT_DIR: path.join(dir, 'agent'), OFFVIEW_AGENT: 'omission-e2e' };
@@ -176,7 +176,7 @@ async function scenario({ name, transport, fromMs, midRender = false, fails = fa
       const { importDump, openDB } = await import(chrome.runtime.getURL('db.js'));
       await importDump(await openDB(), dump);
       document.querySelector('label[for="agent-on"]').click();
-    }, fixture(id, fromMs));
+    }, fixture(id, fromMs, timelineDurationMs));
     await wait(settings, async () => (await chrome.storage.session.get('abxAgentBridge')).abxAgentBridge?.state === 'connected',
       'native host connection');
     const studio = await ctx.page(pageUrl(`viewer.html?session=${id}`));
@@ -270,7 +270,8 @@ async function scenario({ name, transport, fromMs, midRender = false, fails = fa
     } else {
       assert.equal(r.status, 'done', JSON.stringify(r));
       assert.equal(r.id, id);
-      assert.equal(r.frames, 72);
+      // the last click of the second page is seen for two seconds: the file can go on after the recording has ended
+      assert.equal(r.frames, Math.round(Math.max(timelineDurationMs, fromMs + 200 + CLOSING_HOLD_MS) * 15 / 1000));
       assert.equal(r.delivery, 'viewer-requested');
       assert.match(r.mime, /^video\/mp4/);
       const { file } = await poll(() => ctx.downloads[0], 'completed omission video');
@@ -310,6 +311,8 @@ if (process.platform !== 'win32') {
   for (const config of [
     { name: 'partial', transport: 'cli', fromMs: 3000, midRender: true },
     { name: 'half', transport: 'mcp', fromMs: 2400 },
+    // less than half of the recording is omitted, and the held picture after it does not count
+    { name: 'held', transport: 'cli', fromMs: 2133, timelineDurationMs: 4000 },
     { name: 'excess', transport: 'cli', fromMs: 1800, fails: true },
   ]) {
     if (!process.env.ABX_VIDEO_OMISSION_CASE || process.env.ABX_VIDEO_OMISSION_CASE === config.name) await scenario(config);

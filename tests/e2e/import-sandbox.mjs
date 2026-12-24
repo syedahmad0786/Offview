@@ -1,4 +1,4 @@
-// regression: a .offview.json is data from anywhere. Imported through the Library, a file that asks for canvas replay
+// A .offview.json is data from anywhere. Imported through the Library, a file that asks for canvas replay
 // and carries a caller key, other settings and pages built to run script gets: no authority (the key grants nothing
 // on the agent surface), only allow-listed settings, and a Studio replay frame with no scripts (allow-same-origin
 // only), in which its canvas is still drawn.

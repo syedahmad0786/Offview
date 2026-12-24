@@ -1,4 +1,4 @@
-// Tab group scope (regression slice 1): a recording that covers one tab group. Tabs that join the group are captured
+// Tab group scope: a recording that covers one tab group. Tabs that join the group are captured
 // from then on, a tab that leaves stops, other tabs in the same window are never touched, closed tabs stay
 // replayable and the recording survives having no open tab.
 // Usage: node tests/e2e/group-scope.mjs

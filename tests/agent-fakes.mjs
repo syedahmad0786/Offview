@@ -14,12 +14,12 @@ export function fakeDeps(over = {}) {
   const db = {
     agent: { enabled: true, allowRaw: false },
     state: { recording: false },
-    settings: P.withDefaults({ blur: { enabled: true, amounts: false, names: true, terms: ['Northwind'] } }),
+    settings: P.withDefaults({ blur: { enabled: true, chosen: true, amounts: false, names: true, terms: ['Northwind'] } }),
     sessions: new Map(),
     tabs: new Map(),
     steps: new Map(),
     openTabs: [
-      { id: 11, windowId: 1, active: true, title: 'Inbox (3) - sara.ahmed@northwind.test - Gmail', url: 'https://mail.google.com/mail/u/0/#inbox' },
+      { id: 11, windowId: 1, active: true, title: 'Inbox (3) - sara.ahmed@northwind.io - Gmail', url: 'https://mail.google.com/mail/u/0/#inbox' },
       { id: 12, windowId: 1, active: false, title: 'Contacts', url: 'https://app.gohighlevel.com/contacts' },
       { id: 13, windowId: 2, active: true, title: 'New Tab', url: 'chrome://newtab/' },
     ],
@@ -37,9 +37,9 @@ export function fakeDeps(over = {}) {
   function addSession(id, extra = {}) {
     const s = Object.assign({ id, name: 'Gmail and HighLevel, 9 Dec', startedAt: 1000, endedAt: 61000, keep: false, tabCount: 2, capturedTabs: 2, stepCount: 2, bytesStored: 1234, hosts: [{ host: 'mail.google.com', name: 'Gmail', interactions: 2, tabs: 1 }], settings: { quality: 'balanced', strictPrivacy: false } }, extra);
     db.sessions.set(id, s);
-    db.tabs.set(id, [{ sessionId: id, tabId: 11, windowId: 1, url: 'https://mail.google.com/mail/u/0/#inbox', title: 'Inbox - sara.ahmed@northwind.test - Gmail', status: 'live' }]);
+    db.tabs.set(id, [{ sessionId: id, tabId: 11, windowId: 1, url: 'https://mail.google.com/mail/u/0/#inbox', title: 'Inbox - sara.ahmed@northwind.io - Gmail', status: 'live' }]);
     db.steps.set(id, [
-      { sessionId: id, tabId: 11, ts: 2000, kind: 'click', label: 'Clicked "Reply to sara.ahmed@northwind.test"', verb: 'Clicked', target: 'Reply to sara.ahmed@northwind.test', context: '', url: 'https://mail.google.com/mail/u/0/#inbox', title: 'Inbox - sara.ahmed@northwind.test - Gmail' },
+      { sessionId: id, tabId: 11, ts: 2000, kind: 'click', label: 'Clicked "Reply to sara.ahmed@northwind.io"', verb: 'Clicked', target: 'Reply to sara.ahmed@northwind.io', context: '', url: 'https://mail.google.com/mail/u/0/#inbox', title: 'Inbox - sara.ahmed@northwind.io - Gmail' },
       { sessionId: id, tabId: 11, ts: 3000, kind: 'type', label: 'Typed in "Phone +92 300 1234567"', verb: 'Typed in', target: 'Phone +92 300 1234567', context: '', url: '', title: '' },
     ]);
     return s;
@@ -115,7 +115,7 @@ export function fakeDeps(over = {}) {
     // byRule: ids the router matched from a URL pattern; the recorder refuses those that were open before the start
     addTabs: async ({ sessionId, tabIds, share, byRule }) => {
       db.claims.push({ sessionId, tabIds, share, ...(byRule ? { byRule: true } : {}) });
-      return { sessionId, tabs: tabIds.map((tabId) => ({ tabId, outcome: byRule && db.baseline.has(tabId) ? 'preexisting' : db.owned.has(tabId) && db.owned.get(tabId) !== sessionId && !share ? 'owned' : tabId === 11 || tabId === 12 || db.owned.has(tabId) ? 'added' : 'not_found' })) };
+      return { sessionId, tabs: tabIds.map((tabId) => ({ tabId, outcome: db.baseline.has(tabId) ? (byRule ? 'preexisting' : 'not_yours') : db.owned.has(tabId) && db.owned.get(tabId) !== sessionId && !share ? 'owned' : tabId === 11 || tabId === 12 || db.owned.has(tabId) ? 'added' : 'not_found' })) };
     },
     openTab: async (o) => { db.openedTabs.push(o); return { ok: true, tabId: o.callerTab.id }; },
     health: async ({ sessionId }) => ({ sessionId, state: 'ok', checkedAt: 8000, tabs: [], problems: [], gaps: [] }),

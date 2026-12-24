@@ -1,3 +1,4 @@
+export const OMISSION = /The video is missing [^\n]*? of page footage[^\n]*?\.(?=\n|$)/;
 export function walkthroughOmission(clips, { omitted, omittedMs }) {
   if (!omitted?.length || !(omittedMs > 0)) return '';
   const sites = new Map();

@@ -109,7 +109,7 @@ test('typing pill clears within 400 ms of the last keystroke, and at once when t
   assert.equal(lone[0].t1, 5400);
 });
 
-test('F10: distinct actions with the same wording stay separate in the model and SOP', async () => {
+test('distinct actions with the same wording stay separate in the model and SOP', async () => {
   const { dedupeRepeatSteps, isMinorStep } = await import('../extension/core/session.js');
   const { sopSteps } = await import('../extension/core/sop.js');
   const mk = (ts, kind, label, tabId = 1) => ({ ts, kind, label, tabId });
@@ -135,7 +135,7 @@ test('activityDensity buckets weighted events and steps per tab (F11 timeline la
   assert.equal(d.reduce((a, b) => a + b, 0).toFixed(2), (0.15 + 2 + 3 + 0.4).toFixed(2));
 });
 
-test('round 3 item 14: typed and field-click steps read naturally, also for old recordings', () => {
+test('typed and field-click steps read naturally, also for old recordings', () => {
   assert.equal(stepText({ verb: 'Typed in', target: 'Telephone' }), 'Typed a value in Telephone');
   assert.equal(stepText({ label: 'Typed in "Telephone"' }), 'Typed a value in Telephone');
   assert.equal(stepText({ verb: 'Clicked into', target: 'Delivery instructions' }), 'Clicked the Delivery instructions field');

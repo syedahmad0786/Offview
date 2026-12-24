@@ -1,22 +1,24 @@
 // Cursor track extraction, smooth interpolation and a critically damped spring.
-import { EV, SRC, MI } from './session.js';
+import { EV, SRC, MI, frameScan, hasPlace } from './session.js';
 
 export function buildTrack(events) {
-  const pts = [];
+  const pts = [], scan = frameScan();
+  const put = (t, p) => { const frames = scan.of(p.id); pts.push({ t, x: p.x, y: p.y, ...(frames && { frames }) }); };
   for (const e of events) {
+    scan.see(e);
     if (e.type !== EV.Incremental || !e.data) continue;
     const d = e.data;
     if ((d.source === SRC.MouseMove || d.source === SRC.TouchMove) && Array.isArray(d.positions)) {
-      for (const p of d.positions) if (typeof p.x === 'number') pts.push({ t: e.timestamp + (p.timeOffset || 0), x: p.x, y: p.y });
-    } else if (d.source === SRC.MouseInteraction && typeof d.x === 'number' && d.type !== MI.Focus && d.type !== MI.Blur) {
-      pts.push({ t: e.timestamp, x: d.x, y: d.y });
+      for (const p of d.positions) if (typeof p.x === 'number') put(e.timestamp + (p.timeOffset || 0), p);
+    } else if (d.source === SRC.MouseInteraction && typeof d.x === 'number' && d.type !== MI.Focus && d.type !== MI.Blur && hasPlace(d)) {
+      put(e.timestamp, d);
     }
   }
   pts.sort((a, b) => a.t - b.t);
   const out = [];
   for (const p of pts) {
     const last = out[out.length - 1];
-    if (last && p.t - last.t < 1) { last.x = p.x; last.y = p.y; continue; }
+    if (last && p.t - last.t < 1) { out[out.length - 1] = { ...p, t: last.t }; continue; }
     out.push(p);
   }
   return out;
@@ -31,24 +33,27 @@ function catmull(p0, p1, p2, p3, u) {
 }
 const smooth = (u) => u * u * (3 - 2 * u);
 
-// Position at time T, or null before the first sample.
-export function sampleTrack(track, T) {
+// Position at time T, or null before the first sample. place(point) -> where a recorded point is on the page, or null
+// when that is not known: the pointer is then left out.
+export function sampleTrack(track, T, place = (p) => p) {
   const n = track.length;
   if (!n || T < track[0].t) return null;
-  if (T >= track[n - 1].t) return { x: track[n - 1].x, y: track[n - 1].y };
+  const at = (p) => { const q = place(p); return q && { x: q.x, y: q.y }; };
+  if (T >= track[n - 1].t) return at(track[n - 1]);
   let lo = 0, hi = n;
   while (lo < hi) { const m = (lo + hi) >> 1; if (track[m].t <= T) lo = m + 1; else hi = m; }
   const i = lo - 1;
-  const a = track[i], b = track[i + 1];
-  const span = b.t - a.t;
+  const a = at(track[i]), b = at(track[i + 1]);
+  if (!a || !b) return a;
+  const span = track[i + 1].t - track[i].t;
   if (span > GAP_MS) {
-    const startMove = b.t - MOVE_MS;
+    const startMove = track[i + 1].t - MOVE_MS;
     if (T <= startMove) return { x: a.x, y: a.y };
     const u = smooth((T - startMove) / MOVE_MS);
     return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u };
   }
-  const u = (T - a.t) / span;
-  const p0 = track[Math.max(0, i - 1)], p3 = track[Math.min(n - 1, i + 2)];
+  const u = (T - track[i].t) / span;
+  const p0 = at(track[Math.max(0, i - 1)]) || a, p3 = at(track[Math.min(n - 1, i + 2)]) || b;
   return { x: catmull(p0.x, a.x, b.x, p3.x, u), y: catmull(p0.y, a.y, b.y, p3.y, u) };
 }
 

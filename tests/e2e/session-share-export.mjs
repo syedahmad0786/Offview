@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { rm } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { fixture, mediaBrowser, pageUrl } from './agent-media-lib.mjs';
 import { poll } from './agent-video-browser.mjs';
 import { cliJob } from './agent-video-jobs-lib.mjs';
@@ -13,7 +14,7 @@ const body = dump.chunks[0].events[1].data.node.childNodes.find(n => n.tagName =
 body.childNodes = body.childNodes.filter(n => n.tagName !== 'img');
 dump.steps = [
   { sessionId: id, tabId: 31, kind: 'click', ts: start + 1000, verb: 'Clicked' },
-  { sessionId: id, tabId: 31, kind: 'chat', ts: start + 1200, role: 'agent', src: 'aside', text: 'Synthetic update' },
+  { sessionId: id, tabId: 31, kind: 'chat', ts: start + 1200, role: 'agent', src: 'aside', intent: 'action', text: 'Synthetic update' },
   { sessionId: id, tabId: 31, kind: 'close', ts: start + 5000 },
 ];
 const browser = await mediaBrowser({ name: id, dumps: [dump] });
@@ -63,13 +64,26 @@ try {
     });
   }, start);
   assert.deepEqual(lanes, [-1, 31, -1, -2, -1]);
-  const verify = async (n) => {
-    const file = await poll(() => ctx.downloads[n]?.file, 'MP4', 60000);
+  // the window keeps its last picture for as long as the end is held
+  const held = Math.ceil((await studio.evaluate(() => window.__abx.model.end) - start - 5000) * 15 / 1000);
+  assert.ok(held > 0);
+  // A person's export goes to the bridge's folder while the bridge is connected; an agent's is a browser download.
+  const personVideo = n => poll(async () => {
+    const { abxExportJobs = [] } = await settings.evaluate(() => chrome.storage.local.get('abxExportJobs'));
+    const job = abxExportJobs[n];
+    if (!job || ['queued', 'running', 'delivering'].includes(job.status)) return null;
+    assert.equal(job.status, 'done', JSON.stringify(job));
+    assert.equal(job.delivery, 'bridge-verified');
+    return job.where;
+  }, 'person MP4', 60000);
+  const agentVideo = n => poll(() => ctx.downloads[n]?.file, 'agent MP4', 60000);
+  const verify = async (n, file, reviewed = false) => {
+    if (process.env.ABX_SHOTS) execFileSync('ffmpeg', ['-v', 'error', '-y', '-ss', '1.5', '-i', file, '-frames:v', '1', '-vf', 'scale=800:-2', join(process.env.ABX_SHOTS, `export-${n}.png`)]);
     const pixels = execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-vf', 'scale=160:90', '-pix_fmt', 'rgb24', '-threads', '1', '-f', 'rawvideo', '-'], { maxBuffer: 16 << 20 });
     const stride = 160 * 90 * 3;
-    assert.equal(pixels.length / stride, 75);
-    const scenes = [];
-    let leaks = 0;
+    assert.ok(pixels.length >= stride && pixels.length % stride === 0);
+    const scenes = [], windows = [];
+    let leaks = 0, raw = 0;
     for (let at = 0; at < pixels.length; at += stride) {
       let screen = 0, app = 0, page = 0;
       for (let i = at; i < at + stride; i += 3) {
@@ -80,25 +94,66 @@ try {
         if (r < 95 && g < 50 && b > 120) page++;
       }
       scenes.push(screen > 13000 ? 'S' : app > 13000 ? 'A' : page > 100 ? 'P' : '?');
+      windows.push(screen > 300 ? 'S' : '-');
+      raw += screen + app;
     }
-    console.log({ video: n, scenes: scenes.join(''), leaks });
+    console.log({ video: n, scenes: scenes.join(''), leaks, raw });
     assert.equal(leaks, 0);
-    assert.match(scenes.join(''), /^S{15}P{23}S{7}A{15}S{15}$/);
+    if (reviewed === 'covered') {
+      assert.match(windows.join(''), /^S{15}-{10,60}S{15}$/);
+      assert.ok(scenes.slice(15, -15).includes('P'));
+    } else if (reviewed) assert.match(scenes.join(''), new RegExp('^S{15}P{23}S{7}A{15}S{' + (15 + held) + '}$'));
+    else {
+      assert.equal(raw, 0);
+      assert.ok(scenes.includes('P'));
+      assert.doesNotMatch(scenes.join(''), /S|A/);
+    }
   };
   await settings.activate();
   const { status } = await cliJob(env, id);
   assert.equal(status.status, 'done', JSON.stringify(status));
   assert.equal(status.surface, 'background');
-  await verify(0);
+  await verify(0, await agentVideo(0));
   await studio.activate();
   await studio.evaluate(() => document.querySelector('#export').click());
   await poll(() => studio.evaluate(() => !!document.querySelector('#insExport [data-go]')), 'Export');
-  assert.deepEqual(await studio.evaluate(() => [...document.querySelectorAll('[data-lane-kind=screen] [data-scene-tab]')].map(el => el.checked)), [true, false, true]);
+  const screenChoices = () => studio.evaluate(() => [...document.querySelectorAll('[data-lane-kind=screen] [data-scene-tab]')].map(el => [el.checked, el.disabled]));
+  assert.deepEqual(await screenChoices(), [[false, true], [false, true], [false, true]]);
+  assert.match(await studio.evaluate(() => document.querySelector('#xdScreenWarning').textContent), /not blurred automatically.*Mail, banking/);
+  if (process.env.ABX_SHOTS) {
+    await studio.evaluate(() => {
+      document.querySelector('#xdScreenWarning').closest('details').open = true;
+      document.querySelector('#xdScreen').scrollIntoView({ block: 'center' });
+    });
+    const { data } = await studio.cdp.send('Page.captureScreenshot');
+    await writeFile(join(process.env.ABX_SHOTS, 'window-export.png'), Buffer.from(data, 'base64'));
+  }
+  await studio.evaluate(() => document.querySelector('#insExport [data-go]').click());
+  await verify(1, await personVideo(0));
+  const quick = await ctx.page(pageUrl(`viewer.html?session=${id}&export=video`));
+  await verify(2, await personVideo(1));
+  await quick.cdp.send('Page.close');
+  await studio.activate();
+  await studio.evaluate(() => document.querySelector('#export').click());
+  await poll(() => studio.evaluate(() => !!document.querySelector('#xdScreen')), 'screen warning');
+  await studio.evaluate(() => document.querySelector('#xdScreen').click());
+  assert.deepEqual(await screenChoices(), [[false, false], [false, false], [false, false]]);
   await studio.evaluate(() => {
+    document.querySelector('[data-lane-kind=screen] [data-scene-tab]').click();
+    document.querySelector('#insExport [data-kind=sop]').click();
+  });
+  assert.equal(await studio.evaluate(() => document.querySelector('#xdScreen').checked), false);
+  await studio.evaluate(() => document.querySelector('#insExport [data-kind=video]').click());
+  assert.deepEqual(await screenChoices(), [[false, true], [false, true], [false, true]]);
+  await studio.evaluate(() => {
+    document.querySelector('#xdScreen').click();
+    const screens = () => document.querySelectorAll('[data-lane-kind=screen] [data-scene-tab]');
+    screens()[0].click();
+    screens()[2].click();
     document.querySelector('[data-length=full]').click();
     document.querySelector('#insExport [data-go]').click();
   });
-  await verify(1);
+  await verify(3, await personVideo(2), true);
   await settings.activate();
   await settings.evaluate(async id => {
     const { openDB, get, put } = await import('./db.js');
@@ -111,10 +166,34 @@ try {
   assert.equal(direct.delivery, 'download');
   assert.ok(direct.sop?.markdown);
   assert.equal(direct.video?.path, undefined);
-  await verify(2);
-  assert.equal(direct.video.name, ctx.downloads[2].suggestedFilename);
-  await ctx.page(pageUrl(`viewer.html?session=${id}&export=video`));
-  await verify(3);
+  await verify(4, await agentVideo(1));
+  assert.equal(direct.video.name, ctx.downloads[1].suggestedFilename);
+  await settings.evaluate(async ({ id, start }) => {
+    const { openScreenDB, updateLane } = await import('./screen/store.js');
+    const still = [{ from: start, to: start + 91000 }];
+    await updateLane(await openScreenDB(), id, -1, () => ({
+      endedAt: start + 92000, foreground: [{ ts: start, tabId: 31 }], covers: still, still,
+    }));
+  }, { id, start });
+  const replay = await ctx.page(pageUrl(`viewer.html?session=${id}`));
+  await poll(() => replay.evaluate(() => !!window.__abx?.stage && !document.body.classList.contains('loading-tabs')), 'covered recording');
+  for (const [n, layout] of [[5, 'director'], [6, 'grid']]) {
+    await replay.activate();
+    await replay.evaluate(() => document.querySelector('#export').click());
+    await poll(() => replay.evaluate(() => !!document.querySelector('#xdScreen')), 'covered export');
+    const lengths = await replay.evaluate(layout => {
+      document.querySelector('#xdScreen').click();
+      document.querySelector('[data-lane-kind=screen] [data-scene-tab]').click();
+      document.querySelector('[data-length=walkthrough]').click();
+      document.querySelector(`[data-layout=${layout}]`).click();
+      const lengths = ['full', 'walkthrough'].map(c => Number(document.querySelector(`[data-length=${c}]`).dataset.ms));
+      document.querySelector('#insExport [data-go]').click();
+      return lengths;
+    }, layout);
+    assert.equal(lengths[0], 92000);
+    assert.ok(lengths[1] > 2000 && lengths[1] <= 6000, JSON.stringify(lengths));
+    await verify(n, await personVideo(n - 2), 'covered');
+  }
 } finally {
   await browser.close();
   await rm(browser.dir, { recursive: true, force: true });

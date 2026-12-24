@@ -21,7 +21,7 @@ try {
     const getAll = IDBObjectStore.prototype.getAll;
     IDBObjectStore.prototype.getAll = function (query, count) {
       const request = getAll.apply(this, arguments);
-      if (this.name !== 'chunks2' || count !== 8 || !Array.isArray(query?.lower)) return request;
+      if (this.name !== 'chunks2' || (count !== 8 && count !== 32) || !Array.isArray(query?.lower)) return request;
       const [id, , seq] = query.lower;
       if (id === localStorage.getItem('measureSession')) {
         if (seq === undefined) {
@@ -91,6 +91,9 @@ try {
     }, { d: source, screen, late });
     await page.goto(origin + '/viewer.html?session=' + encodeURIComponent(id));
     await page.waitForFunction(() => window.__abx?.replay && window.__abx?.stage);
+    // an import opens with blur off and keeps no choice: the exports follow the switch in Studio
+    assert.equal(await page.locator('#blur').getAttribute('aria-pressed'), 'false');
+    await page.locator('#blur').click();
     assert.ok(await page.evaluate(ts => window.__abx.T < ts && !window.__abx.knownNames.has('Runa Pebblewick'), late));
     return id;
   }
@@ -176,7 +179,7 @@ try {
     const toggle = (id) => document.querySelector(id).click();
     const pending = copy();
     toggle('#xdScreen');
-    toggle('#xdUnblur');
+    toggle('#xdBlur');
     await pending;
     const before = await navigator.clipboard.readText();
     await copy();

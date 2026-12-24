@@ -83,7 +83,7 @@
 #aiForm > p { max-width: 62ch; }
 #aiRequest { display: block; width: 100%; min-width: 0; box-sizing: border-box; margin-top: var(--s-2); padding: var(--s-2) var(--s-3); scroll-margin-block: 48px min(38vh, 340px); resize: vertical; border: 1px solid var(--line-2); border-radius: var(--r-6); font: var(--t-13)/1.5 var(--font); background: var(--raised); color: var(--ink); }
 #aiRequest::placeholder { color: var(--ink-3); }
-#aiRequest:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; border-color: var(--accent); }
+#aiRequest:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; border-color: var(--focus, var(--accent)); }
 .ve-permission { display: flex; gap: var(--s-2); align-items: flex-start; padding: var(--s-3); border: 1px solid var(--line-2); border-radius: var(--r-8); background: var(--panel); cursor: pointer; color: var(--ink); transition: background var(--d-fast) var(--ease), border-color var(--d-fast) var(--ease); }
 .ve-permission > span { flex: 1; min-width: 0; }
 .ve-permission:has(#aiPermission:checked) { border-color: var(--accent); background: var(--accent-tint); }

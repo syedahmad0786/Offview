@@ -1,6 +1,18 @@
 import { execFileSync } from 'node:child_process';
 import { powershellPath, registry } from './winacl.mjs';
 
+// Windows Chrome keeps checksums of a profile's settings in the registry under the profile's name alone, whatever
+// folder the profile is in. A name of our own keeps browsers Offview opens off the entries of the person's profiles.
+export const PROFILE_NAME = 'Offview';
+
+export function removeProfileEntries(run = registry) {
+  for (const product of ['Google\\Chrome', 'Google\\Chrome for Testing', 'Chromium', 'Microsoft\\Edge']) {
+    const key = `HKCU\\Software\\${product}\\PreferenceMACs\\${PROFILE_NAME}`;
+    try { run(['query', key]); } catch { continue; }
+    run(['delete', key, '/f']);
+  }
+}
+
 function currentUserKey(key, action) {
   const script = `
     $ErrorActionPreference = 'Stop'
@@ -14,7 +26,7 @@ function currentUserKey(key, action) {
   });
 }
 
-function inspect(key) {
+export function inspect(key) {
   const output = currentUserKey(key, `
     $missing = @()
     $value = $null

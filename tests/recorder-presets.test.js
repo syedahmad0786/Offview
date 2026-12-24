@@ -6,7 +6,7 @@ import '../extension/shared/recorder.js';
 const { PRESETS, captureConfig, waitingWork } = globalThis.ABX.rec;
 const { withDefaults } = globalThis.ABX.privacy;
 
-test('presets match REVIEW 8.3', () => {
+test('presets have the agreed values', () => {
   assert.deepEqual([PRESETS.lite.mousemove, PRESETS.balanced.mousemove, PRESETS.full.mousemove], [150, 100, 50]);
   assert.deepEqual([PRESETS.lite.scroll, PRESETS.balanced.scroll, PRESETS.full.scroll], [300, 200, 100]);
   assert.deepEqual([PRESETS.lite.idleAfterMs, PRESETS.lite.tickMs], [3000, 8000]);
@@ -22,21 +22,23 @@ test('presets match REVIEW 8.3', () => {
   assert.deepEqual(PRESETS.full.slimDOM, { script: true, comment: true });
 });
 
-test('defaults: balanced, typed text masked, no canvas, images not inlined', () => {
+test('defaults: balanced, original typing except passwords, no canvas, images not inlined', () => {
   const { preset, record } = captureConfig(withDefaults({}), {});
   assert.equal(preset, PRESETS.balanced);
-  assert.equal(record.maskAllInputs, true);
+  assert.equal(record.maskAllInputs, false);
+  assert.deepEqual(record.maskInputOptions, { password: true });
   assert.equal(record.recordCanvas, false);
   assert.equal(record.inlineImages, false);
-  assert.deepEqual(record.sampling, { mousemove: 100, scroll: 200, input: 'last' });
+  assert.deepEqual(record.sampling, { mousemove: 100, scroll: 200 });
   assert.equal(record.checkoutEveryNms, 15 * 60000);
   assert.match(record.blockSelector, /video/);
-  assert.equal(record.maskTextSelector, '[contenteditable]:not([contenteditable="false"])');
+  assert.equal(record.maskTextSelector, undefined);
 });
 
-test('typed text is always masked, even when a stored setting says otherwise; iframes off blocks iframes; canvas on', () => {
-  const { record } = captureConfig({ ...withDefaults({}), maskAllInputs: false, recordIframes: false, recordCanvas: true, quality: 'full' }, {});
-  assert.equal(record.maskAllInputs, true);
+test('a legacy maskAllInputs setting cannot erase typed text; iframes off blocks iframes; canvas on', () => {
+  const { record } = captureConfig({ ...withDefaults({ maskAllInputs: true }), recordIframes: false, recordCanvas: true, quality: 'full' }, {});
+  assert.equal(record.maskAllInputs, false);
+  assert.deepEqual(record.maskInputOptions, { password: true });
   assert.equal(record.maskInputFn, undefined);
   assert.equal(record.blockSelector, 'iframe');
   assert.equal(record.recordCanvas, true);
@@ -83,4 +85,11 @@ test('strict privacy replaces prices and amounts at capture, whatever the replay
   }
   const off = withDefaults({});
   assert.equal(off.blur.amounts, false, 'prices and amounts are not blurred by default');
+});
+
+test('no class a page can know leaves out, masks or ignores anything, and no frame of its own passes for a player', () => {
+  const a = captureConfig(withDefaults({}), {}).record, b = captureConfig(withDefaults({}), {}).record;
+  for (const k of ['blockClass', 'ignoreClass', 'maskTextClass']) assert.match(a[k], /^off-\w{16,}$/);
+  assert.notEqual(a.blockClass, b.blockClass);
+  for (const s of PRESETS.lite.block) assert.ok(/^(?:video|audio|iframe\[src\^="(?:https?:)?\/\/[\w.-]+\/[^"]*"\])$/.test(s), s);
 });

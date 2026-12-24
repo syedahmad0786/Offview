@@ -1,7 +1,8 @@
-// regression: a Studio tab the worker opened for an agent video export closes when the job ends, in every outcome, and
+// A Studio tab the worker opened for an agent video export closes when the job ends, in every outcome, and
 // the closing changes no selected tab and no window focus. A Studio tab the person opened, or one they selected while
 // the job ran, stays open. A worker restart during the job does not leave the tab behind.
 // Usage: node tests/e2e/agent-video-tab.mjs   (starts its own Xvfb + openbox, like the other agent video suites)
+import { workerURL } from './worker-url.mjs';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -54,7 +55,7 @@ try {
     }
   });
   ctx = await nativeBrowser(profile, extension, dir);
-  await poll(async () => (await ctx.targets()).some(t => t.url === pageUrl('sw.js')), 'extension service worker');
+  await poll(async () => (await ctx.targets()).some(t => t.url === workerURL), 'extension service worker');
   const settings = await ctx.page(pageUrl('settings.html#agent'));
   await wait(settings, () => !!document.querySelector('#agent-on'), 'agent consent toggle');
   await settings.evaluate(async dumps => {
@@ -213,15 +214,16 @@ try {
     const studio = await studioPage(ids.restart);
     await wait(studio, () => window.__stalled === true, 'the job held mid-render', null, 30000);
     assert.deepEqual(Object.keys(await stored()), [String(tabId)], 'the opened tab is recorded in chrome.storage.session');
-    const worker = await ctx.target(pageUrl('sw.js'));
+    const worker = await ctx.target(workerURL);
     await worker.evaluate(() => { globalThis.__firstWorker = true; });
+    worker.cdp.close();
     await settings.cdp.send('ServiceWorker.enable');
     // the bridge state in chrome.storage.session outlives the worker: "connected" from before the stop is not the new host
     const stoppedAt = await settings.evaluate(() => Date.now());
     await settings.cdp.send('ServiceWorker.stopAllWorkers');
     await poll(async () => !(await ctx.targets()).some(t => t.id === worker.id), 'first worker stopped', 15000);
     await poll(() => settings.evaluate(async () => (await chrome.runtime.sendMessage({ cmd: 'agent.consent' }))?.enabled === true), 'restarted service worker', 15000);
-    const next = await ctx.target(pageUrl('sw.js'));
+    const next = await ctx.target(workerURL);
     assert.equal(await next.evaluate(() => globalThis.__firstWorker === true), false, 'a new worker instance started');
     await closed(tabId, 'the opened Studio tab closed when the worker came back');
     await wait(settings, async (after) => {

@@ -40,6 +40,18 @@ test('live tab-only activity uses the first replayable page clock and private si
   assert.equal(index.tabs[0].title, 'OMIT');
 });
 
+test('the Live view leaves out the page of a hidden conversation', () => {
+  const chatSource = { v: 1, source: 'page', tabId: 2, page: 'opened' };
+  const tab = (tabId, title) => ({ tabId, title, url: 'https://a.example/' + title });
+  const index = { session: { startedAt: 1, chatSource }, pages: [{ tabId: 1, t0: 2, t1: 6 }, { tabId: 2, t0: 2, t1: 6 }],
+    tabs: [tab(1, 'work'), tab(2, 'OMIT')], rows: [{ tabId: 2, ts: 5, kind: 'click', verb: 'Clicked', target: 'OMIT' }] };
+  assert.deepEqual(liveSession(index, {}, () => false, 50).tabs.map(t => t.tabId), [1, 2]);
+  index.session.chatHidden = true;
+  const model = liveSession(index, {}, () => false, 50);
+  assert.deepEqual(model.tabs.map(t => t.tabId), [1]);
+  assert.doesNotMatch(JSON.stringify([model.tabs, model.steps]), /OMIT/);
+});
+
 test('hidden conversations cannot feed live trace, its sources or its problem list', () => {
   const preview = [{ ...row('OMIT?', 200, 'codex'), intent: 'question', trace: { tool: 'Read' } }];
   const index = { session: { startedAt: 10, chatHidden: true }, rows: [], tabs: [], pages: [] };
@@ -72,4 +84,18 @@ for (const kind of ['claude', 'codex']) test(`${kind} preview: complete lines on
   assert.deepEqual(full.messages, (await readCodingSession(request, env)).messages);
   assert.equal((await read({ to: from + 60 })).stamp, undefined);
   assert.doesNotMatch(JSON.stringify(full), /OMIT|call_test_start|my-synthetic-task/);
+});
+
+test('the large place goes to the tab with the newest step, stays for a moment, and keeps what the person chose', async () => {
+  const { ago, atWork } = await import('../extension/live-work.js');
+  const tabs = [{ tabId: 1, start: 0 }, { tabId: 2, start: 5 }, { tabId: 3, start: 9000 }], steps = (...at) => new Map(at.map(([id, ts]) => [id, { ts }]));
+  let was = atWork(tabs.slice(0, 2), steps([1, 100]), null, null, 1000);
+  assert.deepEqual(was, { id: 1, since: 1000 });
+  assert.equal(atWork(tabs, steps([1, 100], [2, 1500]), was, null, 2000), was, 'not at every step');
+  was = atWork(tabs, steps([1, 100], [2, 1500]), was, null, 4000);
+  assert.deepEqual(was, { id: 3, since: 4000 }, 'a tab that opened is newer than a step before it');
+  assert.equal(atWork(tabs, steps([1, 100], [2, 9500]), was, 1, 9600).id, 1);
+  assert.equal(atWork(tabs.slice(0, 2), steps([1, 100]), was, 3, 4100).id, 1, 'one that closed gives its place away at once');
+  assert.equal(atWork([], new Map(), was, null, 5000), null);
+  assert.deepEqual([500, 3500, 59999, 60000, 130000].map(ago), ['Live', '3 s ago', '59 s ago', '1 min ago', '2 min ago']);
 });

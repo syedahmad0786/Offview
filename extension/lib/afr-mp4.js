@@ -1,4 +1,4 @@
-/*! mp4-muxer 5.2.2 by Vanilagy, MIT License (see THIRD_PARTY_NOTICES.md). Vendored unmodified ESM build, renamed. */
+/*! mp4-muxer 5.2.2 by Vanilagy, MIT License (see ../THIRD_PARTY_NOTICES.md). Vendored unmodified ESM build, renamed. */
 var __accessCheck = (obj, member, msg) => {
   if (!member.has(obj))
     throw TypeError("Cannot " + msg);

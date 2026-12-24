@@ -1,4 +1,4 @@
-// Capture health for agent recordings (regression slice 3): each keyed recording answers for its own tabs only, with
+// Capture health for agent recordings: each keyed recording answers for its own tabs only, with
 // tab ids and fixed wording (no address, title or page text). A tab that never attaches shows as not_attached with
 // a repair attempt, the watchdog keeps retrying with backoff, and once the tab can be reached it is recorded again
 // and the time it was not recorded is kept as a gap.
@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { holdTabs } from './held-tabs.mjs';
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'abx-keyed-health-'));
 const ext = path.join(root, 'extension');
@@ -28,7 +29,7 @@ chrome.scripting.executeScript = async (options) => {
 ` + await fs.readFile(swPath, 'utf8'));
 const server = http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/html' });
-  // an empty page into which an installed extension put its floating button (seen live in Aside, 11 Dec)
+  // an empty page into which an installed extension put its floating button (seen live in Aside)
   if (req.url.startsWith('/empty-button')) return res.end('<!doctype html><title>t</title><body><a id="bottomBar" style="position:fixed;right:8px;bottom:8px"><img src="chrome-extension://kobncfkmjelbefaoohoblamnbackjggk/icon.png" style="width:32px;height:32px"></a></body>');
   if (req.url.startsWith('/empty')) return res.end('');
   res.end('<!doctype html><title>SECRET-TITLE ' + req.url + '</title><button id="go">Open report</button><p id="note">loaded ' + req.url + '</p>');
@@ -118,7 +119,7 @@ try {
   // --- a tab that never attaches (the never-captured tab of the live Aside run) ---
   const stuck = await open('/stuck', groupId);
   await settings.evaluate((tabId) => chrome.storage.local.set({ abxTestInjection: { tabId }, abxTestInjectionHits: 0 }), stuck.tab.id);
-  const add = await agent('cmd=tabs.add&sessionKey=task-a&agent=aside&tabIds=' + stuck.tab.id, groupId);
+  const add = { ok: true, result: await holdTabs(browser.serviceWorkers()[0] || worker, 'task-a', stuck.tab.id) };
   const added = add.result?.tabs?.find((t) => t.tabId === stuck.tab.id);
   check('add-tabs says the tab joined but is not being captured', add.ok && added?.outcome === 'added' && added.capturing === false, add);
   const bad = await until(async () => {
@@ -205,7 +206,7 @@ try {
   const browserTab = (await newest()).id;
   const gallery = await open('/gallery', groupId);
   await settings.evaluate((tabId) => chrome.storage.local.set({ abxTestInjection: { tabId, message: 'The extensions gallery cannot be scripted.' }, abxTestInjectionHits: 0 }), gallery.tab.id);
-  const addU = await agent('cmd=tabs.add&sessionKey=task-u&agent=aside&tabIds=' + browserTab + ',' + gallery.tab.id, groupId);
+  const addU = { ok: true, result: await holdTabs(browser.serviceWorkers()[0] || worker, 'task-u', [browserTab, gallery.tab.id]) };
   check('pages no extension can record can be claimed, and are said not to be capturing', addU.ok && addU.result.tabs.every((t) => t.outcome === 'added' && t.capturing === false), addU);
   const cannot = await until(async () => {
     const h = await health('task-u', groupId);

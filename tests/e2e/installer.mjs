@@ -10,6 +10,8 @@ import { EXTENSION_ID, HOST_NAME } from '../../extension/agent/protocol.js';
 import { BROWSERS, findBrowsers } from '../../agent/install-browsers.mjs';
 import { registry } from '../../agent/winacl.mjs';
 import { poll } from './agent-video-browser.mjs';
+import { inSkill } from './aside-addresses.mjs';
+import { holdTabs } from './held-tabs.mjs';
 
 const win = process.platform === 'win32';
 if (win) assert.ok(process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted',
@@ -62,19 +64,18 @@ try {
   for (const record of info.setup.registry) assert.equal(record.missing[0], record.key.slice(5));
   assert.ok(output.includes(info.extension));
   assert.ok(info.host.startsWith(dir + path.sep));
-  const portable = path.join(dir, 'runtime', 'agent', 'skills', 'offview-record-this', 'SKILL.md');
+  const portable = path.join(dir, 'runtime', 'agent', 'skills', 'offview', 'SKILL.md');
   const portableText = fs.readFileSync(portable, 'utf8');
   assert.ok(output.includes(portable));
-  assert.match(portableText, /offview record "Task"/);
-  assert.match(portableText, /await browser\.coverage\(\)/);
-  assert.match(portableText, /offview save SESSION_ID/);
-  assert.match(portableText, /offview show SESSION_ID --no-steps/);
+  assert.match(portableText, /^offview start "Short task name" --private /m);
+  assert.match(portableText, /^offview stop ID$/m);
+  assert.match(portableText, /offview show ID --no-steps/);
   for (const file of [path.join(home, 'skills'), path.join(home, '.agents', 'skills')]) {
-    assert.equal(fs.readFileSync(path.join(file, 'offview-record-this', 'SKILL.md'), 'utf8'), portableText);
+    assert.equal(fs.readFileSync(path.join(file, 'offview', 'SKILL.md'), 'utf8'), portableText);
   }
   const aside = fs.readFileSync(path.join(home, '.aside', 'u', '0', 'skills', 'user', 'offview-record-this', 'SKILL.md'), 'utf8');
-  assert.match(aside, /cmd=stop&key=KEY&agent=aside&export=none/);
-  assert.match(aside, /Default, save without export:[\s\S]*export=none[\s\S]*Only if the person also requested a video or walkthrough[\s\S]*export=walkthrough[\s\S]*cmd=recording\.get/);
+  assert.equal(aside, fs.readFileSync(new URL('../../agent/skills/offview/aside.md', import.meta.url), 'utf8'));
+  assert.match(aside, /export=none'[\s\S]*If the person asked for a video too, use `export=walkthrough&presentation=plain`[\s\S]*`saved` true/);
   assert.doesNotMatch(install(), /Backup: /);
   fs.rmSync(cache, { recursive: true, force: true, maxRetries: 5 });
   console.log('npx installed outside its cache; removed the cache before starting Chromium.');
@@ -108,7 +109,7 @@ try {
   const checked = doctor.checks.filter(c => c.ok).map(c => c.name);
   for (const name of win ? BROWSERS : ['chromium']) assert.ok(checked.includes('registered: ' + name));
   for (const name of ['claude', 'codex', 'cursor', 'aside']) assert.ok(checked.includes('agent: ' + name));
-  for (const name of ['claude', 'codex']) assert.ok(checked.includes(`skill: ${name} / offview-record-this`));
+  for (const name of ['claude', 'codex']) assert.ok(checked.includes(`skill: ${name} / offview`));
   console.log('Doctor passed:', checked.join(', '));
   const cursor = JSON.parse(fs.readFileSync(path.join(home, '.cursor', 'mcp.json'))).mcpServers.offview;
   for (const agent of ['claude', 'codex']) {
@@ -118,7 +119,8 @@ try {
   console.log('Both managed coding-client entries launch the private MCP server; no recording starts on connect.');
   const tabId = await settings.evaluate(async () => (await chrome.tabs.query({ url: 'https://installer.example/*' }))[0].id);
   const sessionKey = 'install-e2e';
-  const start = mcp(cursor, 'offview_start', { scope: 'tabs', tabIds: [tabId], sessionKey });
+  const start = mcp(cursor, 'offview_start', { sessionKey });
+  await holdTabs(worker, sessionKey, tabId);
   assert.equal(start.recording, true);
   assert.equal(start.startedBy.agent, 'install-smoke');
   assert.equal(await settings.evaluate(() => chrome.action.getBadgeText({})), 'AI');
@@ -134,19 +136,18 @@ try {
   assert.match(fs.readFileSync(skill.file, 'utf8'), /Complete the local checklist/);
   console.log('The installed MCP client exported a redacted skill folder.');
   const command = async cmd => {
-    const address = aside.match(new RegExp(`chrome-extension://\\w+/agent\\.html\\?cmd=${cmd}&\\S+`))[0];
+    const address = inSkill(cmd);
     const p = await context.newPage();
-    await p.goto(address.replace('KEY', 'local-task').replace('&asideTask=TASK', '').replace('ID', storedId));
+    await p.goto(address.replace('KEY', 'local-task').replace('&asideTask=TASK', ''));
     await p.waitForFunction(() => window.offviewResult);
     const reply = await p.evaluate(() => window.offviewResult);
     await p.close();
     assert.ok(reply.ok, reply.error?.code);
     return reply.result;
   };
-  let storedId = String(tabId);
-  const owner = await command('start');
-  storedId = owner.sessionId;
-  assert.equal(owner.tabs[0].outcome, 'added');
+  let storedId = '';
+  storedId = (await command('start')).sessionId;
+  await holdTabs(worker, 'local-task', tabId);
   await page.click('button');
   const saved = await command('stop');
   assert.equal(saved.sessionId, storedId);
@@ -159,7 +160,10 @@ try {
   settings = await context.newPage();
   await settings.goto(`chrome-extension://${EXTENSION_ID}/settings.html#agent`);
   await poll(async () => await bridgeState() === 'connected', 'same profile reconnect', 90000);
-  const reopened = await command('recording.get');
+  const again = await context.newPage();
+  await again.goto(`chrome-extension://${EXTENSION_ID}/agent.html?cmd=recording.get&key=local-task&agent=aside&steps=false&id=${storedId}`);
+  await again.waitForFunction(() => window.offviewResult);
+  const reopened = (await again.evaluate(() => window.offviewResult)).result;
   assert.equal(reopened.recording.id, storedId);
   assert.equal(reopened.recording.recording, false);
   assert.ok(reopened.recording.endedAt > 0 && reopened.recording.interactions > 0);

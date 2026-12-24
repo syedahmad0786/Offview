@@ -107,6 +107,7 @@ try {
     await rig.send({ cmd: 'stop' });
     await page.close();
     const studio = await rig.browser.newPage();
+    await studio.addInitScript(() => { window.__abxExportInStudio = true; });
     await studio.goto(new URL('/viewer.html?session=' + id, rig.worker.url()).href);
     const frame = studio.locator('.tile-cam iframe');
     await frame.contentFrame().locator('button').waitFor();

@@ -7,6 +7,7 @@ import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { chromium } from 'playwright';
 import { A, B } from '../aside-fixture.mjs';
+import { holdTabs } from './held-tabs.mjs';
 
 if (process.platform === 'win32') process.exit(0);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'offview-aside-'));
@@ -15,7 +16,7 @@ fs.mkdirSync(out, { recursive: true });
 const profile = path.join(tmp, 'profile'), ext = path.resolve('extension');
 const env = { ...process.env, OFFVIEW_AGENT_DIR: path.join(tmp, 'agent'), OFFVIEW_MEDIA_DIR: path.join(tmp, 'media'), OFFVIEW_ASIDE_DB: path.join(tmp, 'bayside.sqlite') };
 const db = new DatabaseSync(env.OFFVIEW_ASIDE_DB);
-db.exec('CREATE TABLE bayside_events(session TEXT, seq INTEGER, epoch INTEGER, at INTEGER, kind TEXT, body TEXT, PRIMARY KEY(session,seq))');
+db.exec('PRAGMA journal_mode=WAL; CREATE TABLE bayside_events(session TEXT, seq INTEGER, epoch INTEGER, at INTEGER, kind TEXT, body TEXT, PRIMARY KEY(session,seq))');
 const insert = db.prepare('INSERT INTO bayside_events VALUES (?,?,0,?,?,?)');
 let seq = 0;
 function speak(task, role, text, at = Date.now(), parts = []) {
@@ -34,6 +35,8 @@ fs.mkdirSync(profile);
 execFileSync(process.execPath, ['agent/install.mjs', '--profile-dir', profile], { env });
 const ctx = await chromium.launchPersistentContext(profile, { channel: 'chromium', headless: true, viewport: { width: 1440, height: 900 },
   env, acceptDownloads: true, args: ['--disable-extensions-except=' + ext, '--load-extension=' + ext, '--auto-accept-this-tab-capture'] });
+// Covers Studio's own renderers (Save as, no WebCodecs); background exports are tests/e2e/background-export.mjs.
+await ctx.addInitScript(() => { window.__abxExportInStudio = true; });
 ctx.on('page', p => p.on('pageerror', e => console.error('Page error:', e.message)));
 const decode = (file, name, expected = ['chat', 'old', 'chat', 'new', 'chat']) => {
   const pixels = execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-vf', 'fps=5,scale=160:90', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 32 << 20 });
@@ -68,7 +71,7 @@ try {
     const db = await openDB();
     const steps = await getAllBySession(db, 'steps', sid);
     return { endedAt: (await get(db, 'sessions', sid)).endedAt, chat: steps.filter(s => s.kind === 'chat').sort((a,b) => a.ts - b.ts),
-      clicks: steps.filter(s => s.kind === 'click').map(s => s.tabId), chunks: [...new Set((await getAllBySession(db, 'chunks', sid)).map(c => c.tabId))] };
+      clicks: steps.filter(s => s.kind === 'click').sort((a,b) => a.ts - b.ts).map(s => s.tabId), chunks: [...new Set((await getAllBySession(db, 'chunks', sid)).map(c => c.tabId))] };
   }, id);
   const key = 'record-this-test';
   const command = async (q) => {
@@ -104,7 +107,8 @@ try {
   const task = await command('cmd=status');
   const start = task.startedAt;
   assert.ok(task.recording);
-  const claim = await command('cmd=tabs.add&tabIds=' + ids['/old']);
+  assert.equal((await command('cmd=tabs.add&tabIds=' + ids['/old'])).tabs[0].outcome, 'not_yours');
+  const claim = await holdTabs(worker, key, ids['/old']);
   assert.equal(claim.tabs[0].preexisting, true);
   assert.equal(claim.tabs[0].outcome, 'added');
   insert.run(A, ++seq, start, 'turnEnd', JSON.stringify({ kind: 'turnEnd', turnId: 'panel' }));
@@ -189,6 +193,7 @@ try {
   const laterVideo = path.join(out, 'later.mp4');
   fs.copyFileSync(again.video.path, laterVideo);
   decode(laterVideo, 'Later task export');
+  await studio.click('#blur'); // Studio starts with blur off
   await studio.click('.cv-m[data-i="1"] .cv-t');
   await studio.waitForSelector('.aside-page:not([hidden])');
   await studio.waitForSelector('.aside-page .abx-redact');
@@ -196,10 +201,33 @@ try {
   await studio.click('#mGrid');
   await studio.waitForSelector('.tile.is-grid');
   assert.ok(await studio.locator('.aside-page').isVisible());
+  const [chatBox, tabBox] = await Promise.all([studio.locator('.aside-page').boundingBox(), studio.locator('.tile.is-grid').first().boundingBox()]);
+  assert.ok(chatBox.x < tabBox.x || chatBox.y < tabBox.y, 'the chat is the first tile of Grid');
+  assert.match(await studio.innerText('.aside-page'), /^Aside task\s+Drawn from the task’s chat, not a picture of the sidebar/);
   await studio.screenshot({ path: path.join(out, 'grid.png') });
   await studio.click('#mDirector');
+  await studio.click('#export');
+  await studio.click('[data-presentation="clean"]');
+  assert.match(await studio.innerText('#insExport'), /Chat \(Aside task\) · 2 page tabs/);
+  const cleanDownload = studio.waitForEvent('download', { timeout: 300000 });
+  await studio.click('#insExport [data-go]');
+  const cleanZip = path.join(out, 'clean.zip');
+  await (await cleanDownload).saveAs(cleanZip);
+  const cleanDir = path.join(out, 'clean');
+  fs.mkdirSync(cleanDir, { recursive: true });
+  execFileSync('unzip', ['-qo', cleanZip, '-d', cleanDir]);
+  const { lanes } = JSON.parse(fs.readFileSync(path.join(cleanDir, 'index.json'), 'utf8'));
+  assert.deepEqual(lanes.map(l => [l.lane, l.kind, l.file.slice(0, 7)]).slice(0, 3), [[0, 'chat', 'lane-00'], [1, 'page', 'lane-01'], [2, 'page', 'lane-02']]);
+  const tasks = lanes.slice(3);
+  assert.deepEqual(tasks.map(l => [l.lane, l.kind, l.part]), tasks.length > 1 ? [[3, 'task', 'short'], [4, 'task', 'whole']] : [[3, 'task', 'whole']], 'the whole task comes after them');
+  assert.deepEqual(tasks.map(l => l.file.replace('-unblurred', '')), tasks.length > 1 ? ['task.mp4', 'task-full.mp4'] : ['task.mp4'], 'in a file of its own');
+  assert.equal(lanes[0].label, 'Aside task');
+  const laneFrames = execFileSync('ffprobe', ['-v', 'error', '-count_frames', '-show_entries', 'stream=nb_read_frames', '-of', 'csv=p=0', path.join(cleanDir, lanes[0].file)], { encoding: 'utf8' });
+  assert.equal(Number(laneFrames), lanes[0].frames);
+  await studio.waitForFunction(() => !window.__abx.exporting);
   for (const cut of ['full', 'walkthrough']) {
     await studio.click('#export');
+    await studio.click('[data-presentation="guided"]');
     await studio.click(`[data-length="${cut}"]`);
     if (cut === 'walkthrough') await studio.waitForFunction(() => document.querySelector('.xd-length')?.textContent.includes('cards'));
     const download = studio.waitForEvent('download', { timeout: 120000 });
@@ -221,7 +249,8 @@ try {
   insert.run(C, ++seq, Date.now(), 'turnStart', JSON.stringify({ kind: 'turnStart', turnId: 'compare' }));
   speak(C, 'assistant', 'I will check the two order pages in sequence.');
   const freshId = await settings.evaluate(async u => (await chrome.tabs.query({})).find(tab => tab.url === u).id, fresh.url());
-  const complete = await command('cmd=start&asideTask=' + C + '&scope=tabs&tabIds=' + ids['/old'] + ',' + freshId);
+  const complete = await command('cmd=start&asideTask=' + C);
+  await holdTabs(worker, key, [ids['/old'], freshId]);
   await command('cmd=say&role=person&kind=instruction&text=Paraphrased+request');
   await command('cmd=note&title=Task&text=Different+task+summary');
   speak(C, 'assistant', '', Date.now(), [{ type: 'thinking', thinking: 'The blue order came first, so I will verify its status before comparing totals.', thinkingSignature: 'HIDDEN-SIGNATURE' },
@@ -299,7 +328,8 @@ try {
   assert.match(await transcript.textContent('.cv-m.k-thinking'), /\[hidden\]/);
   await settings.click('label[for="aside-chat"]');
   await settings.waitForFunction(async () => (await chrome.runtime.sendMessage({ cmd: 'agent.consent' })).asideChat === false);
-  const off = await command('cmd=start&asideTask=' + A + '&scope=tabs&tabIds=' + ids['/old']);
+  const off = await command('cmd=start&asideTask=' + A);
+  await holdTabs(worker, key, ids['/old']);
   speak(A, 'user', 'Do not capture this message');
   await old.click('button');
   await command('cmd=stop');

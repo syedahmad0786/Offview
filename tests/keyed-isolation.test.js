@@ -10,7 +10,7 @@ import { portableDump } from '../extension/db.js';
 import { fakeDeps } from './agent-fakes.mjs';
 import { toRequest } from '../agent/offview.mjs';
 
-// regression: a record made with a key stays its key's alone, also after it was restored from a file that holds no key.
+// A record made with a key stays its key's alone, also after it was restored from a file that holds no key.
 const req = (cmd, args = {}, agent = 'aside') => ({ v: 1, id: 'r', cmd, args, agent });
 const native = { via: 'native' };
 const subtle = (globalThis.crypto || webcrypto).subtle;
@@ -40,7 +40,7 @@ test('a keyed record restored without its key refuses every other caller and let
   assert.equal(row.startedBy.callerKey, undefined, 'the file holds no key');
   assert.deepEqual([row.startedBy.keyed, typeof row.startedBy.keyTag], [true, 'string']);
   db.sessions.set('rec1', row);
-  // same agent name, no key: before regression this was legacy name ownership and got in
+  // same agent name, no key: this was once legacy name ownership and got in
   let res = await r.handle(req('recording.get', { id: 'rec1' }), native);
   assert.equal(res.error?.code, 'not_found', 'no key, same name');
   res = await r.handle(req('recording.get', { id: 'rec1', sessionKey: 'someone-else' }), native);
@@ -80,7 +80,7 @@ test('a record from before the marker, with neither key nor marker (an old seale
   const listed = await r.handle(req('recordings.list', {}), native);
   assert.equal(JSON.stringify(listed.result).includes('"pre"'), false, 'not listed by name');
   // a new keyless start is marked, so its name owns it
-  const id = (await r.handle(req('start', { scope: 'tabs', tabIds: [11] }), native)).result.sessionId;
+  const id = (await r.handle(req('start', {}), native)).result.sessionId;
   assert.equal(db.sessions.get(id)?.startedBy?.keyed ?? db.started.at(-1).startedBy.keyed, false);
 });
 
@@ -106,7 +106,7 @@ test('tabs.grant: the owner names another task by its public handle, never its k
   assert.equal(validateRequest(req('tabs.grant', { sessionKey: 'a' })).ok, false, 'to is required');
   assert.equal((await r2.handle(req('tabs.grant', { to: HB }), native)).error.code, 'bad_request', 'only a keyed owner grants');
   assert.equal((await r2.handle(req('tabs.grant', { sessionKey: 'a', to: HB }), native)).ok, false, 'nothing live for the caller');
-  const id = (await r2.handle(req('start', { sessionKey: 'a', scope: 'tabs', tabIds: [11] }), native)).result.sessionId;
+  const id = (await r2.handle(req('start', { sessionKey: 'a' }), native)).result.sessionId;
   // a key is not a handle: it is refused before anything reaches the recorder
   const n = grants.length;
   for (const to of ['b', 'other-task-key-12345678', 'task-short']) {
@@ -139,7 +139,7 @@ test('the grant handle: derived from the key under the browser secret, apart fro
   const s = await secret(7);
   const { deps, db } = fakeDeps({ keyTag: (k) => keyTag(s, k) });
   const r = createRouter(deps);
-  const start = await r.handle(req('start', { sessionKey: 'owner-key-1', scope: 'tabs', tabIds: [11] }), native);
+  const start = await r.handle(req('start', { sessionKey: 'owner-key-1' }), native);
   const id = start.result.sessionId;
   db.sessions.get(id).startedBy.handle = h;
   const st = await r.handle(req('status', { sessionKey: 'owner-key-1' }), native);

@@ -106,6 +106,7 @@ try {
   const pii = longReview();
   pii.steps.find(m => m.intent === 'question').text = 'Ask pat@example.org?';
   await open(pii);
+  await page.click('#blur'); // Studio starts with blur off
   await page.click('.tl-lab.problem-row');
   assert.doesNotMatch(await pane.innerHTML(), /pat@example/);
   await page.click('#blur');

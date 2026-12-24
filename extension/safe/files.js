@@ -126,11 +126,25 @@ export async function appendRecords(dir, name, size, records) {
 }
 
 // read(offset, length) over a file, for core/safe-format.js readRecords. Null when the file is not there.
+// A recording is thousands of small records and each read of a file is a round trip to the browser process, so a
+// small read takes a whole block and the reads after it are served from that block.
+const READ_BLOCK = 1024 * 1024;
 export async function openFile(dir, name) {
   const handle = await orNull(dir.getFileHandle(name));
   if (!handle) return null;
   const file = await handle.getFile();
-  return { size: file.size, read: async (offset, length) => new Uint8Array(await file.slice(offset, offset + length).arrayBuffer()) };
+  const bytes = async (offset, length) => new Uint8Array(await file.slice(offset, offset + length).arrayBuffer());
+  let start = 0, block = new Uint8Array(0);
+  return { size: file.size, read: async (offset, length) => {
+    if (length >= READ_BLOCK) return bytes(offset, length);
+    if (offset < start || offset + length > start + block.length) {
+      const next = await bytes(offset, READ_BLOCK);
+      start = offset;
+      block = next;
+      return next.slice(0, length);
+    }
+    return block.slice(offset - start, offset - start + length);
+  } };
 }
 export async function removeFile(dir, name) {
   try { await dir.removeEntry(name); } catch (e) { if (!missing(e)) throw e; }
@@ -146,7 +160,7 @@ export async function removeRecording(id) {
   if (!dir) return 0;
   const { bytes } = await listRecording(dir);
   await root.removeEntry(name, { recursive: true });
-  files.forEach((_, key) => { if (key.startsWith(name + '/')) files.delete(key); });
+  files.forEach((_, key) => { if (key.startsWith(name + '/')) { files.delete(key); blocks.delete(key); } });
   return bytes;
 }
 
@@ -158,6 +172,39 @@ export async function removeRecording(id) {
 // so bytes that changed on disk are refused here and never reach a decoder.
 const NAMED = /^(?:s-[a-z0-9]{6,24}\.abx|j-\d{8}-\d{8}\.seg|d-\d{8}\.seg)$/;
 const files = new Map();
+// A long recording is tens of thousands of small records, and each read of a file is a round trip to the browser
+// process: a small record is served from the megabyte around it, and a few such blocks are kept for each file. What
+// was read stays right, because a file only ever grows at its end; a block that ends before the record does (the
+// file was shorter when it was read) is read again.
+const BLOCK = 1024 * 1024, BLOCKS = 4;
+const blocks = new Map(); // key of the file -> Map(block number -> bytes), the oldest first
+async function blockOf(key, got, n) {
+  let kept = blocks.get(key);
+  if (!kept) {
+    if (blocks.size > 8) blocks.clear();
+    blocks.set(key, kept = new Map());
+  }
+  let block = kept.get(n);
+  if (block) { kept.delete(n); kept.set(n, block); return block; }
+  block = new Uint8Array(await got.slice(n * BLOCK, (n + 1) * BLOCK).arrayBuffer().catch(() => new ArrayBuffer(0)));
+  kept.set(n, block);
+  if (kept.size > BLOCKS) kept.delete(kept.keys().next().value);
+  return block;
+}
+async function bytesOf(key, got, offset, length) {
+  if (length >= BLOCK) return new Uint8Array(await got.slice(offset, offset + length).arrayBuffer().catch(() => new ArrayBuffer(0)));
+  const first = Math.floor(offset / BLOCK), last = Math.floor((offset + length - 1) / BLOCK);
+  const out = new Uint8Array(length);
+  for (let n = first, done = 0; n <= last; n++) {
+    let block = await blockOf(key, got, n);
+    const from = Math.max(offset, n * BLOCK) - n * BLOCK, want = Math.min(offset + length, (n + 1) * BLOCK) - n * BLOCK - from;
+    if (block.length < from + want) { blocks.get(key)?.delete(n); block = await blockOf(key, got, n); }
+    if (block.length < from + want) return null;
+    out.set(block.subarray(from, from + want), done);
+    done += want;
+  }
+  return out;
+}
 export async function readSafeBytes(id, f) {
   const [file_, offset, length] = f;
   if (!NAMED.test(file_)) throw new DOMException('This part of the recording could not be read from disk.', 'NotReadableError');
@@ -175,9 +222,10 @@ export async function readSafeBytes(id, f) {
       files.set(key, file);
     }
     const got = await file.catch(() => null);
-    const bytes = got && offset + length <= got.size ? new Uint8Array(await got.slice(offset, offset + length).arrayBuffer().catch(() => new ArrayBuffer(0))) : null;
+    const bytes = got && offset + length <= got.size ? await bytesOf(key, got, offset, length) : null;
     if (bytes && bytes.length === length && (f.length < 5 || crc32(bytes, f[3]) === f[4])) return bytes;
     files.delete(key);
+    blocks.delete(key);
     if (file_[0] === 'd' ? again >= 4 : !kept || again) throw new DOMException('This part of the recording could not be read from disk.', 'NotReadableError');
     if (file_[0] === 'd') await new Promise((resolve) => setTimeout(resolve, 15 * (again + 1) ** 2));
   }

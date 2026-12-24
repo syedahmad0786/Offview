@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
 import { CHAT_MAX } from '../extension/core/conversation.js';
+import { uncovered } from '../extension/core/studio-page.js';
 import { sensitivePart } from '../extension/core/code-changes.js';
 import { hidePaths } from '../extension/core/aside-display.js';
 import '../extension/shared/detect.js';
 import { cap } from './aside-chat.mjs';
+import { hideTyped } from './terminal-hide.mjs';
 
 const MAX_TITLE = 200;
 const line = (s) => typeof s === 'string' ? s.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim() : '';
@@ -11,10 +13,15 @@ export const shortLine = (s) => { const t = line(s); return t.length > MAX_TITLE
 const hideSecrets = (s) => s.replace(/-----BEGIN [^\r\n]*PRIVATE KEY-----[\s\S]*/g, '[secret]')
   .replace(/((?:--?[\w-]{0,40}(?:pass(?:word)?|token|secret|key|credential|auth)|-u|--user|bearer|basic)[=\s]+|(?:authorization|cookie|set-cookie|[\w-]{0,40}(?:token|password|secret|api[-_]?key))\s*[:=]\s*)[^\r\n]*/gi, '[secret]')
   .replace(/([a-z]+:\/\/)[^/\s]+@/gi, '$1[secret]@');
-const placeholders = (s) => globalThis.ABX.detect.placeholderText(s, { names: true, amounts: true });
+// A recording holds commands and their output as they were: keys, tokens and card numbers never enter it, but a name, an
+// address or an amount is blur's to cover, in Studio and in exports. Long IDs stay out too: a key whose label nobody knows
+// is only told by its form.
+const SECRETS_ONLY = uncovered({});
+SECRETS_ONLY.pageBlur.categories.ids = true;
+const placeholders = (s) => globalThis.ABX.detect.placeholderText(s, SECRETS_ONLY);
 export function terminalText(s) {
   if (typeof s !== 'string' || !s.trim()) return '';
-  const clean = hidePaths(hideSecrets(s.slice(0, CHAT_MAX + 512).replace(/\x1b\[[0-9;]*[a-z]/gi, '')));
+  const clean = hidePaths(hideSecrets(hideTyped(s.slice(0, CHAT_MAX + 512).replace(/\x1b\[[0-9;]*[a-z]/gi, ''))));
   return cap(placeholders(clean));
 }
 export const TOOL_NAME = /^[A-Za-z0-9_.:-]{1,64}$/;
@@ -50,6 +57,6 @@ export function fileSource(v) {
   if (/:/.test(base) || base === '~' || (folder && HOMES.test(folder))) return null;
   const keep = folder && !/:/.test(folder) && folder !== '~' && !(above && HOMES.test(above)) && !(parts.length === 2 && /^[/\\]/.test(v) && folder === 'root');
   const value = keep ? folder + '/' + base : base;
-  if (value.length > MAX_SOURCE || /@/.test(value) || line(value) !== value || scrubs(value) || hidePaths(value) !== value) return null;
+  if (value.length > MAX_SOURCE || line(value) !== value || scrubs(value) || hidePaths(value) !== value) return null;
   return { kind: 'file', value };
 }

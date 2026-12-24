@@ -28,7 +28,10 @@ export function fmtBytes(n) {
   return (b / 1073741824).toFixed(2) + ' GB';
 }
 
+export const validTime = ts => Number.isFinite(ts) && ts > 0 && ts <= 8.64e15;
+
 export function fmtDate(ts, now = Date.now()) {
+  if (!validTime(ts)) return 'Date unknown';
   const d = new Date(ts);
   const today = new Date(now); today.setHours(0, 0, 0, 0);
   const day = new Date(ts); day.setHours(0, 0, 0, 0);
@@ -43,6 +46,13 @@ export function fmtDate(ts, now = Date.now()) {
 
 export function hostOf(url) {
   try { return new URL(url).hostname.replace(/^www\./, ''); } catch (e) { return ''; }
+}
+
+// "offview-2026-12-19-1415": a file name from the recording's start time alone (local time), never from its pages
+export function neutralFileBase(startedAt) {
+  const d = new Date(Number.isFinite(startedAt) ? startedAt : Date.now());
+  const p = (n) => String(n).padStart(2, '0');
+  return Number.isNaN(d.getTime()) ? 'offview-recording' : `offview-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
 }
 
 export function shortUrl(u) {

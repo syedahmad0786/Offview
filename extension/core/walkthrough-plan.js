@@ -2,9 +2,12 @@
 // (core/export-scenes.js buildScenePlan's shape), so the task's own walkthrough, an agent's video with cut
 // "walkthrough" and Studio's Length "Walkthrough" are the same clips, in the same order, for the same number of
 // frames. Pure.
+import { taskPlan } from './task-waits.js';
 import { buildScenePlan } from './export-scenes.js';
 import { plainScenePlan } from './plain-video.js';
 import { EDIT_LIMITS, shorten } from './edit-list.js';
+import { listBullets, saidText } from './aside-display.js';
+import { CHAT_HIDDEN } from './conversation.js';
 
 const reveal = c => c.asideThrough == null ? {} : { asideFrom: c.asideFrom, asideThrough: c.asideThrough, ...(c.asideBatch && { asideBatch: c.asideBatch }) };
 const pageTiming = c => ({ ...(c.tool != null ? { tool: c.tool } : {}), ...(c.leadMs != null ? { leadMs: c.leadMs } : {}), ...(c.inclusiveEnd && { inclusiveEnd: true }) });
@@ -24,7 +27,7 @@ export function atSpeed(edit, speed = 1) {
 // plan needs besides. Plain data, so it travels in an export job.
 //   compiled: compileEdit's result. lanes: [{ lane, tabId, site }]. start: the recording's start (epoch ms).
 //   sources: for each item, where a card's text came from ({ note: ms, as: 'title' | 'text' | 'both' } |
-//   { message: ms } | null), so an export that shows unblurred text can draw the person's own words in the same
+//   { message: ms } | { message: ms, as: 'subtitle' } for the opening card | null), so an export that shows unblurred text can draw the person's own words in the same
 //   card for the same frames (ownCard).
 export function storyForPlan(compiled, { lanes, start, fps, speed = 1, sources = [] }) {
   return { fps, speed, start, lanes: lanes.map((l) => ({ lane: l.lane, tabId: l.tabId, site: l.site })),
@@ -93,7 +96,15 @@ export function ownCard(card, model, start) {
   if (src.message != null) {
     // a message said after the last page change stands at the end on the timeline
     const m = (model.chat || []).find((c) => near(Math.min(model.end ?? c.ts, c.ts), src.message));
-    return m ? { title: card.title, text: shorten(String(m.text || '').replace(/\s+/g, ' '), EDIT_LIMITS.maxCardText) } : null;
+    // the agent's own words as the story's card has them (core/story.js): a list's items apart, no Markdown marks
+    const words = m && (m.role === 'person' ? String(m.text || '') : saidText({ ...m, text: listBullets(String(m.text || '')) }));
+    // the opening card: the recording's name with the request under it (core/story.js narration)
+    // A name that repeats the conversation was hidden with it (CHAT_HIDDEN, core/conversation.js): it stays hidden.
+    if (m && src.as === 'subtitle') {
+      const name = typeof model.session?.name === 'string' && card.title !== CHAT_HIDDEN ? model.session.name.trim() : '';
+      return { title: name ? shorten(name, EDIT_LIMITS.maxText) : card.title, text: shorten(words.replace(/\s+/g, ' '), EDIT_LIMITS.maxText) };
+    }
+    return m ? { title: card.title, text: shorten(words.replace(/\s+/g, ' '), EDIT_LIMITS.maxCardText) } : null;
   }
   if (src.note == null) return null;
   const n = (model.steps || []).find((s) => s.kind === 'note' && near(s.ts, src.note));
@@ -108,6 +119,7 @@ export function ownCard(card, model, start) {
 // time), else Studio's own scene plan (Full recording, a selection, the grid).
 export const storyApplies = (job) => !!job && job.skip === true && job.layout === 'director' && !!job.story;
 export function scenePlanOf(model, job) {
+  if (job.presentation === 'task' && !job.whole) return taskPlan(model, job);
   if (job.presentation === 'plain') {
     const plan = plainScenePlan(model, job);
     if (plan) return plan;

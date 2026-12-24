@@ -7,20 +7,39 @@ import { recordingResult } from '../extension/agent/recording-alert.js';
 import { createRouter } from '../extension/agent/router.js';
 import { modelWindowReceipt, windowReceipt, workspaceNotice } from '../extension/core/window-coverage.js';
 import { fakeDeps } from './agent-fakes.mjs';
+import { opened } from './e2e/aside-addresses.mjs';
 
-test('installed task instructions request the task window, report its receipt and keep explicit pages only', () => {
+test('installed task instructions request the task window and keep explicit pages only', async () => {
   const skill = configureAgent('aside', null, null);
-  assert.match(skill, /before Start say in visible assistant text: .*this browser window as video if window video is on/);
-  assert.match(skill, /Right after Start read result\.windowCapture .*Workspace coverage will be partial/);
-  assert.match(skill, /pages-only request, use screen=off instead of screen=window, omit &workspace=true/);
-  assert.match(skill, /cmd=choose-task&key=KEY&screen=window&workspace=true/);
-  assert.match(skill, /cmd=open&key=KEY&start=true&screen=window&workspace=true/);
-  assert.match(skill, /cmd=start&scope=tabs&tabIds=ID&key=KEY&screen=window&workspace=true/);
-  assert.match(skill, /read windowCapture in the Stop result and report it in the final visible reply/);
-  assert.doesNotMatch(skill, /screen=off&workspace=true/);
+  assert.match(skill, /Only when it prints `"recording":true`, say once: “Offview is recording this task: its pages, this chat, and this window if window video is on\.”/);
+  const page = /^chrome-extension:\/\/olplfnonafpagchbloonfimafnjienhj\/agent\.html\?agent=aside&key=([a-z0-9]{32})&cmd=(.+)$/;
+  const asked = async session => (await opened(session)).map(address => address.match(page).slice(1));
+  const [[key, start], [sameKey, stop]] = await asked({ id: 'taskMAIN01' });
+  assert.deepEqual([start, stop, sameKey], ['start&asideTask=taskMAIN01&screen=window&workspace=true', 'stop&export=none', key]);
+  for (const none of [undefined, null, {}, { id: null }, { id: '' }]) assert.equal((await asked(none))[0][1], 'choose-task&screen=window&workspace=true', 'without a task ID the person chooses');
+  assert.match(skill, /If it prints `"waiting":true`, Aside gave no task ID\. Ask once/);
+  assert.match(skill, /A tab that was open before the start is not recorded/);
+  assert.match(skill, /If only the window video is off or missing, say so in a few words, not as a fault/);
+  assert.doesNotMatch(skill, /start&scope=tabs|tabs\.add|screen=off&workspace=true/);
+  assert.match(skill, /Do not start a second time/);
   assert.equal(toolList().find(t => t.name === 'offview_start').inputSchema.properties.workspace.type, 'boolean');
   assert.deepEqual(toRequest(['record', '--workspace', 'Task']).args, { name: 'Task', workspace: true,
     screen: 'off', autopilot: { exportVideo: false, exportSop: false } });
+});
+
+test('no warning is shown just because window video was not asked for, from the agent page or the command line', async () => {
+  for (const via of ['page', 'native']) {
+    const { deps, db } = fakeDeps();
+    const router = createRouter(deps);
+    const args = { sessionKey: 'owner', workspace: true, screen: 'off' };
+    const run = (cmd, args) => router.handle({ cmd, args, agent: 'aside' }, { via, callerTab: { id: 11, windowId: 1 } });
+    const { result } = await run('start', args);
+    assert.equal(result.windowRequest, via === 'page' ? 'not_requested' : undefined);
+    assert.equal(result.workspaceCoverage, 'pages');
+    for (const cmd of ['start', 'status', 'stop']) assert.equal(recordingResult(cmd, args, result).recordingAlert, undefined);
+    assert.equal((await run('start', { ...args, screen: 'window' })).ok, false);
+    assert.equal(db.live.size, 1);
+  }
 });
 
 test('workspace intent cannot name a window, broaden scope, replace a running choice or change owners', async () => {
@@ -38,18 +57,18 @@ test('workspace intent cannot name a window, broaden scope, replace a running ch
   assert.equal(db.live.size, 0);
   assert.equal(db.openedTabs.length, 0);
   const started = (await run('open', open)).result;
-  assert.equal(started.workspaceCoverage, 'partial');
+  assert.equal(started.workspaceCoverage, 'pages');
   assert.equal((await run('start', request)).result.reused, true);
   assert.equal((await run('start', key)).error.code, 'conflict');
   assert.equal((await run('open', { ...open, workspace: false })).error.code, 'conflict');
-  assert.equal((await run('open', { ...key, url: open.url })).result.workspaceCoverage, 'partial');
+  assert.equal((await run('open', { ...key, url: open.url })).result.workspaceCoverage, 'pages');
   const id = started.sessionId;
   assert.equal((await run('recording.get', { id, sessionKey: 'other' })).error.code, 'not_found');
   for (const cmd of ['status', 'stop', 'recording.get']) {
     const r = (await run(cmd, cmd === 'recording.get' ? { ...key, id } : key)).result;
     assert.equal(r.screen, 'off');
     assert.equal(r.windowCapture, undefined);
-    assert.match(recordingResult(cmd, {}, r).recordingAlert, /Partial workspace coverage/);
+    assert.doesNotMatch(recordingResult(cmd, {}, r).recordingAlert || '', /workspace coverage|window/i);
   }
   assert.equal((await run('start', key)).result.workspaceCoverage, undefined);
   assert.equal((await run('start', request)).error.code, 'conflict');
@@ -88,14 +107,10 @@ test('from the agent page a workspace task may film its own window, and its rece
   }
 });
 
-test('workspace receipts preserve distinct page warnings without counting a window or repeating the warning', () => {
-  const startedBy = { screen: 'off', workspace: true };
-  const receipt = modelWindowReceipt({ session: { startedBy }, tabs: [] });
-  assert.equal(receipt.message, workspaceNotice);
-  assert.equal(receipt.coverage, 'missing');
-  assert.equal(receipt.frames, 0);
-  assert.equal(modelWindowReceipt({ session: { startedBy: { screen: 'off' } }, tabs: [] }), null);
-  const health = recordingResult('health', {}, { workspaceCoverage: 'partial', state: 'ok', tabs: [] });
+test('Studio reports no missing window video when none was asked for, and a video that was asked for and missed is still said once', () => {
+  for (const workspace of [true, undefined]) assert.equal(modelWindowReceipt({ session: { startedBy: { screen: 'off', workspace } }, tabs: [] }), null);
+  const windowCapture = windowReceipt({ startedBy: { screen: 'window', workspace: true }, windowMissed: 'off' }, []);
+  const health = recordingResult('health', {}, { workspaceCoverage: 'partial', windowCapture, state: 'ok', tabs: [] });
   for (const cmd of ['start', 'status']) {
     const r = recordingResult(cmd, {}, health);
     assert.match(r.recordingAlert, /No task page/);

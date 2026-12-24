@@ -36,7 +36,7 @@ const assets = http.createServer((req, res) => {
   if (p === '/cors.css') return css(res, '.cors{color:rgb(31,32,133)}', { 'Access-Control-Allow-Origin': '*' });
   if (p === '/foreign.css') return css(res, '.foreign{display:none}', { 'Access-Control-Allow-Origin': '*' });
   if (p === '/imported-nocors.css') return css(res, '.imported-x{color:rgb(4,5,106)}');
-  // regression: sheets that are imported by an address without a scheme
+  // Sheets that are imported by an address without a scheme
   if (p === '/schemeless-link.css') return css(res, '.schemeless-link{color:rgb(70,71,172)}');
   if (p === '/schemeless-style.css') return css(res, '.schemeless-style{color:rgb(73,174,75)}');
   if (p === '/schemeless-late.css') return css(res, '.schemeless-late{color:rgb(176,77,78)}');
@@ -116,14 +116,14 @@ const site = http.createServer(async (req, res) => {
   if (p.startsWith('/chunks/')) return css(res, '.part{display:block}');
   if (p === '/late-same.css') return css(res, '.late-same{color:rgb(125,26,27)}');
   if (p === '/slow.css') { await sleep(3000); return css(res, '.slow{color:rgb(28,29,130)}'); }
-  // review of c3b174a: a readable sheet that imports a readable sheet above the 16 MB limit
+  // a readable sheet that imports a readable sheet above the 16 MB limit
   // (the page reads a same-origin sheet through its rules, where comments are gone: the imported sheet has real rules,
   // about 17 MB of them as rule text; the importing sheet is slow, so the recorder waits for the link's load event and
   // reads it with its import loaded)
   if (p === '/has-big-import.css') { await sleep(1500); return css(res, '@import url("/big-same.css");\n.hasbig{color:rgb(61,62,163)}'); }
   if (p === '/big-same.css') return css(res, BIG_SAME_CSS);
   if (p === '/bigimport') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end('<!doctype html><title>Big import</title><p class="hasbig">hasbig</p><p class="bigsame">bigsame</p>'); }
-  // regression (browser regression: a NASA page): the page's own sheets and a <style> import a sheet of another
+  // The page's own sheets and a <style> import a sheet of another
   // origin by an address without a scheme, "//host/a.css"
   const BARE = B.replace(/^http:/, '');
   if (p === '/schemeless.css') return css(res, `@import url('${BARE}/schemeless-link.css');\n.schemeless-own{color:rgb(67,68,169)}`);
@@ -207,8 +207,8 @@ try {
     await p.close();
     return out;
   }
-  const COLOURS = { inline: 'rgb(200, 1, 2)', same: 'rgb(22, 23, 124)', imported: 'rgb(25, 126, 27)', 'imported-x': 'rgb(4, 5, 106)', nocors: 'rgb(1, 102, 3)', cors: 'rgb(31, 32, 133)', withimport: 'rgb(7, 108, 9)', deep: 'rgb(10, 11, 112)',
-    'style-import': 'rgb(19, 120, 21)', async: 'rgb(34, 135, 36)', redirected: 'rgb(43, 44, 145)', versioned: 'rgb(146, 47, 48)', slow: 'rgb(28, 29, 130)', 'late-same': 'rgb(125, 26, 27)', 'late-nocors': 'rgb(113, 14, 15)' };
+  const COLOURS = { inline: 'rgb(200, 1, 2)', same: 'rgb(22, 23, 124)', imported: 'rgb(25, 126, 27)', 'imported-x': 'rgb(4, 5, 106)', nocors: 'rgb(1, 102, 3)', cors: 'rgb(31, 32, 133)', withimport: 'rgb(7, 108, 9)',
+    'style-import': 'rgb(19, 120, 21)', async: 'rgb(34, 135, 36)', versioned: 'rgb(146, 47, 48)', slow: 'rgb(28, 29, 130)', 'late-same': 'rgb(125, 26, 27)', 'late-nocors': 'rgb(113, 14, 15)' };
   const PLAIN = 'rgb(0, 0, 0)';
 
   // a cookie of the asset host, so a request that carried credentials would show it
@@ -233,8 +233,9 @@ try {
   await sleep(3000);
   const health = await msg({ cmd: 'health' });
   const one = asked(mark);
+  // (never the redirect's destination, and never the @import inside a sheet the page could not read: no load evidence)
   check('the worker asked once for each stylesheet the page could not read, and for nothing else',
-    JSON.stringify(names(one)) === JSON.stringify(['async', 'big', 'deep', 'flip', 'imported-nocors', 'late-nocors', 'nocors', 'page', 'redirect', 'redirected', 'style-import', 'versioned', 'with-import'].sort()), names(one));
+    JSON.stringify(names(one)) === JSON.stringify(['async', 'big', 'flip', 'imported-nocors', 'late-nocors', 'nocors', 'page', 'redirect', 'style-import', 'versioned', 'with-import'].sort()), names(one));
   check('never for a sheet the page can read (same origin, CORS, loaded late), a print sheet or a switched-off sheet',
     !one.some((h) => h.server === 'site' || ['/cors.css', '/print.css', '/disabled.css'].includes(h.path)), one.map((h) => h.server + h.path));
   check('those requests carry no cookie, no referrer, no Origin and no header of ours',
@@ -262,43 +263,43 @@ try {
   const firstSnap = t1 ? t1.snapshots[0] : [];
   const has = (list, mark2) => list.some((s) => s.marks && s.marks.includes(mark2) && !s.href);
   check('stored: one style event per sheet the library left as an address, each with that sheet\'s rules',
-    ['nocors', 'withimport', 'imported-x', 'style-import', 'async', 'redirected', 'versioned', 'slow', 'late-same', 'late-nocors'].every((m) => L1.stored.some((s) => s.marks.includes(m))) &&
-    !L1.stored.some((s) => ['big', 'pagecss', 'flip', 'print', 'disabled'].some((m) => s.marks.includes(m))), L1.stored.map((s) => s.href.replace(/^.*\//, '') + ':' + s.marks));
+    ['nocors', 'withimport', 'imported-x', 'style-import', 'async', 'versioned', 'slow', 'late-same', 'late-nocors'].every((m) => L1.stored.some((s) => s.marks.includes(m))) &&
+    !L1.stored.some((s) => ['big', 'pagecss', 'flip', 'print', 'disabled', 'redirected', 'deep'].some((m) => s.marks.includes(m))), L1.stored.map((s) => s.href.replace(/^.*\//, '') + ':' + s.marks));
   const nocors = L1.stored.find((s) => s.marks.includes('nocors'));
   check('stored text is the sheet as served (attribute selectors kept), its addresses made absolute',
     nocors && nocors.text.includes('input[value="typed words"]') && nocors.text.includes('url("' + B + '/img/bg.png")') && nocors.text.includes('url("' + B + '/font.woff2")'), nocors);
   const withImport = L1.stored.find((s) => s.marks.includes('withimport'));
-  check('an @import inside a fetched sheet is fetched the same way and put in place', withImport && withImport.marks.includes('deep') && withImport.text.includes('@media screen {.deep') && !withImport.text.includes('@import'), withImport);
+  check('an @import inside a sheet the page could not read has no load evidence: kept as an @import, never fetched', withImport && !withImport.marks.includes('deep') && withImport.text.includes('@import url("' + B + '/deep.css") screen'), withImport);
   check('the model: every such <link> has its rules and no address; the first snapshot is already styled',
-    t1 && ['nocors', 'withimport', 'deep', 'async', 'redirected', 'versioned', 'slow'].every((m) => has(firstSnap, m)) && ['late-same', 'late-nocors'].every((m) => has(t1.added, m)), { firstSnap, added: t1 && t1.added });
+    t1 && ['nocors', 'withimport', 'async', 'versioned', 'slow'].every((m) => has(firstSnap, m)) && ['late-same', 'late-nocors'].every((m) => has(t1.added, m)), { firstSnap, added: t1 && t1.added });
   check('the model: the @import left in an inlined sheet and in a <style> is replaced by the stored rules',
     firstSnap.some((s) => s.marks && s.marks.includes('same') && s.marks.includes('imported') && s.marks.includes('imported-x') && s.imports === 0) && firstSnap.some((s) => s.style && s.marks.includes('style-import') && s.imports === 0), firstSnap);
   const stillAddress = [...firstSnap, ...(t1 ? t1.added : [])].filter((s) => s.href).map((s) => s.href.replace(/^.*\//, '')).sort();
-  check('only the sheets that could not be had, the print sheet and the switched-off sheet are still an address', JSON.stringify([...new Set(stillAddress)]) === JSON.stringify(['big.css', 'disabled.css', 'flip.css', 'page.css', 'print.css']), stillAddress);
+  check('only the sheets that could not be had, the print sheet and the switched-off sheet are still an address', JSON.stringify([...new Set(stillAddress)]) === JSON.stringify(['big.css', 'disabled.css', 'flip.css', 'page.css', 'print.css', 'redirect.css']), stillAddress);
   const row1 = L1.rows.find((r) => r.tabId === tab);
-  check('"styles missing": the tab row counts the three sheets that could not be had (too large, a page, not a stylesheet), with a time and no address',
-    row1 && row1.stylesMissing === 3 && row1.keys === 3 && row1.stylesMissingAt > 0 && !/big\.css|page\.css|flip\.css/.test(row1.row.replace(/"url":"[^"]*"/, '')), row1);
-  check('the model says it too, and hands on no event that only carried stylesheet text', t1 && t1.stylesMissing === 3 && t1.stylesMissingAt === row1.stylesMissingAt && t1.leftover === 0, t1 && { n: t1.stylesMissing, at: t1.stylesMissingAt, leftover: t1.leftover });
+  check('"styles missing": the tab row counts the five sheets that could not be had (too large, a page, not a stylesheet, a redirect, an @import without load evidence), with a time and no address',
+    row1 && row1.stylesMissing === 5 && row1.keys === 5 && row1.stylesMissingAt > 0 && !/big\.css|page\.css|flip\.css/.test(row1.row.replace(/"url":"[^"]*"/, '')), row1);
+  check('the model says it too, and hands on no event that only carried stylesheet text', t1 && t1.stylesMissing === 5 && t1.stylesMissingAt === row1.stylesMissingAt && t1.leftover === 0, t1 && { n: t1.stylesMissing, at: t1.stylesMissingAt, leftover: t1.leftover });
   const diag = (await msg({ cmd: 'diag.export' })).entries.filter((e) => /^style\./.test(e.type));
   const reasons = diag.filter((e) => e.type === 'style.fetch' && !e.ok).map((e) => e.reason).sort();
-  // every request is listed by site and size (regression contract): the address cut to its origin, never a path
+  // every request is listed by site and size: the address cut to its origin, never a path
   const fetches = diag.filter((e) => e.type === 'style.fetch');
-  check('the log has a reason word for each refusal (size, type, type), and each request by site and size, with no path or file name',
-    JSON.stringify(reasons) === JSON.stringify(['size', 'type', 'type']) && fetches.filter((e) => e.ok).length === 9 &&
+  check('the log has a reason word for each refusal (redirect, size, type, type), and each request by site and size, with no path or file name',
+    JSON.stringify(reasons) === JSON.stringify(['redirect', 'size', 'type', 'type']) && fetches.filter((e) => e.ok).length === 7 &&
     fetches.every((e) => /^https?:\/\/[^/]+$/.test(e.origin || '') && (!e.ok || e.bytes > 0)) && !/\.css|[a-z0-9]\/[a-z]/i.test(JSON.stringify(diag).replace(/https?:\/\//g, '')),
     { reasons, ok: fetches.filter((e) => e.ok).length, sample: diag.slice(0, 3) });
 
   const L2 = await look(R2.sessionId);
   const t2 = L2.tabs[0];
   check('the joining recording has its own copy of every sheet and its own "styles missing"',
-    t2 && ['nocors', 'withimport', 'deep', 'async', 'redirected', 'versioned', 'late-nocors', 'slow', 'late-same'].every((m) => has(t2.snapshots[0], m)) && t2.stylesMissing === 3 && L2.stored.length >= 7, { snap: t2 && t2.snapshots[0], missing: t2 && t2.stylesMissing, stored: L2.stored.length });
+    t2 && ['nocors', 'withimport', 'async', 'versioned', 'late-nocors', 'slow', 'late-same'].every((m) => has(t2.snapshots[0], m)) && t2.stylesMissing === 5 && L2.stored.length >= 7, { snap: t2 && t2.snapshots[0], missing: t2 && t2.stylesMissing, stored: L2.stored.length });
 
   // ---------- the viewer, offline ----------
   mark = hits.length;
   const v1 = await viewed(R1.sessionId);
   const wrong = Object.entries(COLOURS).filter(([id, c]) => v1.colours[id] !== c).map(([id, c]) => id + ' ' + v1.colours[id] + ' not ' + c);
   check('offline viewer: every captured stylesheet is applied (computed colour of each paragraph)', wrong.length === 0, wrong);
-  check('offline viewer: the sheets that could not be had leave their paragraphs plain', ['big', 'pagecss', 'flip'].every((id) => v1.colours[id] === PLAIN), v1.colours);
+  check('offline viewer: the sheets that could not be had leave their paragraphs plain', ['big', 'pagecss', 'flip', 'redirected', 'deep'].every((id) => v1.colours[id] === PLAIN), v1.colours);
   check('offline viewer: at the end of the recording, zero requests to the asset origin and to the page origin, no <link> with an address left', hits.length === mark && v1.at >= v1.length - 200 && v1.left === 0, { hits: hits.slice(mark).map((h) => h.server + h.path), at: v1.at, length: v1.length, left: v1.left, frames: v1.frames });
 
   // ---------- 3. two loads of one page: a sheet that changed is not applied to the other load ----------
@@ -334,7 +335,7 @@ try {
   const strictNocors = L4.stored.find((s) => s.marks.includes('nocors'));
   // (the worker's own cache answers for the sheets it fetched before and may keep; the others are asked for again)
   check('Strict: the unreadable sheets are captured too, text as served, from the cache where the sheet allows it',
-    !names(asked(mark)).includes('nocors') && names(asked(mark)).includes('versioned') && strictNocors && strictNocors.text === nocors.text && has(L4.tabs[0].snapshots[0], 'nocors') && has(L4.tabs[0].snapshots[0], 'versioned') && L4.tabs[0].stylesMissing === 3,
+    !names(asked(mark)).includes('nocors') && names(asked(mark)).includes('versioned') && strictNocors && strictNocors.text === nocors.text && has(L4.tabs[0].snapshots[0], 'nocors') && has(L4.tabs[0].snapshots[0], 'versioned') && L4.tabs[0].stylesMissing === 5,
     { asked: names(asked(mark)), strictNocors, missing: L4.tabs[0].stylesMissing });
   check('Strict: a stored address is scrubbed, and the text still finds its <link> (matched by node)', strictNocors && !strictNocors.href.includes('127.0.0.1') && L4.stored.every((s) => !s.id || Number.isInteger(s.id)), strictNocors && strictNocors.href);
   await strictPage.close();
@@ -416,7 +417,7 @@ try {
   await excludedPage.close();
   void R7;
 
-  // review of c3b174a: an imported sheet over the limit was dropped in silence (its rules replaced by nothing and
+  // an imported sheet over the limit was dropped in silence (its rules replaced by nothing and
   // nothing counted). It must be counted as missing; the importing sheet's own rules are kept. The link is added
   // after the recording started, so the recorder reads it itself (a sheet present at the first snapshot is inlined
   // by the capture library, whole).
@@ -441,7 +442,7 @@ try {
     /@import url\("[^"]*\/big-same\.css"\) ;/.test(text9), t9 && { missing: t9.stylesMissing, link: link9, stored: L9.stored.map((s) => [s.href, s.length, (s.text || '').slice(0, 90)]) });
   await bigPage.close();
 
-  // regression: an @import written without a scheme ("//host/a.css") was counted as missing ("address") and never
+  // An @import written without a scheme ("//host/a.css") was counted as missing ("address") and never
   // asked for. It has the scheme of its sheet, and is fetched like any other import: once, with no cookie.
   const bare = await browser.newPage();
   await bare.goto(A + '/schemeless');

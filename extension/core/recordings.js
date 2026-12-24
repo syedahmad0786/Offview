@@ -1,7 +1,7 @@
 // Recording lists and the accidental-recording rule (pure).
 
-// Newest first by start time. A session id is 's' + its start time, the fallback for records without one.
-const startOf = (s) => Number(s && s.startedAt) || Number(String((s && s.id) || '').replace(/^s/, '')) || 0;
+// Newest first by start time. A session id starts with 's' + its start time, the fallback for records without one.
+const startOf = (s) => Number(s && s.startedAt) || Number(/^s(\d{1,13})/.exec(String((s && s.id) || ''))?.[1]) || 0;
 
 // The popup's recent list: the newest `limit` recordings, never the one still recording and never one
 // being discarded. The session id kept in afrState after Stop is the newest recording and stays in.
@@ -13,7 +13,7 @@ export function recentRecordings(list, { limit = 3, activeId = null } = {}) {
 }
 
 export const ACCIDENTAL_MS = 3000;
-const MINOR = new Set(['focus', 'open', 'close', 'frozen', 'resumed', 'discarded', 'restored', 'excluded', 'gap', 'scope', 'loaderror', 'uncaptured']);
+const MINOR = new Set(['focus', 'open', 'close', 'frozen', 'resumed', 'discarded', 'restored', 'excluded', 'gap', 'scope', 'loaderror', 'uncaptured', 'term']);
 
 // A recording stopped within about 3 s in which nothing was done (no clicks, typing or navigation) is a
 // stray start: it is discarded (with Undo) instead of costing every tab's first snapshot on disk.

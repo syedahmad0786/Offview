@@ -1,0 +1,39 @@
+name: Release path
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Release path, no display
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install test Chromium
+        run: npx --no-install playwright install chromium --no-shell
+      - name: Install export readers and an isolated display for the offline import
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg tesseract-ocr unzip xvfb
+      - name: Grade the release path
+        env:
+          DISPLAY: ''
+          WAYLAND_DISPLAY: ''
+        run: node tests/e2e/release-path.mjs --out release-path-summary
+      - name: Publish the summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-path-summary
+          path: release-path-summary/
+          if-no-files-found: ignore

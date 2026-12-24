@@ -66,6 +66,21 @@ const renderPage = (hold = {}) => async (job, port) => {
   port.send({ type: 'done', id: job.id, result: { frames: 60, fps: 15, width: 1280, height: 720, durationMs: 4000, mime: 'video/mp4', omitted: [], omittedMs: 0, renderMs: 5 } });
 };
 
+test('Studio timing never primes an agent timeline or grants access to frames', async () => {
+  const jobs = [];
+  const { runner } = setup({ page: (job, port) => {
+    jobs.push(job.kind);
+    port.send({ type: 'done', id: job.id, ...(job.kind === 'studioTimeline'
+      ? { result: { timeline: tl } } : { error: { code: 'forbidden', message: 'Canvas recording' } }) });
+  } });
+  const person = { person: true, callerKey: ':person' };
+  for (let i = 0; i < 2; i++) assert.deepEqual(await runner.timeline(session, person, null, true), tl);
+  await assert.rejects(runner.timeline(session, A, null, true), { code: 'forbidden' });
+  await assert.rejects(runner.timeline(session, person), { code: 'forbidden' });
+  await assert.rejects(runner.stills('frames', session, { t: [1] }, A), { code: 'forbidden' });
+  assert.deepEqual(jobs, ['studioTimeline', 'timeline', 'timeline', 'frames']);
+});
+
 test('a delivered Plain loading omission remains partial when the job is recovered', async () => {
   const omitted = [{ lane: 1, outFromMs: 1000, outToMs: 1267, srcMs: 1000, reason: 'loading' }];
   const hold = {}, send = renderPage(hold);

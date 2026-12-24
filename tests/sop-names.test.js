@@ -1,4 +1,4 @@
-// regression re-review: the agent SOP must hide the names Studio's Copy SOP hides. Both go through core/names.js
+// The agent SOP must hide the names Studio's Copy SOP hides. Both go through core/names.js
 // sopOptions (names the recorded pages mark as people, learned from the recorded DOM) and core/sop.js.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -48,7 +48,7 @@ test('learnedNames: person attributes, Person microdata, avatars, profile links,
   assert.ok(!knownNames.has('Message Zainab Quillon'), 'button text is not a person');
 });
 
-test('learnedNames: a person label that changes or disappears later is still learned (regression re-review)', () => {
+test('learnedNames: a person label that changes or disappears later is still learned', () => {
   const dump = namedDump();
   const ev = dump.chunks[0].events;
   // after the click the row shows another person: once by a text change, once by replacing the text node, then gone

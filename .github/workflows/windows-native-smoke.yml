@@ -1,0 +1,60 @@
+name: Windows native bridge
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    name: npx to Chromium and MCP
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx playwright install chromium --no-shell
+      - run: node --import ./tests/no-network.mjs --test tests/install-agents.test.js tests/installer.test.js tests/skill-install.test.js
+      - run: node tests/e2e/installer.mjs --git
+
+  smoke:
+    name: Native bridge (${{ matrix.shell }})
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shell: powershell
+            version: '5.1'
+          - shell: pwsh
+            version: '7'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Install, audit, round-trip, and uninstall in isolation
+        run: |
+          $shellExe = (Get-Process -Id $PID).Path
+          node tests/fixtures/windows-native-smoke.mjs $shellExe '${{ matrix.version }}'
+      - name: Aside import window from the installed launchers
+        run: node tests/fixtures/windows-aside-window.mjs
+      - name: Aside import unit tests, with the real window
+        run: node --test tests/aside-chat.test.js
+      - name: Window capture protocol and covered synthetic window
+        run: |
+          node --test tests/windows-capture.test.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tests/fixtures/windows-capture.mjs

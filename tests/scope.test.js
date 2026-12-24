@@ -71,7 +71,7 @@ test('settings: Only this window becomes the This window scope', () => {
   assert.equal(P.withDefaults(null).recordScope, 'all');
 });
 
-// The case from round 2: afrState kept the id of the 16:23 recording after Stop and the popup skipped it,
+// afrState kept the id of the 16:23 recording after Stop and the popup skipped it,
 // showing 12:15 as the last recording (and 16:54 after the 17:01 one).
 const at = (h, m) => new Date(2026, 11, 9, h, m).getTime();
 const ses = (h, m, extra) => Object.assign({ id: 's' + at(h, m), startedAt: at(h, m), endedAt: at(h, m) + 60000 }, extra);

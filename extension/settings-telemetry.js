@@ -1,6 +1,6 @@
 // Settings > Usage data: the opt-in switch for anonymous usage analytics, what is and is not sent, and the last
 // request bodies verbatim. The state and the sent log live in chrome.storage.local (STATE_KEY, LOG_KEY) and only the
-// service worker writes them, on a 'telemetry' message it accepts from this page alone. The event list is drawn from
+// service worker writes them, accepting opt-in only from this page. The event list is drawn from
 // core/telemetry.js, the same allow-list the sender checks, so it cannot drift from what may be sent.
 import { EVENTS, COMMON, FIELDS, SURFACES, TABS, DURATIONS, EXPORT_KINDS, ERROR_CODES, BROWSERS, OSES, STATE_KEY, LOG_KEY } from './core/telemetry.js';
 import { esc } from './core/format.js';
@@ -90,6 +90,10 @@ export function installTelemetrySettings() {
     '</div></details>';
   $('tel-on').addEventListener('change', async (e) => {
     const want = e.target.checked;
+    if (want && (!e.isTrusted || !navigator.userActivation.isActive)) {
+      e.target.checked = false;
+      return;
+    }
     busy = true;
     let r = null;
     try { r = await chrome.runtime.sendMessage({ cmd: 'telemetry', set: want }); } catch (err) { r = { error: String((err && err.message) || err) }; }

@@ -11,12 +11,12 @@ test('sanitize keeps the type, source and numbers, and cuts URLs to their origin
 });
 
 test('sanitize drops content-bearing fields: title, text, value, label, target, context, name, events', () => {
-  const e = D.sanitize({ type: 'x', title: 'Inbox - tovan@x.test', text: 'hello', value: 'Sara Ahmed', label: 'Clicked Send', target: 'Send', context: 'Inbox', name: 'Jane', events: [1, 2], json: '{}' });
+  const e = D.sanitize({ type: 'x', title: 'Inbox - ahmad@x.com', text: 'hello', value: 'Sara Ahmed', label: 'Clicked Send', target: 'Send', context: 'Inbox', name: 'Jane', events: [1, 2], json: '{}' });
   for (const k of ['title', 'text', 'value', 'label', 'target', 'context', 'name', 'events', 'json']) assert.equal(k in e, false, k);
 });
 
 test('error messages lose quoted text, emails, long digit runs and page URLs but keep code locations', () => {
-  const e = D.sanitize({ type: 'error', message: 'Cannot parse "Sara Ahmed 4111 1111 1111 1111" for sara@acme.test at https://app.acme.com/billing/42?t=1 in chrome-extension://abcdefghijklmnopabcdefghijklmnop/content.js:120:4 call +92 300 1234567' });
+  const e = D.sanitize({ type: 'error', message: 'Cannot parse "Sara Ahmed 4111 1111 1111 1111" for sara@acme.com at https://app.acme.com/billing/42?t=1 in chrome-extension://abcdefghijklmnopabcdefghijklmnop/content.js:120:4 call +92 300 1234567' });
   assert.equal(e.message, 'Cannot parse "…" for [email] at https://app.acme.com/… in /content.js:120:4 call +[digits]');
   assert.ok(!/Sara|4111|sara@|billing|1234567/.test(JSON.stringify(e)));
 });

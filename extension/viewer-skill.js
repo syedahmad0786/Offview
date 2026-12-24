@@ -77,8 +77,8 @@ function showSkill(skill, saved, toast) {
   dialog.showModal();
 }
 
-export async function exportSkill(state, { opts, range, isPrivate, download, toast }) {
-  const skill = await studioSkill(state, opts, { range, isPrivate, D: globalThis.ABX?.detect });
+export async function exportSkill(state, { opts, covered, settings, range, isPrivate, download, toast }) {
+  const skill = await studioSkill(state, opts, { covered, settings, range, isPrivate, D: globalThis.ABX?.detect });
   const saved = await saveFolder(skill);
   if (!saved) download(makeZipBlob([{ name: `${skill.name}/SKILL.md`, data: skill.markdown }]), skill.name + '.zip');
   showSkill(skill, saved, toast);

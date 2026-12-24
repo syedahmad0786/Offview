@@ -73,7 +73,7 @@ test('cards lead the scene of the clip after them, the closing card is a scene o
   assert.equal(plan.scenes.at(-1).at, plan.scenes.at(-2).spans.at(-1).to, 'the closing card stands on the last page shown');
   assert.equal(plan.scenes.at(-1).frames, plan.scenes.at(-1).cardFrames);
   // the wait where the page changes is one fast span of the shop's scene
-  assert.deepEqual(plan.scenes[0].spans.map((p) => [p.from - START, p.to - START, p.rate || 1]), [[1300, 3500, 1], [3500, 29300, 8], [29300, 31500, 1]]);
+  assert.deepEqual(plan.scenes[0].spans.map((p) => [p.from - START, p.to - START, p.rate || 1]), [[1300, 3500, 1], [4500, 26000, 8], [29300, 31500, 1]]);
 });
 
 test('what the cut did, as the length line and an agent\'s note say it', () => {
@@ -82,8 +82,8 @@ test('what the cut did, as the length line and an agent\'s note say it', () => {
   const plan = planFromStory(story, { range });
   const s = cutSummary(plan, range, { cut: 'walkthrough', fps: 15, speed: 1 });
   assert.equal(s.videoMs, c.durationMs);
-  assert.equal(s.shortenedMs, 25800, 'the wait that plays faster');
-  assert.equal(s.shortenedToMs, Math.round(Math.round(25800 / 8 * 15 / 1000) * 1000 / 15));
+  assert.equal(s.shortenedMs, 21500, 'the stretch of the wait that changes, played faster');
+  assert.equal(s.shortenedToMs, Math.round(Math.round(21500 / 8 * 15 / 1000) * 1000 / 15));
   assert.equal(s.cardsMs, Math.round(c.items.filter((i) => i.kind === 'card').reduce((n, i) => n + i.frames, 0) * 1000 / 15));
   const shown = c.items.filter((i) => i.kind === 'clip').reduce((n, i) => n + i.to - i.from, 0);
   assert.equal(s.skippedMs, 60000 - shown, 'the recording time no clip shows');
@@ -141,7 +141,7 @@ test('a job with its story shows the story\'s tabs, and the line says where they
   assert.match(lengthLine(simple, 'walkthrough').detail, /^Every action; /);
   assert.match(lengthLine(s, 'walkthrough', null, 'long').detail, /^Every action; /, 'the directed walkthrough never says it');
   assert.doesNotMatch(lengthLine(s, 'walkthrough', { also: 0, without: 0 }).detail, /also shows|leaves out/);
-  assert.match(cutNote(s), /^Walkthrough: 0:\d\d of video from 1:00 of recording\. 0:25 of waiting while pages changed plays faster, in 0:03\. 0:\d\d was left out by the walkthrough \(waiting where no page changed, all but the last two minutes of a longer wait, all but a short look at tabs that were only read, and tabs that showed nothing new\)\./);
+  assert.match(cutNote(s), /^Walkthrough: 0:\d\d of video from 1:00 of recording\. 0:21 of waiting while pages changed plays faster, in 0:02\. 0:\d\d was left out by the walkthrough \(waiting where no page changed, all but the last two minutes of a longer wait, all but a short look at tabs that were only read, and tabs that showed nothing new\)\./);
   assert.equal(checkCutSummary(s).story, true, 'the worker keeps which cut the numbers are of');
   assert.equal('story' in checkCutSummary({ ...s, story: 'yes' }), false);
 });
@@ -170,6 +170,19 @@ test('an export without blur draws the person\'s own words in the same card; not
   // the agent's last answer came after the recording's last moment: the timeline holds it at the end
   assert.deepEqual(ownCard(result, { ...model, chat: [model.chat[0], { ...model.chat[1], ts: START + 58000 }] }, START), { title: 'Result', text: 'Ordered: 412.50.' });
   assert.equal(ownCard({ ...result, src: { message: 60000 } }, model, START).text, 'Ordered: 412.50.');
+  // the agent's own words are drawn as the blurred card has them: no Markdown marks, a list's items apart
+  const marked = { ...model, chat: [{ ...model.chat[0], text: 'Order **two**\n- of each' }, { ...model.chat[1], ts: START + 58000, text: '**Ordered: 412.50.**\n\n- Parts: `A7`\n- [Receipt](https://shop.example.test/r/1)' }] };
+  assert.equal(ownCard(result, marked, START).text, 'Ordered: 412.50. • Parts: A7 • Receipt');
+  assert.equal(ownCard(request, marked, START).text, 'Order **two** - of each', 'what the person wrote stays as typed');
+  // the opening card (the recording's name with the request under it): both lines as the recording has them
+  const opening = { role: 'title', title: 'Order parts for [name]', text: 'Order the parts and tell me the price, [email].', src: { message: 300, as: 'subtitle' } };
+  assert.deepEqual(ownCard(opening, { ...model, session: { name: ' Order parts for Dana Finch ' } }, START), { title: 'Order parts for Dana Finch', text: 'Order the parts and tell me the price, dana.finch@example.test.' });
+  assert.equal(ownCard(opening, model, START).title, opening.title, 'a model without the name keeps the card\'s title');
+  // the person hid the conversation's words, and the name repeats the request: the card's title was hidden with them
+  // and an export without blur does not put the name back
+  const hiddenModel = { ...model, chat: model.chat.map((c) => ({ ...c, text: '[hidden]' })), session: { name: 'Order the parts and tell me the price, dana.finch@example.test.' } };
+  assert.deepEqual(ownCard({ ...opening, title: '[hidden]', text: '[hidden]' }, hiddenModel, START), { title: '[hidden]', text: '[hidden]' });
+  assert.equal(ownCard({ ...opening, text: '[hidden]' }, { ...hiddenModel, session: { name: 'Parts for March' } }, START).title, 'Parts for March', 'a name that says nothing of the conversation is shown');
   // no source, or none in this model: the card keeps the text it was written with
   assert.equal(ownCard({ title: 'x', text: 'y' }, model, START), null);
   assert.equal(ownCard({ ...chapter, src: { note: 36000, as: 'both' } }, model, START), null);

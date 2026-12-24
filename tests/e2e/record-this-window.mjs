@@ -8,17 +8,16 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { configureAgent } from '../../agent/install-agents.mjs';
+import { byHand, inSkill } from './aside-addresses.mjs';
 import { createRig, sleep, waitFor } from './crash-safe-lib.mjs';
 import { toolbar } from './toolbar-lib.mjs';
 import { helperFixture } from './window-helper-lib.mjs';
+import { holdTabs } from './held-tabs.mjs';
 
 const shots = process.argv[2];
 if (shots) await mkdir(shots, { recursive: true });
-const skill = configureAgent('aside', null, null);
-const address = cmd => skill.match(new RegExp('chrome-extension://\\S+\\?cmd=' + cmd + '\\S*'))[0];
-const installed = { choose: address('choose-task'), open: address('open&key=KEY&start=true'), start: address('start&scope=tabs'), stop: address('stop&key=KEY&agent=aside&export=none') };
-for (const url of [installed.choose, installed.open, installed.start]) assert.match(url, /&screen=window&workspace=true&/);
+const installed = { choose: byHand('choose-task'), open: byHand('open&key=KEY&start=true'), start: inSkill('start'), stop: inSkill('stop') };
+for (const url of [installed.choose, installed.open, installed.start]) assert.match(url, /&screen=window&workspace=true\b/);
 
 const ext = await mkdtemp(join(os.tmpdir(), 'abx-window-ext-'));
 await cp(fileURLToPath(new URL('../../extension', import.meta.url)), ext, { recursive: true });
@@ -107,6 +106,32 @@ try {
 
   await send({ cmd: 'agent.consent', set: { windowVideo: true } });
   await waitFor(async () => { const n = await send({ cmd: 'screen.native' }); return n.available && n.enabled; }, 'window video on with a helper');
+  for (const choice of ['omitted', 'off']) {
+    const x = owner();
+    const address = installed.open.replace('KEY', x.key).replace('TASK', x.task).replace(/&url=.*$/, '&url=' + encodeURIComponent(base + '/Page-' + choice))
+      .replace('&screen=window', choice === 'off' ? '&screen=off' : '');
+    const page = await tab(task, address);
+    await page.waitForURL(base + '/Page-' + choice);
+    const ctl = await tab(task);
+    const args = { sessionKey: x.key };
+    const status = await call(ctl, 'status', args);
+    assert.deepEqual([status.screen, status.workspaceCoverage, status.windowCapture], ['off', 'pages', undefined]);
+    assert.deepEqual(await starts(status.sessionId), []);
+    assert.equal(status.windowRequest, choice, status.recordingAlert);
+    const retry = await call(ctl, 'start', { ...args, screen: 'off', workspace: true });
+    assert.ok(retry.reused);
+    const reused = await call(ctl, 'choose-task', { ...args, screen: 'off', workspace: true });
+    const health = await call(ctl, 'health', { ...args, check: 'pages' });
+    const stopped = await call(ctl, 'stop', { ...args, export: { video: false, sop: false } });
+    const saved = await call(ctl, 'recording.get', { ...args, id: status.sessionId });
+    for (const r of [status, retry, reused, health, stopped, saved]) {
+      assert.equal(r.windowRequest, choice);
+      assert.doesNotMatch(r.recordingAlert || '', /window video|workspace coverage|off in Settings|helper was not connected|could not be identified/i);
+    }
+    assert.deepEqual(await starts(status.sessionId), []);
+    assert.equal(await focused(), front);
+    console.log('PASS workspace open with screen ' + choice + ': no video request, reason preserved through reuse, status and Stop');
+  }
   const pictures = await evaluate(async () => {
     const out = {};
     for (const [name, color] of [['green', '#00dd00'], ['blue', '#0000ee']]) {
@@ -219,14 +244,23 @@ try {
   }, 'an open gap');
   assert.deepEqual([gapped.workspaceCoverage, gapped.windowCapture.coverage, gapped.windowCapture.gaps], ['partial', 'partial', 1]);
   assert.match(gapped.recordingAlert, /1 minimized gap, one still open/);
-  // a task that starts in the minimized window gets no video, is told why, and nothing is restored for it
+  // a task that starts in the minimized window waits for it, is told why, and nothing is restored for it
   const d = owner();
   const hidden = await call(await tab(task), 'open', openArgs(d, '/Delta'));
-  assert.deepEqual([hidden.windowCapture.coverage, hidden.windowCapture.reason, hidden.workspaceCoverage], ['missing', 'window', 'partial']);
-  assert.match(hidden.recordingAlert, /Partial workspace coverage.*could not be identified at Start/);
+  assert.deepEqual([hidden.windowCapture.state, hidden.windowCapture.coverage, hidden.windowCapture.reason, hidden.windowCapture.targetCode, hidden.workspaceCoverage],
+    ['waiting', 'partial', 'minimized', 'minimized', 'partial']);
+  assert.match(hidden.recordingAlert, /Window video starts when the Aside window is restored \(it can stay behind other windows, but not minimized\)/);
   assert.deepEqual(await starts(hidden.sessionId), []);
   assert.equal(await evaluate(async id => (await chrome.windows.get(id)).state, task), 'minimized');
-  await call(a.ctl, 'stop', { sessionKey: d.key, export: { video: false, sop: false } });
+  const dStop = await call(a.ctl, 'stop', { sessionKey: d.key, export: { video: false, sop: false } });
+  assert.deepEqual([dStop.windowCapture.coverage, dStop.windowCapture.reason], ['missing', 'minimized']);
+  assert.match(dStop.recordingAlert, /stayed minimized, so its video never started/);
+  // another one starts while minimized and keeps going: its lane of that same window starts on restore
+  const e = owner();
+  const waited = await call(await tab(task), 'open', openArgs(e, '/Echo'));
+  e.ctl = await tab(task);
+  assert.equal(waited.windowCapture.state, 'waiting');
+  assert.deepEqual(await starts(waited.sessionId), []);
   const during = (await lane(A.sessionId)).frames;
   await growing(B.sessionId);
   await sleep(700);
@@ -236,15 +270,25 @@ try {
   await growing(A.sessionId);
   assert.equal((await starts(A.sessionId)).length, 1);
   assert.equal((await call(b.ctl, 'status', { sessionKey: b.key })).windowCapture.gaps, 0);
-  console.log('PASS minimize: an open gap with no frames, then the same stream resumes; the other task is untouched');
+  // filmed before (task A): asked by the window handle the helper reported for it then
+  assert.deepEqual((await starts(waited.sessionId)).map(m => m.target), [{ kind: 'aside', bounds: await bounds(task), hwnd: String(task) }]);
+  const eLane = await frames(waited.sessionId, 3);
+  const eStart = (await rig.data(waited.sessionId)).session.startedAt;
+  assert.deepEqual([eLane.startedAt, eLane.waitedFor, eLane.gaps.length, eLane.gaps[0].from, eLane.gaps[0].reason], [eStart, 'minimized', 1, eStart, 'minimized']);
+  assert.ok(eLane.gaps[0].to > eStart && eLane.gaps[0].to <= eLane.firstFrameAt, 'the minimized wait is the lane\'s first gap');
+  const eStop = await call(e.ctl, 'stop', { sessionKey: e.key, export: { video: false, sop: false } });
+  assert.equal(eStop.windowCapture.coverage, 'partial');
+  assert.match(eStop.windowCapture.message, /1 minimized gap, [\d.]+ s without video/);
+  console.log('PASS minimize: an open gap with no frames, then the same stream resumes; a task started while minimized is filmed from the restore; the other task is untouched');
 
-  // 5. The installed start for an already-open page, in the same window as the first task: its own lane, no losses.
+  // 5. A start without a page, in the same window as the first task, its page added later: its own lane, no losses.
   const c = owner();
   const gamma = await tab(task, base + '/Gamma');
-  c.cmd = await tab(task, installed.start.replace('ID', await idOf(gamma)).replace('KEY', c.key).replace('TASK', c.task));
+  c.cmd = await tab(task, installed.start.replace('KEY', c.key).replace('TASK', c.task));
   const C = (await answer(c.cmd)).result;
-  assert.deepEqual([C.recording, C.screen, C.tabs.map(t => t.outcome).join()], [true, 'window', 'added']);
-  assert.deepEqual((await starts(C.sessionId)).map(m => m.target), [{ kind: 'aside', bounds: await bounds(task) }]);
+  assert.deepEqual([C.recording, C.screen], [true, 'window']);
+  await holdTabs(rig.worker, c.key, await idOf(gamma));
+  assert.deepEqual((await starts(C.sessionId)).map(m => m.target), [{ kind: 'aside', bounds: await bounds(task), hwnd: String(task) }]);
   await frames(C.sessionId, 3);
   await gamma.click('#go');
   await sleep(1200);
@@ -282,7 +326,7 @@ try {
   assert.match(aStop.recordingAlert, /1 minimized gap/);
   assert.deepEqual((await fixture()).streams, []);
   const stops = (await fixture()).log.filter(m => m.op === 'stop');
-  assert.equal(stops.length, 2, 'A and C stopped by the extension; B ended with its window');
+  assert.equal(stops.length, 3, 'A, C and E stopped by the extension; B ended with its window');
   const aLane = await lane(A.sessionId);
   assert.deepEqual([aLane.state, aLane.endReason, aLane.surface, aLane.label, aLane.gaps.length], ['ended', 'stopped', 'window', 'Aside window', 1]);
   const saved = await rig.data(A.sessionId);
@@ -291,6 +335,42 @@ try {
   assert.deepEqual(clicks.map(s => s.tabId).sort(), [...pages].sort());
   for (const ts of [said.ts, ...clicks.map(s => s.ts)]) assert.ok(ts > aLane.firstFrameAt && ts < aLane.lastFrameAt, 'chat and clicks inside the video');
   console.log('PASS Stop: the gap is counted, and page actions and chat rows sit inside the lane\'s first and last picture', aLane.frames, 'frames');
+
+  await fixture({ hold: { [task]: { widgets: 3 } }, clear: true });
+  const same = owner();
+  const sameCtl = await tab(task);
+  const multiple = await call(await tab(task), 'open', openArgs(same, '/Triple'));
+  const status = await waitFor(async () => {
+    const r = await call(sameCtl, 'status', { sessionKey: same.key });
+    return r.windowCapture.action.includes('Record window for task') && r;
+  }, 'one numbered window confirmation');
+  const label = status.windowCapture.action.match(/Record window for task \d+/)[0];
+  assert.ok(status.recordingAlert.includes(label));
+  assert.deepEqual([status.windowCapture.state, status.windowCapture.frames], ['waiting', 0]);
+  assert.deepEqual(await lanes(multiple.sessionId), []);
+  assert.equal((await starts(multiple.sessionId)).length, 1);
+  assert.equal((await fixture()).events.length, 0);
+  await evaluate(id => chrome.windows.update(id, { focused: true }), task);
+  const confirm = await toolbar(rig, { windowId: task, shots });
+  assert.ok((await confirm.read('document.querySelector("#choice-list").innerText')).includes(label));
+  assert.equal((await starts(multiple.sessionId)).length, 1);
+  await confirm.shot('window-only');
+  await confirm.read(`chrome.runtime.connectNative = () => ({
+    onDisconnect: { addListener() {} }, onMessage: { addListener(fn) { this.reply = fn; } },
+    postMessage() { this.onMessage.reply({ type: 'window-parent', proof: 'b'.repeat(32) }); }, disconnect() {}
+  }); true`);
+  await confirm.click(label);
+  const bound = await frames(multiple.sessionId, 3);
+  await waitFor(() => confirm.read('document.querySelector("#choice-list").innerText.includes("Window verified")'), 'window proof receipt');
+  await confirm.shot('window-verified');
+  assert.equal(bound.gaps[0].reason, 'identity');
+  assert.equal(bound.gaps[0].from, bound.startedAt);
+  assert.ok(bound.gaps[0].to <= bound.firstFrameAt);
+  assert.equal((await starts(multiple.sessionId)).length, 2);
+  const stopped = await call(sameCtl, 'stop', { sessionKey: same.key, export: { video: false, sop: false } });
+  assert.match(stopped.windowCapture.message, /1 window video gap/);
+  assert.doesNotMatch(stopped.windowCapture.message, /minimized/);
+  console.log('PASS three equal widgets: opening the toolbar does not film; one click binds the existing task and counts the wait');
 
   // 7. Restart, then Studio: the window lane beside the page lanes in Grid, pinned, with the gap and the receipt.
   await rig.restart();
@@ -345,7 +425,8 @@ try {
   const sc = await studio(C.sessionId, 'task-c');
   assert.ok(green(await sc.sample((await lane(C.sessionId)).firstFrameAt + 300, 'grid')));
   const [cLabel, cSources] = await sc.sources();
-  assert.match(cLabel, /Recording sources/);
+  assert.match(cLabel, /Check Aside task/);
+  assert.match(cSources, /Aside’s task log is off in Offview Settings/);
   assert.match(cSources, /Browser window frames saved/);
   assert.doesNotMatch(cSources, /Partial workspace coverage/);
   const so = await (await studio(off.sessionId, 'task-off')).sources();

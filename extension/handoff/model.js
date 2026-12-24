@@ -1,8 +1,9 @@
 import { maskText, projectEvents } from '../agent/export.js';
 import { agentTrace, sourceLabel } from '../core/agent-trace.js';
-import { asideSpans, hidePaths } from '../core/aside-display.js';
+import { asideSpans, hideHome, hidePaths } from '../core/aside-display.js';
 import { asideTranscript, chatHidden, taskLabel } from '../core/conversation.js';
 import { exportPrivacyIssue } from '../core/export-privacy.js';
+import { inlineContext, inlineText } from '../core/inline-text.js';
 import { withoutScreens } from '../core/screen-model.js';
 import { privateModel, stepText } from '../core/session.js';
 import { problemRule, traceProblems } from '../core/trace-problems.js';
@@ -73,6 +74,72 @@ function coveredNodes(events, selected, detect) {
   return covered;
 }
 
+// The texts that need the words around them. A well-known place: "Mr. <b>Porto</b>" is a person although its second text
+// alone is not. A password or a code whose label stands in the element before it, and digits, an amount or an
+// address split over elements.
+// Keyed by node and text; returns (text, id) -> { lead, text, tail } or undefined. more: only to hide more.
+function textContexts(events, detect) {
+  const nodes = new Map(), found = new Map();
+  if (!detect.mentionsPlace) return () => undefined;
+  let fresh = [];
+  const textOf = (n, depth = 0) => n.type === 3 ? n.text : depth > 6 ? '' : n.kids.map(k => textOf(k, depth + 1)).join('').slice(0, 240);
+  // where a node stands among its siblings; counted again only when they changed, a page can have thousands in a row
+  const place = n => {
+    const { kids } = n.parent;
+    if (kids[n.at] !== n) kids.forEach((k, i) => { k.at = i; });
+    return n.at;
+  };
+  const nav = {
+    parent: n => n.parent, tag: n => n.type === 3 ? '#text' : n.type === 2 ? n.tag : '', text: textOf,
+    sibling: (n, dir) => n.parent?.kids[place(n) + dir],
+  };
+  // what is read before a text, also in the cell or the paragraph before its own
+  const before = n => {
+    for (let at = n, i = 0; at?.parent && i < 8; i++) {
+      const kids = at.parent.kids;
+      for (let k = place(at) - 1; k >= 0; k--) { const text = textOf(kids[k]); if (text.trim()) return text; }
+      at = at.parent;
+    }
+    return '';
+  };
+  const secretContext = n => {
+    const digits = /^\s*[\d -]{1,19}\s*$/.test(n.text);
+    // a card number, a code or a key written over several elements is read as one word
+    if (digits || /[\w-]{6}$|^[\w-]{6}/.test(n.text)) {
+      const lead = inlineText(n, -1, nav), tail = inlineText(n, 1, nav);
+      if (digits ? /\d\s*$/.test(lead) || /^\s*\d/.test(tail) : /\w$/.test(lead) && /^\w/.test(n.text) || /\w$/.test(n.text) && /^\w/.test(tail)) return { lead, text: n.text, tail, more: true };
+    }
+    const split = detect.runsOn(n.text, () => ({ lead: inlineText(n, -1, nav), tail: inlineText(n, 1, nav) }));
+    if (split) return { ...split, more: true };
+    if (!/\d/.test(n.text)) return null;
+    const last = before(n), label = detect.currencyOnly(last) && /^\s*\d/.test(n.text) ? last.trim() + ' ' : detect.secretLabel(n.text, last);
+    return label ? { lead: label, text: n.text, tail: '', more: true } : null;
+  };
+  const put = (node, parent, nextId) => {
+    if (!node) return;
+    const n = { type: node.type, tag: String(node.tagName || '').toLowerCase(), text: String(node.textContent || ''), parent, kids: [] };
+    nodes.set(node.id, n);
+    const next = parent && nextId != null ? parent.kids.indexOf(nodes.get(nextId)) : -1;
+    if (parent) parent.kids.splice(next < 0 ? parent.kids.length : next, 0, n);
+    if (n.type === 3) fresh.push([node.id, n]);
+    for (const child of node.childNodes || []) put(child, n);
+  };
+  for (const { type, data } of events) {
+    if (type === 2) { nodes.clear(); put(data.node, null); }
+    else if (type === 3 && data.source === 0) {
+      for (const { id } of data.removes || []) { const n = nodes.get(id); if (n?.parent) n.parent.kids = n.parent.kids.filter(k => k !== n); }
+      for (const { node, parentId, nextId } of data.adds || []) put(node, nodes.get(parentId), nextId);
+      for (const { id, value } of data.texts || []) { const n = nodes.get(id); if (n) { n.text = String(value || ''); fresh.push([id, n]); } }
+    } else continue;
+    for (const [id, n] of fresh) {
+      const context = detect.mentionsPlace(n.text) ? inlineContext(n, nav) : secretContext(n);
+      if (context) found.set(id + ':' + n.text, context);
+    }
+    fresh = [];
+  }
+  return (text, id) => found.get(id + ':' + text);
+}
+
 function patchStyle(style, changes) {
   const declarations = (style || '').split(';').filter(d => d && !Object.hasOwn(changes, d.split(':', 1)[0]));
   for (const [property, value] of Object.entries(changes)) {
@@ -88,9 +155,12 @@ function trimStart(events, start) {
   const after = events.slice(before.length);
   const meta = before.findLast(e => e.type === 4);
   if (!meta) return after;
+  // the colour scheme the page was shown in at the cut: its last note, moved to the new start (stage/replay-scheme.js)
+  const scheme = before.findLast(e => e.type === 5 && e.data?.tag === 'abx-scheme');
+  const noted = scheme ? [{ ...scheme, timestamp: start }] : [];
   const first = before.findLastIndex(e => e.type === 2);
   const initial = [{ ...meta, timestamp: start }];
-  if (first < 0) return initial.concat(after);
+  if (first < 0) return initial.concat(noted, after);
   const snapshot = before[first];
   const nodes = new Map();
   function index(node) {
@@ -132,7 +202,7 @@ function trimStart(events, start) {
       if (node?.type === 3) node.textContent = value || '';
     }
   }
-  return initial.concat({ ...snapshot, timestamp: start }, after);
+  return initial.concat({ ...snapshot, timestamp: start }, noted, after);
 }
 
 function pageNames() {
@@ -169,7 +239,7 @@ export function projectVideoChunks(chunks, trackMasks = false) {
   });
 }
 
-function pageEvents(tab, session, end, text, isPrivate, detect, chunks) {
+function pageEvents(tab, session, end, text, isPrivate, detect, chunks, options) {
   const full = [tab.url, tab.firstUrl, ...tab.navs.map(n => n.url)].some(isPrivate);
   const selected = (session.blurNodes || []).filter(n => n.tabId === tab.tabId).map(n => n.nodeId);
   const name = pageNames();
@@ -177,7 +247,15 @@ function pageEvents(tab, session, end, text, isPrivate, detect, chunks) {
   const safe = streams.flatMap(stream => {
     const events = stream.filter(e => e.timestamp >= tab.start && e.timestamp <= end);
     const covered = full ? null : coveredNodes(events, selected, detect);
-    return projectEvents(events, name, (s, id) => full || covered.has(id) ? maskText(s) : text(s), { scopedStyles: true });
+    const around = full ? null : textContexts(events, detect);
+    return projectEvents(events, name, (s, id) => {
+      if (full || covered.has(id)) return maskText(s);
+      const context = around(s, id);
+      if (!context?.more) return context ? detect.redactInContext(context, options) : text(s);
+      // what the text shows by itself stays hidden; the words around it can only hide more
+      const alone = text(s), read = detect.redactInContext(context, options);
+      return alone.replace(/[^]/g, (c, i) => (read[i] === '•' ? '•' : c));
+    }, { scopedStyles: true });
   });
   if (streams.length > 1) {
     safe.sort((a, b) => a.timestamp - b.timestamp);
@@ -234,20 +312,21 @@ export function handoffModel(model, { opts, isPrivate, detect, hideChat, omitted
   const text = s => detect.redactText(String(s ?? ''), options);
   const message = m => ({
     ts: m.ts, role: m.role, intent: m.intent,
-    spans: asideSpans({ ...m, text: text(m.text) }).map(span => ({ ...span, text: text(span.text) })),
+    spans: asideSpans({ ...m, text: text(m.text) }, { across: true }).map(span => ({ ...span, text: text(span.text) })),
   });
   const hidden = hideChat || chatHidden(session);
   const chat = hidden ? [] : asideTranscript(safe.chat || []).map(message);
   const trace = hidden ? null : traceData(safe, text, message);
   const data = {
-    title: text(session.name || 'Recorded session'), recorded: session.startedAt || start, start, end,
+    title: hideHome(text(session.name || 'Recorded session')), recorded: session.startedAt || start, start, end,
+    omittedPictures: !!(session.tabVideo || model.tabs.some(t => t.video)),
     omittedScreens: !!(omittedScreens || model.tabs.some(t => t.kind === 'screen') || session.screenLanes?.length),
     chat, trace, chatLabel: taskLabel(safe.chat), hidden: !!(hidden && safe.chat?.length),
-    tabs: safe.tabs.map(t => ({ tabId: t.tabId, start: Math.max(t.start, start), label: text(session.trim ? t.name : t.title || t.name) })),
+    tabs: safe.tabs.map(t => ({ tabId: t.tabId, start: Math.max(t.start, start), label: hideHome(text(session.trim ? t.name : t.title || t.name)) })),
     steps: safe.steps.map(s => ({
-      ts: s.ts, tabId: s.tabId, label: text(stepText(s)), ...(s.kind === 'note' && { note: text(s.text) }),
+      ts: s.ts, tabId: s.tabId, label: hideHome(text(stepText(s))), ...(s.kind === 'note' && { note: hideHome(text(s.text)) }),
     })),
   };
   if (!data.tabs.length && !chat.length) throw new Error('No pages or visible conversation to export. Use Video for screen recordings.');
-  return { data, tabs, redact: text, project: (tab, source) => pageEvents(tab, session, end, text, isPrivate, detect, source?.chunks ?? model.raw?.chunks) };
+  return { data, tabs, redact: text, project: (tab, source) => pageEvents(tab, session, end, text, isPrivate, detect, source?.chunks ?? model.raw?.chunks, options) };
 }

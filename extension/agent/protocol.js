@@ -9,9 +9,11 @@ export const PROTOCOL = 1;
 export { HOST_NAME } from '../core/legacy.js';
 // Fixed by the "key" in manifest.json (Load unpacked keeps this id whatever folder the extension is in).
 export const EXTENSION_ID = 'olplfnonafpagchbloonfimafnjienhj';
-// The person's consent lives in the extension's IndexedDB (agent/consent.js), never in chrome.storage.local, which
-// content scripts can write. The bridge state is in chrome.storage.session (extension pages and the worker only).
+// The person's consent lives in the extension's private filesystem (agent/consent.js).
+// The bridge state is in chrome.storage.session (extension pages and the worker only).
 export const BRIDGE_KEY = 'abxAgentBridge';
+// chrome.storage.local: the browser the Windows helper last found it was started by ('aside', 'other', 'unknown')
+export const SCREEN_ORIGIN_KEY = 'abxScreenOrigin';
 export const AGENT_DEFAULTS = Object.freeze({ enabled: false, allowRaw: false, allowLoosen: false, allowExport: true, autoExportVideo: false, autoExportSop: false, autoStopMinutes: 0 });
 
 export const ERROR_CODES = Object.freeze({
@@ -22,12 +24,18 @@ export const ERROR_CODES = Object.freeze({
   conflict: 'The command does not fit the current state (for example Stop when nothing is recording).',
   forbidden: 'Not allowed by the person\'s settings.',
   needs_person: 'Only a person can do this step.',
+  not_yours: 'The tab was open before the recording started.',
   unavailable: 'Offview is not reachable.',
   timeout: 'Offview did not answer in time.',
   cancelled: 'The command was cancelled.',
   export_failed: 'Studio could not render a protected video.',
   internal: 'Offview failed while running the command.',
 });
+
+// An agent never records a tab that was open before its recording started. The tab itself is not described.
+export const OPEN_TAB_MESSAGE = 'This tab was open before the recording started, so it is not recorded.';
+export const OPEN_TAB_HINT = 'Start first, then open the page in a new tab of your own and add that tab.';
+export const ASIDE_TAB_HINT = 'Only tabs that Aside lists as this task’s own are recorded. Open the page in a new tab of your own; Offview finds it by itself. If Aside’s list cannot be read, open the page through open.';
 
 const id = { type: 'string', minLength: 1, maxLength: 64, description: 'Recording id. "latest" only selects a recording owned by this caller.' };
 export const sessionKey = Object.freeze({ type: 'string', minLength: 1, maxLength: 120, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$',
@@ -36,6 +44,8 @@ const target = { id, sessionKey };
 const patterns = (description) => ({ type: 'array', items: { type: 'string', minLength: 1, maxLength: 300 }, minItems: 1, maxItems: 50, description });
 const tabIds = { type: 'array', items: { type: 'integer' }, minItems: 1, maxItems: 200, description: 'Open tab ids from tabs.list.' };
 export const validVideoJobId = (value) => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
+const unblurred = { type: 'boolean', description: 'true: names, emails and amounts stay readable, also when the person switched blur on; what they hid by hand stays hidden. Only for export jobs in the agents\' own library; ignored elsewhere.' };
+const blurred = { type: 'boolean', description: 'false: names, emails and amounts stay readable unless the person switched blur on for this recording. Only for export jobs in the agents\' own library; ignored elsewhere. Default: covered.' };
 const raw = { type: 'boolean', description: 'Unredacted output. Refused unless the person turned on "Let agents read unredacted recordings" in Settings > Agent control.' };
 const QUALITY = ['lite', 'balanced', 'full'];
 // The video choices video.export and stop share (core/export-cut.js); the person's Studio choices are not used.
@@ -47,8 +57,8 @@ const videoChoiceArgs = {
 const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 // Options start and open (with start: true) share, so a task never needs a different command to get them.
 const startOptions = {
-  workspace: { type: 'boolean', description: 'For a whole-workspace request, report workspace coverage now and in Studio. Requires a sessionKey and claimed tabs only, with screen off. Only from the agent page, screen window also films that page’s own browser window when the person has window video on.' },
-  screen: { type: 'string', enum: ['off', 'window', 'app'], description: 'Default off: no live screen, even with a personal share. Only if specifically requested: window for the verified task browser window, app for app-only takeover. Native capture requires separate prior approval. Check status for saved frames.' },
+  workspace: { type: 'boolean', description: 'Report workspace coverage now and in Studio. Requires a sessionKey and claimed tabs only. This flag alone never requests video. The bridge and MCP require screen off. Only from the agent page, explicitly set screen to window at Start to request that page’s own browser window with prior approval.' },
+  screen: { type: 'string', enum: ['off', 'window', 'app'], description: 'Default off: no live screen, even with a personal share. Only if specifically requested: window films the whole approved task window, app for app-only takeover. Native capture requires separate prior approval. Without a scope the bridge needs a single eligible browser window and no other recording. Otherwise use tabs.list and specify scope window with windowId. Check status for saved frames.' },
   quality: { type: 'string', enum: QUALITY, description: 'Capture preset for this recording. Default: the Settings value.' },
   strict: { type: 'boolean', description: 'Strict privacy for this recording: sensitive text is replaced before it is saved. Permanent.' },
   label: { type: 'string', minLength: 1, maxLength: 200, description: 'Optional first marker on the timeline.' },
@@ -77,7 +87,7 @@ export const COMMANDS = Object.freeze([
   },
   {
     name: 'tabs.add', tool: 'offview_add_tabs', cli: 'add-tabs', mutates: true, positional: ['tabIds'],
-    summary: 'Claim open tabs for the caller’s live recording, by id or URL pattern. A tab that was open before the recording started is taken only by its id (outcome "added" with preexisting: true); a URL pattern takes only tabs opened after the start and answers "preexisting" for the others. A tab belongs to one live agent recording: a tab another task holds comes back as outcome "owned" unless its owner (tabs.grant) or the person granted your key and you pass share. Returns per-tab outcomes.',
+    summary: 'Add tabs you opened yourself after the start to the caller’s live recording, by id or URL pattern. Add only tabs you opened. A tab that was open before the recording started is never taken: outcome "not_yours" for an id, "preexisting" for a URL pattern. status and stop list the tabs added by id (addedByNumber). A tab belongs to one live agent recording: a tab another task holds comes back as outcome "owned" unless its owner (tabs.grant) or the person granted your key and you pass share. Returns per-tab outcomes.',
     args: obj({ ...target, browserContext, tabIds, urls: patterns('Claim the tabs opened after the start whose address matches, such as "mail.google.com".'),
       share: { type: 'boolean', description: 'Also record a tab another live agent recording holds. For a keyed owner this needs its grant for your handle (tabs.grant) or the person’s Share in the panel; share alone is answered owned.' } }),
   },
@@ -103,15 +113,16 @@ export const COMMANDS = Object.freeze([
   },
   {
     name: 'start', tool: 'offview_start', cli: 'start', mutates: true,
-    summary: 'Start this caller\'s recording, or return its existing live recording unchanged (idempotent per sessionKey). Without a scope the recording holds only tabs the caller claims: pages opened through open, tabs opened from those, and open tabs claimed by id (tabs.add, or scope "tabs" with tabIds). A tab that was open before the start is never taken unless claimed by its id. The rule scopes "all", "window", "group" and "urls" take only tabs opened after the start. The recording ends itself after 2 minutes with no tab (except enabled Claude Code and Codex tasks), and at autopilot.maxMinutes (default 8 hours). Optional quality and strict privacy for this recording, and a first marker label.',
+    summary: 'Start this caller\'s recording, or return its existing live recording unchanged (idempotent per sessionKey). Without a scope the recording holds only tabs the caller claims: pages opened through open, tabs opened from those, and new tabs it opens itself after the start and adds with tabs.add. A tab that was open before the start is never taken: start with tabIds is refused (not_yours). The rule scopes "all", "window", "group" and "urls" take only tabs opened after the start. The recording ends itself after 2 minutes with no tab (except enabled Claude Code and Codex tasks), and at autopilot.maxMinutes (default 8 hours). Optional quality and strict privacy for this recording, and a first marker label.',
     args: obj({
       sessionKey,
+      browserContext,
       name: { type: 'string', minLength: 1, maxLength: 200, description: 'A safe Library name for a keyed task. Do not include secrets or personal data.' },
-      scope: { type: 'string', enum: ['all', 'window', 'tab', 'tabs', 'urls', 'group'], description: 'Default: none (claim tabs with open and tabs.add). "tabs" or "tab": the open tabs named in tabIds. "all", "window", "group", "urls": tabs opened after the start in that place or at those addresses; tabs already open are not taken.' },
+      scope: { type: 'string', enum: ['all', 'window', 'tab', 'tabs', 'urls', 'group'], description: 'Default: none (claim tabs with open and tabs.add). "tabs" or "tab" with tabIds: only the agent page’s own tab, any other open tab is refused. "all", "window", "group", "urls": tabs opened after the start in that place or at those addresses; tabs already open are not taken.' },
       windowId: { type: 'integer', description: 'With scope "window": the task window id from tabs.list. Required over the bridge. The agent page defaults to its own window, not the focused window.' },
       tabIds,
       groupId: { type: 'integer', minimum: 0, description: 'With scope "group": the tab group id from tabs.list. Required over the native bridge; from the agent page, scope "group" without it means the page\'s own group. Only tabs opened in the group after the start are taken.' },
-      urls: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 300 }, minItems: 1, maxItems: 50, description: 'With scope "urls": patterns such as "mail.google.com" or "*.gohighlevel.com/contacts". Tabs opened after the start at a matching address join and are then recorded wherever they navigate; tabs already open are not taken (claim those by id).' },
+      urls: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 300 }, minItems: 1, maxItems: 50, description: 'With scope "urls": patterns such as "mail.google.com" or "*.gohighlevel.com/contacts". Tabs opened after the start at a matching address join and are then recorded wherever they navigate; tabs already open are not taken.' },
       ...startOptions,
       follow: patterns('Unowned tabs that open after the start at these patterns join this recording. Off unless given.'),
     }),
@@ -145,7 +156,7 @@ export const COMMANDS = Object.freeze([
     summary: 'Add narration to the running recording: what the task is, a decision, or the result. Shown in Studio, the video and the SOP, and redacted like other step text.',
     args: obj({
       ...target,
-      text: { type: 'string', minLength: 1, maxLength: 4000, description: 'Note text, up to 4000 characters.' },
+      text: { type: 'string', minLength: 1, maxLength: 600000, description: 'Note text. Stored up to 100000 characters, marked [cut] if longer.' },
       title: { type: 'string', minLength: 1, maxLength: 120, description: 'Optional short heading.' },
       tabId: { type: 'integer', description: 'Tab the note belongs to. Default: the active recorded tab.' },
     }, ['text']),
@@ -155,11 +166,16 @@ export const COMMANDS = Object.freeze([
     summary: 'Add one turn of the conversation between the person and the agent to this task\'s recording: the person\'s request, the agent\'s plan, an action it is taking, or its result. Cheap enough to call on every turn. Shown in Studio beside the replay, in the walkthrough video with the steps it led to, in the SOP and in the timeline. Redacted like other step text; values typed into recorded pages are removed. Goes to the live recording, else the caller\'s latest one (placed at its end).',
     args: obj({
       ...target,
-      text: { type: 'string', minLength: 1, maxLength: 4000, description: 'What was said, up to 4000 characters.' },
+      text: { type: 'string', minLength: 1, maxLength: 600000, description: 'What was said. Stored up to 100000 characters, marked [cut] if longer.' },
       role: { type: 'string', enum: ['agent', 'person'], description: 'Who said it. Default "agent". Use "person" for the person\'s own words (their request or a follow-up).' },
       kind: { type: 'string', enum: ['instruction', 'plan', 'action', 'result'], description: 'What the turn is. Default: a person\'s message is an instruction; an agent\'s last message before the person speaks again is its result.' },
       at: { type: 'string', minLength: 1, maxLength: 40, description: 'When it was said: ISO 8601 time or epoch milliseconds. Default now. A time before the recording started is placed at its start.' },
     }, ['text']),
+  },
+  {
+    name: 'chat.page', tool: 'offview_chat_page', cli: 'chat-page', mutates: true, positional: ['tabId'],
+    summary: 'Mark an open tab of this recording as the chat page, by id from tabs.list. The chat lane then shows that page as it was; posted turns serve search and guides.',
+    args: obj({ ...target, tabId: { type: 'integer', minimum: 1, description: 'The recorded tab that shows the conversation.' } }, ['tabId']),
   },
   {
     name: 'chat.import', tool: 'offview_chat_import', cli: 'chat-import', mutates: true, positional: ['id'],
@@ -168,7 +184,7 @@ export const COMMANDS = Object.freeze([
       ...target,
       messages: { type: 'array', minItems: 1, maxItems: 500, description: 'The messages, in order.', items: obj({
         role: { type: 'string', enum: ['agent', 'person'], description: 'Who said it.' },
-        text: { type: 'string', minLength: 1, maxLength: 4000, description: 'What was said.' },
+        text: { type: 'string', minLength: 1, maxLength: 600000, description: 'What was said. Stored up to 100000 characters, marked [cut] if longer.' },
         at: { type: 'string', minLength: 1, maxLength: 40, description: 'When: ISO 8601 time or epoch milliseconds.' },
         t: { type: 'integer', minimum: 0, description: 'When, as milliseconds from the start of the recording (instead of at).' },
         kind: { type: 'string', enum: ['instruction', 'plan', 'action', 'result'], description: 'What the turn is.' },
@@ -195,13 +211,13 @@ export const COMMANDS = Object.freeze([
   {
     name: 'recording.sop', tool: 'offview_sop', cli: 'sop', mutates: false, positional: ['id'],
     summary: 'The recording\'s step-by-step guide (SOP) as Markdown, with sensitive details replaced by placeholders such as [email].',
-    args: obj({ ...target, raw }),
+    args: obj({ ...target, raw, blurred, unblurred }),
     clientArgs: { out: { type: 'string', description: 'Write the Markdown to this file instead of returning it.' } },
   },
   {
     name: 'recording.skill', tool: 'offview_skill', cli: 'skill', mutates: true, positional: ['id'],
     summary: 'Save a redacted SKILL.md folder in Offview exports from a stopped recording. No model or installation. Check the recorded steps and results before reuse.',
-    args: obj({ ...target }),
+    args: obj({ ...target, blurred, unblurred }),
   },
   {
     name: 'recording.export', tool: 'offview_export', cli: 'export', mutates: false, positional: ['id'],
@@ -212,7 +228,7 @@ export const COMMANDS = Object.freeze([
   {
     name: 'recording.handoff', tool: 'offview_handoff', cli: 'handoff', mutates: false, positional: ['id'],
     summary: 'Save a stopped recording as one offline HTML file. Always redacted, but visible page text can remain readable. No screen or app video. Requires the native bridge and "Agents can export". Returns file metadata only.',
-    args: obj(target),
+    args: obj({ ...target, blurred, unblurred }),
     clientArgs: { out: { type: 'string', description: 'Required local output path ending in .html.' } },
   },
   {
@@ -321,13 +337,17 @@ export function checkValue(schema, v, path = 'args') {
 }
 
 // Validates a request envelope { v?, id?, cmd, args?, agent? }. Returns { ok, cmd, args, error }.
+export function normalizeStop(cmd, args) {
+  return cmd === 'stop' && args?.export === 'none' ? { ...args, export: { video: false, sop: false } } : args;
+}
+
 export function validateRequest(req) {
   if (!req || typeof req !== 'object' || Array.isArray(req)) return { ok: false, error: { code: 'bad_request', message: 'The request must be a JSON object like {"cmd":"status"}' } };
   if (req.v != null && req.v !== PROTOCOL) return { ok: false, error: { code: 'bad_request', message: 'Unsupported protocol version ' + req.v + '; this Offview speaks v' + PROTOCOL } };
   if (typeof req.cmd !== 'string') return { ok: false, error: { code: 'bad_request', message: 'cmd is missing' } };
   const c = BY_NAME.get(req.cmd);
   if (!c) return { ok: false, error: { code: 'unknown_command', message: 'Unknown command: ' + req.cmd.slice(0, 60), hint: 'Commands: ' + COMMANDS.map((x) => x.name).join(', ') } };
-  const args = req.args == null ? {} : req.args;
+  const args = normalizeStop(c.name, req.args ?? {});
   const e = checkValue(c.args, args);
   if (e) return { ok: false, cmd: c.name, error: { code: 'bad_request', message: e } };
   if (req.agent != null && (typeof req.agent !== 'string' || req.agent.length > 60)) return { ok: false, cmd: c.name, error: { code: 'bad_request', message: 'agent must be a short name such as "claude-code"' } };
@@ -347,12 +367,16 @@ function exportWords(raw) {
 
 export function coerceArgs(cmdName, flat) {
   const c = BY_NAME.get(cmdName);
-  const props = (c && c.args.properties) || {};
+  const out = coerceFlags((c && c.args.properties) || {}, flat);
+  if (cmdName === 'stop' && typeof out.export === 'string') out.export = exportWords(out.export);
+  return out;
+}
+export function coerceFlags(props, flat) {
   const out = {};
   for (const [k, raw] of Object.entries(flat || {})) {
     const s = props[k];
     if (!s || typeof raw !== 'string') { out[k] = raw; continue; }
-    out[k] = cmdName === 'stop' && k === 'export' ? exportWords(raw) : coerceOne(s, raw);
+    out[k] = coerceOne(s, raw);
   }
   return out;
 }

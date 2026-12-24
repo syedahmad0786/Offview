@@ -5,11 +5,12 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { chromium } from 'playwright';
+import { blurOn } from './blur-on.mjs';
 
 const dir = await mkdtemp(path.join(os.tmpdir(), 'offview-account-'));
 const extension = path.resolve('extension');
 const name = 'Tessa Linden', email = 'bridgeqa@example.org';
-const article = 'Linden trees in Tessa Park. Height: 678.9 m.';
+const article = 'Rows of linden trees by the park. Height: 678.9 m.', mention = 'Ask Linden about them';
 const titles = ['Museum Plaza', 'Garden Towers'];
 const text = (id, textContent) => ({ id, type: 3, textContent });
 const tag = (id, tagName, attributes, ...childNodes) => ({ id, type: 2, tagName, attributes, childNodes });
@@ -23,7 +24,7 @@ function recording(indexed) {
     const body = tag(5, 'body', { style: 'margin:40px;font:24px sans-serif' },
       tag(6, 'button', { 'aria-label': `Google Account: ${name} (${email})` }, text(7, 'Account')),
       tag(8, 'span', {}, text(9, name)), tag(10, 'h1', {}, text(11, title)),
-      tag(12, 'p', {}, text(13, article)), tag(14, 'div', {}));
+      tag(12, 'p', {}, text(13, article)), tag(14, 'div', {}), tag(17, 'p', {}, text(18, mention)));
     const node = { id: 1, type: 0, childNodes: [tag(2, 'html', {}, tag(3, 'head', {}), body)] };
     const events = [
       { type: 4, timestamp: t, data: { href: url, width: 1180, height: 680 } },
@@ -47,6 +48,7 @@ async function download(indexed, file) {
     const page = await ctx.newPage();
     page.on('pageerror', e => errors.push(e.message));
     await page.goto(new URL('/library.html', worker.url()).href);
+    await blurOn(page);
     const source = await page.evaluate(async dump => {
       const m = await import('/db.js'), db = await m.openDB();
       const { recordingForExport } = await import('/core/studio-sop.js');
@@ -85,7 +87,7 @@ async function replay(file) {
         await frame.locator('h1').filter({ hasText: titles[Number(ms >= 3000)] }).waitFor();
         if (ms === 5300) await frame.getByText('Signed in:').waitFor();
         const body = await frame.locator('body').innerText();
-        assert.ok(!body.includes(name) && !body.includes(email));
+        assert.ok(!body.includes(name) && !body.includes(email) && !body.includes('Linden'));
         assert.ok(body.includes(article) && body.includes('•'));
       }
       await ctx.close();
@@ -101,7 +103,7 @@ try {
     const blocks = [...html.matchAll(/<script type="application\/octet-stream" id="[^"]+">([^<]+)<\/script>/g)]
       .map(([, value]) => gunzipSync(Buffer.from(value, 'base64')).toString());
     assert.equal(blocks.length, 2);
-    for (const payload of [html, ...blocks]) assert.ok(!payload.includes(name) && !payload.includes(email), 'account identity in download');
+    for (const payload of [html, ...blocks]) assert.ok(!payload.includes(name) && !payload.includes(email) && !payload.includes('Linden'), 'account identity in download');
     const events = JSON.parse(blocks[1]);
     const snapshots = events.filter(e => e.type === 2);
     assert.equal(snapshots.length, 2);

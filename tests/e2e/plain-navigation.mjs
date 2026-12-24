@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { mediaBrowser, pageUrl } from './agent-media-lib.mjs';
+import { mediaBrowser, pageUrl, unclaimedTab } from './agent-media-lib.mjs';
 import { nativeBrowser, poll } from './agent-video-browser.mjs';
+import { cliHeld } from './held-tabs.mjs';
 
 if (process.platform === 'win32') process.exit(0);
 const hosts = ['dispatch.test', 'stock.test'];
@@ -64,8 +65,8 @@ try {
   const page = await ctx.page(`http://${hosts[0]}:${server.address().port}/0`);
   const shown = i => poll(async () => await page.evaluate(() => document.querySelector('h1')?.textContent) === titles[i], titles[i]);
   await shown(0);
-  const { tabId } = (await cli('tabs')).tabs.find(t => t.title === titles[0]);
-  assert.equal((await cli('start', '--tabs', tabId)).tabs[0].outcome, 'added');
+  const tabId = await unclaimedTab(b.settings, page, titles[0], cli);
+  assert.equal((await cliHeld(b, 'navigation', cli, tabId)).tabs[0].outcome, 'added');
   for (let i = 1; i <= 3; i++) {
     await wait(810);
     const point = await page.evaluate(() => {
@@ -104,6 +105,7 @@ try {
   await poll(() => viewer.evaluate(() => !!document.querySelector('[data-presentation=plain]')), 'presentation');
   await viewer.evaluate(() => {
     document.querySelector('[data-presentation=plain]').click();
+    window.__abxExportInStudio = true;
     document.querySelector('#insExport [data-go]').click();
   });
   const studio = await poll(() => viewer.evaluate(() => window.__abxLastExport), 'Studio export', 90000);

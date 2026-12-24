@@ -312,6 +312,7 @@ try {
 
   // ---------- 2. the viewer ----------
   const v = await ctx.newPage();
+  await v.addInitScript(() => { window.__abxExportInStudio = true; });
   watch(v, 'viewer');
   await v.setViewportSize({ width: 1500, height: 920 });
   await v.goto(E('viewer.html?session=' + encodeURIComponent(id)));
@@ -365,6 +366,7 @@ try {
     const tl = s.tl;
     const lane = document.querySelector('.tl-lane[data-tab="-3"]');
     if (!lane) return { ok: false, why: 'no lane row' };
+    lane.scrollIntoView({ block: 'nearest' }); // seven lanes can be taller than the timeline
     const r = lane.getBoundingClientRect();
     const x = r.left + tl.x(T);
     return { ok: true, y: r.top + r.height / 2, x, left: r.left, width: r.width };
@@ -478,7 +480,7 @@ try {
     await include.isChecked() && screenOnlyRows.length === 4 && screenOnlyRows.every((row) => !row.disabled && row.checked === (row.id !== `xdTab${controlIndex}`)) &&
     screenOnlyPages.length === dump.tabs.length && screenOnlyPages.every((p) => !p.checked) && await v.locator('[data-go]').isEnabled(),
     JSON.stringify({ screens: screenOnlyRows, pages: screenOnlyPages }));
-  await v.check('#xdUnblur');
+  await v.uncheck('#xdBlur');
   const screenOnly = await exportVideo('export-screens-only');
   check('unblurred screen-only MP4: masked lanes render without page pixels, the deselected control, or any magenta',
     screenOnly.mp4 && screenOnly.frames > 60 && screenOnly.screen > screenOnly.frames * 0.9 && screenOnly.page === 0 && screenOnly.yellow === 0 && screenOnly.magenta === 0, JSON.stringify(screenOnly));

@@ -13,8 +13,9 @@ const home = await mkdtemp(path.join(os.tmpdir(), 'offview-intro-'));
 Object.assign(process.env, { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: path.join(home, '.config'),
   OFFVIEW_AGENT_DIR: path.join(home, 'bridge'), OFFVIEW_ASIDE_DB: path.join(home, 'bayside.sqlite') });
 const db = new DatabaseSync(process.env.OFFVIEW_ASIDE_DB), state = new DatabaseSync(path.join(home, 'state.db'));
-db.exec('CREATE TABLE bayside_events(session TEXT, seq INTEGER, at INTEGER, kind TEXT, body TEXT, PRIMARY KEY(session, seq))');
+db.exec('PRAGMA journal_mode=WAL; CREATE TABLE bayside_events(session TEXT, seq INTEGER, at INTEGER, kind TEXT, body TEXT, PRIMARY KEY(session, seq))');
 state.exec('CREATE TABLE sessions(id TEXT PRIMARY KEY, parent_id TEXT, trigger TEXT)');
+state.exec('CREATE TABLE session_tabs(id TEXT PRIMARY KEY, session_id TEXT, target_id TEXT, url TEXT)');
 const add = db.prepare('INSERT INTO bayside_events VALUES(?,?,?,?,?)');
 let seq = 0;
 const event = (session, at, kind, message) => add.run(session, ++seq, at, kind, JSON.stringify({ message }));
@@ -57,7 +58,7 @@ try {
   await sleep(400);
   const stopped = await call('stop', { id: sessionId, export: { video: false, sop: false } });
   assert.ok(stopped.saved);
-  assert.equal(stopped.recordingAlert, undefined);
+  assert.match(stopped.recordingAlert, /^No page is in this recording/); // the task opened no tab
   const end = stopped.recordingSummary.endedAt;
   say(root, end + 10, 'Saved the comparison.');
   say(`${root}/${branches[1][0]}`, end + 20, 'OMIT-late');
@@ -78,7 +79,7 @@ try {
   const trace = studio.locator('#insTrace');
   const filter = trace.locator('[data-agent-filter]');
   await filter.waitFor();
-  assert.deepEqual(await studio.locator('.tl-lab.chat-row').allTextContents(), ['Main agent', 'Helper 1', 'Helper 2']);
+  assert.deepEqual(await studio.locator('.tl-lab.chat-row').allTextContents(), ['Main agent', 'Subagent 1', 'Subagent 2']);
   await studio.locator('#convList').getByText('Record this comparison.', { exact: true }).waitFor({ state: 'visible', timeout: 5000 });
   if (process.argv[2]) await studio.screenshot({ path: path.join(process.argv[2], 'opening.png') });
   for (const [i, [id, model, label]] of branches.entries()) {

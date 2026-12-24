@@ -13,6 +13,7 @@ import net from 'node:net';
 import { createRouter } from '../extension/agent/router.js';
 import { encodeNative, nativeDecoder, lineDecoder, multipartReply, mac } from '../agent/wire.mjs';
 import { endpoint, ensureDir, ensureToken, readToken } from '../agent/paths.mjs';
+import { preparePrivateFile } from '../agent/files.mjs';
 import { Offview, OffviewError } from '../agent/client.mjs';
 import { toRequest } from '../agent/offview.mjs';
 import { launcherText, hostManifest, expandBrowsers, parseArgs, install, powerShellCommand } from '../agent/install.mjs';
@@ -199,7 +200,10 @@ test('long Unix socket paths prefer a private XDG runtime directory, then a priv
   assert.match(path.basename(runtime), /^blackbox-[a-f0-9]{16}\.sock$/);
   process.env.XDG_RUNTIME_DIR = long;
   const fallback = path.dirname(endpoint(long));
-  assert.equal(fallback, path.join(folder, 'blackbox-' + process.getuid()));
+  const tmpFallback = path.join(folder, 'blackbox-' + process.getuid());
+  const tmpSocket = path.join(tmpFallback, 'blackbox-' + 'a'.repeat(16) + '.sock');
+  const expected = Buffer.byteLength(tmpSocket) < 100 ? tmpFallback : path.join('/tmp', 'blackbox-' + process.getuid());
+  assert.equal(fallback, expected);
   assert.equal(fs.statSync(fallback).mode & 0o777, 0o700);
   assert.equal(fs.statSync(fallback).uid, process.getuid());
 });
@@ -215,9 +219,9 @@ test('host + client: status, start, mark, stop, list, and the command reaches th
   }
   const offview = new Offview({ dir, agent: 'codex' });
   assert.equal((await offview.status()).recording, false);
-  const st = await offview.start({ scope: 'tabs', tabIds: [12] });
+  const st = await offview.start({ scope: 'all' });
   assert.equal(st.sessionId, 's5000');
-  assert.deepEqual(h.db.started[0].tabIds, [12]);
+  assert.equal(h.db.started[0].scope, 'all');
   assert.deepEqual(h.db.started[0].startedBy, { agent: 'codex', via: 'native', keyed: false });
   assert.equal((await offview.mark('agent: starting invoice task')).label, 'agent: starting invoice task');
   await offview.stop();
@@ -534,7 +538,7 @@ test('installer preserves the shared bridge until the last recorded browser regi
 });
 
 test('doctor requires the Windows default REG_SZ path and a manifest for the existing launcher and fixed ID', (t) => {
-  const manifestPath = 'C:\\Users\\Fixture\\Offview Agent\\com.blackbox.agent.json';
+  const manifestPath = 'C:\\Users\\Alex\\Offview Agent\\com.blackbox.agent.json';
   const key = 'HKEY_CURRENT_USER\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.blackbox.agent';
   const output = '\r\n' + key + '\r\n    (Default)    REG_SZ    ' + manifestPath + '\r\n\r\n';
   assert.equal(registryDefaultMatches(output, manifestPath), true);
@@ -560,13 +564,88 @@ test('doctor requires the Windows default REG_SZ path and a manifest for the exi
   assert.equal(manifestMatches(file, launcher), false);
 });
 
-test('manifest: the fixed key gives EXTENSION_ID, and nativeMessaging is the only new permission', { timeout: 30000 }, async () => {
+test('manifest: the fixed key gives EXTENSION_ID, and it asks for no more than PRIVACY.md explains', { timeout: 30000 }, async () => {
   const crypto = await import('node:crypto');
   const { EXTENSION_ID } = await import('../extension/agent/protocol.js');
   const m = JSON.parse(fs.readFileSync(path.join(root, 'extension/manifest.json'), 'utf8'));
   const hex = crypto.createHash('sha256').update(Buffer.from(m.key, 'base64')).digest('hex').slice(0, 32);
   assert.equal([...hex].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join(''), EXTENSION_ID);
   assert.ok(m.permissions.includes('nativeMessaging'));
+  const explained = [...fs.readFileSync(path.join(root, 'PRIVACY.md'), 'utf8').matchAll(/^\| `([\w.]+)` \|/gm)].map((x) => x[1]);
+  assert.deepEqual([...m.permissions].sort(), explained.sort());
   assert.equal(m.externally_connectable, undefined, 'web pages cannot message the extension');
   assert.equal(m.web_accessible_resources, undefined, 'web pages cannot load agent.html');
+});
+
+test('export paths compare real folders and refuse a link that leaves them', { skip: process.platform === 'win32' }, (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'ovf-'));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'ovo-'));
+  t.after(() => {
+    fs.rmSync(folder, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  });
+  const exports = path.join(folder, 'exports');
+  fs.mkdirSync(exports, { mode: 0o700 });
+  const previous = process.env.OFFVIEW_EXPORT_DIR;
+  const cwd = process.cwd();
+  process.env.OFFVIEW_EXPORT_DIR = exports;
+  t.after(() => {
+    if (previous === undefined) delete process.env.OFFVIEW_EXPORT_DIR;
+    else process.env.OFFVIEW_EXPORT_DIR = previous;
+    process.chdir(cwd);
+  });
+  process.chdir(folder);
+  const allowed = preparePrivateFile(path.join(folder, 'inside.json'), { mcp: true, dir: path.join(folder, 'agent') });
+  assert.equal(fs.realpathSync(path.dirname(allowed.file)), fs.realpathSync(folder));
+  fs.symlinkSync(outside, path.join(exports, 'escape'));
+  assert.throws(() => preparePrivateFile('escape/out.json', { mcp: true, dir: path.join(folder, 'agent') }), /outside the allowed folders/);
+});
+
+test('a long temporary socket folder falls back to a private short folder and refuses an unsafe one', { skip: process.platform === 'win32' }, (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'ovs-'));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  t.mock.method(os, 'tmpdir', () => folder);
+  const previous = process.env.XDG_RUNTIME_DIR;
+  t.after(() => {
+    if (previous === undefined) delete process.env.XDG_RUNTIME_DIR;
+    else process.env.XDG_RUNTIME_DIR = previous;
+  });
+  delete process.env.XDG_RUNTIME_DIR;
+  const long = path.join(folder, 'ü'.repeat(60));
+  const short = path.join('/tmp', 'blackbox-' + process.getuid());
+  const socket = endpoint(long);
+  if (Buffer.byteLength(path.join(folder, 'blackbox-' + process.getuid(), path.basename(socket))) >= 100) {
+    assert.equal(path.dirname(socket), short);
+    assert.equal(fs.statSync(short).mode & 0o777, 0o700);
+    const unsafe = path.join(folder, 'unsafe-socket-dir');
+    fs.symlinkSync(folder, unsafe);
+    assert.throws(() => ensureDir(unsafe), /directory owned by the current user/);
+    assert.equal(fs.lstatSync(short).isDirectory(), true);
+  } else {
+    assert.equal(path.dirname(socket), path.join(folder, 'blackbox-' + process.getuid()));
+  }
+});
+
+test('the browser hears that an agent’s connection ended, also when the agent was killed', { timeout: 30000 }, async () => {
+  const hostDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ovh-'));
+  const host = startHost({ hostDir, onReq: m => {
+    if (m.req.cmd !== 'agent.here') return true;
+    host.proc.stdin.write(encodeNative({ type: 'res', id: m.id, json: JSON.stringify({ ok: true, result: { sessionId: 's1' } }) }));
+    return false;
+  } });
+  await host.ready;
+  const code = `import { Offview } from ${JSON.stringify(new URL('../agent/client.mjs', import.meta.url).href)};
+    await new Offview({ dir: ${JSON.stringify(hostDir)} }).call('agent.here', { sessionKey: 'k' }, { stay: () => console.log('here') });
+    setInterval(() => {}, 1000);`;
+  const agent = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['ignore', 'pipe', 'inherit'] });
+  procs.push(agent);
+  await once(agent.stdout, 'data');
+  await new Promise(resolve => setTimeout(resolve, 200));
+  const asked = host.seen.find(m => m.req?.cmd === 'agent.here');
+  assert.equal(host.seen.some(m => m.type === 'gone'), false, 'not while it is connected');
+  agent.kill('SIGKILL');
+  for (let i = 0; i < 100 && !host.seen.some(m => m.type === 'gone'); i++) await new Promise(resolve => setTimeout(resolve, 50));
+  assert.deepEqual(host.seen.filter(m => m.type === 'gone'), [{ type: 'gone', id: asked.id }]);
+  await stopProcs([host.proc]);
+  removeDir(hostDir);
 });

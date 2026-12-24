@@ -1,4 +1,15 @@
-/* Offview design tokens. Single source of truth for colour, type, spacing, radius and motion. */
+/* Offview design tokens. Single source of truth for colour, type, spacing, radius and motion.
+   Two looks live here. Paper (the first three blocks) is what export pictures and offline files are drawn with;
+   it is unchanged. Graphite (from "Graphite" down) is the app: Studio, Library, the panel, Settings and every
+   other Offview page. Graphite is a neutral dark shell that does not tint a recording: orange is time, green,
+   amber and red are states, the light filled button is the one main action. */
+@font-face {
+  font-family: "Instrument Sans";
+  src: url("fonts/InstrumentSans-Variable.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
 @font-face {
   font-family: "Inter";
   src: url("fonts/InterVariable.woff2") format("woff2");
@@ -77,6 +88,19 @@
   --d-fast: 160ms;
   --d: 200ms;
   --d-cut: 220ms;
+
+  /* names added with Graphite; on paper they keep the look paper had */
+  --raised-2: var(--bg);
+  --action: var(--accent-strong);
+  --action-hover: var(--accent-press);
+  --on-action: #fff;
+  --toast: var(--ink);
+  --on-toast: var(--on-dark);
+  --toast-ic: var(--accent-tint-2);
+  --mask: #D8D1C4;
+  --knob: #fff;
+  --knob-on: #fff;
+  --rec-fill: var(--rec);
 }
 
 :root.studio, .xp-title-card, .cap-bar, .xp-cover, .xw-msg, .ovl, .chat-rail:not(.aside-page) {
@@ -105,6 +129,7 @@
   --shadow-matte: 0 1px 2px #0005, 0 10px 24px #0004;
   --shadow-poster: 0 2px 4px #26242017, 0 8px 18px #23231E0E;
   --shadow-sheet: 0 1px 2px #31312B16, 0 6px 20px #2828210A;
+  --raised-2: #FAF9F5;
   --shell-h: 60px;
 }
 
@@ -129,6 +154,241 @@
   --accent-strong: var(--action);
   --accent-tint: var(--deck-active);
 }
+
+/* ---------- Graphite: the app ---------- */
+:root.studio:not(.paper, :has(> body > header > .offline)) {
+  color-scheme: dark;
+  --bg: #111112;
+  --panel: #17171A;
+  --panel-2: #1E1E22;
+  --raised: #1E1E22;
+  --raised-2: #26262B;   /* hover on a raised control */
+  --line: #26262A;
+  --line-2: #34343A;
+  --stage: #0A0A0B;   /* behind a recording */
+  --ink: #F4F3F0;   /* 16:1 on --panel */
+  --ink-2: #C2C1BC;   /* 9.9:1 */
+  --ink-3: #94938E;   /* 5.8:1, the smallest readable grey */
+  --ink-4: #696864;   /* icons, disabled and rules only (3.2:1) */
+  --on-dark: #111112;   /* text on a fill of --ink */
+  --accent: #FF6A1F;   /* orange is time: the playhead and the step being played */
+  --accent-strong: #F4F3F0;   /* emphasised text and switched-on controls are ink, not orange */
+  --accent-press: #D9D8D3;
+  --accent-hover-soft: #FF8A4C;
+  --accent-tint: #33211A;
+  --accent-tint-2: #4A2C1D;
+  --ring: rgba(244, 243, 240, .32);   /* the soft halo around a focused field */
+  --focus: #F4F3F0;   /* the white ring is the keyboard; orange stays with time */
+  --rec: #F1483C;
+  --rec-tint: #2A1412;
+  --rec-fill: #D5332A;   /* a red fill under white text (4.8:1); --rec itself is for red text on the dark shell */
+  --ok: #49C587;
+  --ok-tint: #17301F;
+  --warn: #F2B441;
+  --warn-tint: #352912;
+  --frozen: #8DB4D6;
+  --frozen-tint: #1B2836;
+  --action: #F4F3F0;   /* the one filled button per screen */
+  --action-hover: #E0DFDA;
+  --on-action: #111112;
+  --matte: #0A0A0B;
+  --deck: #17171A;
+  --deck-on: #696864;
+  --deck-active: #33211A;
+  --toast: #26262B;
+  --on-toast: #F4F3F0;
+  --toast-ic: #C2C1BC;
+  --mask: #696864;
+  --knob: #C2C1BC;
+  --knob-on: #111112;
+  --seg: #111112;      /* the well of a segmented control; the chosen segment stands out of it */
+  --seg-on: #2F2F35;
+  --warn-ink: #F2B441;                  /* warning words on the dark shell and on --warn-tint */
+  --on-accent: #111112;                 /* words on an orange fill (6.6:1) */
+  --veil: rgba(17, 17, 18, .82);        /* the note laid over a replay tile */
+  --veil-dim: rgba(17, 17, 18, .5);
+  --blur-ink: rgba(244, 243, 240, .7);  /* the smudge that stands for blurred words in Offview's own text */
+  --blur-bg: rgba(244, 243, 240, .08);
+  --font: "Instrument Sans", "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .28);
+  --shadow-frame: 0 0 0 1px rgba(255, 255, 255, .07), 0 24px 60px -24px rgba(0, 0, 0, .8);
+  --shadow-pop: 0 0 0 1px rgba(255, 255, 255, .09), 0 12px 32px -8px rgba(0, 0, 0, .6), 0 4px 10px -4px rgba(0, 0, 0, .5);
+  --shadow-matte: 0 0 0 1px rgba(255, 255, 255, .09), 0 32px 80px -16px rgba(0, 0, 0, .75);
+  --shadow-poster: 0 0 0 1px rgba(255, 255, 255, .08);
+  --shadow-sheet: 0 0 0 1px rgba(255, 255, 255, .06);
+}
+
+/* pieces that name their own palette: in the app they are Graphite too */
+:root.studio:not(.paper, :has(> body > header > .offline)) :is(.xp-title-card, .cap-bar, .xp-cover, .xw-msg, .ovl, .chat-rail:not(.aside-page)) {
+  --bg: #111112;
+  --raised: #1E1E22;
+  --panel: #17171A;
+  --panel-2: #1E1E22;
+  --line: #26262A;
+  --line-2: #34343A;
+  --ink: #F4F3F0;   /* 16:1 on --panel */
+  --ink-2: #C2C1BC;   /* 9.9:1 */
+  --ink-3: #94938E;   /* 5.8:1, the smallest readable grey */
+  --ink-4: #696864;   /* icons, disabled and rules only (3.2:1) */
+  --accent: #FF6A1F;   /* orange is time: the playhead and the step being played */
+  --accent-strong: #F4F3F0;   /* emphasised text and switched-on controls are ink, not orange */
+  --accent-press: #D9D8D3;
+  --accent-tint: #33211A;
+  --action: #F4F3F0;   /* the one filled button per screen */
+  --action-hover: #E0DFDA;
+  --on-action: #111112;
+  --matte: #0A0A0B;
+  --deck: #17171A;
+  --deck-on: #696864;
+  --deck-active: #33211A;
+  --shadow-matte: 0 0 0 1px rgba(255, 255, 255, .09), 0 32px 80px -16px rgba(0, 0, 0, .75);
+  --shadow-poster: 0 0 0 1px rgba(255, 255, 255, .08);
+  --shadow-sheet: 0 0 0 1px rgba(255, 255, 255, .06);
+}
+
+/* the deck: timeline, panel heads and the bars over the stage */
+:root.studio:not(.paper, :has(> body > header > .offline)) :is(.tl, .conv-min .conv, .ag-out, .pp-head, .cp-head, #stage .st-stripbar, #stage .st-strip-label, #stage .st-idle, #stage .st-pager, #stage .tile-cap, #stage .st-frame-note, #stage:not(.st-framed) .st-head) {
+  --ink: #F4F3F0;   /* 16:1 on --panel */
+  --ink-2: #C2C1BC;   /* 9.9:1 */
+  --ink-3: #94938E;   /* 5.8:1, the smallest readable grey */
+  --ink-4: #696864;   /* icons, disabled and rules only (3.2:1) */
+  --on-dark: #111112;   /* text on a fill of --ink */
+  --bg: #1E1E22;
+  --raised: #26262B;
+  --raised-2: #2F2F35;   /* hover on a raised control */
+  --panel: var(--deck);
+  --panel-2: #2F2F35;
+  --line: #26262A;
+  --line-2: #34343A;
+  --accent-strong: var(--action);   /* emphasised text and switched-on controls are ink, not orange */
+  --accent-tint: var(--deck-active);
+}
+
+/* A recorded page keeps the look it had. A frame takes its preferred colour scheme from the element that holds it,
+   so on the dark shell a page with a dark style of its own (prefers-color-scheme) would switch to it, and a plain
+   text page would turn white on black. Frames stay light, as they were before the shell turned dark. */
+:root.studio:not(.paper, :has(> body > header > .offline)) iframe { color-scheme: light; }
+
+/* Fills that stay dark whatever the ink is: a chosen row or tile, a toast, the matte behind a recording.
+   Inside them the "on dark" text is light. */
+:root.studio:not(.paper, :has(> body > header > .offline)) :is(.pp-sc[aria-checked="true"], .cmdk-opt[aria-selected="true"], .lb-moment time, #runs, section.stage, .toast, .sc-media .sc-axis) { --on-dark: #F4F3F0; }
+:root.studio:not(.paper, :has(> body > header > .offline)) :is(.pp-sc[aria-checked="true"], .cmdk-opt[aria-selected="true"], .lb-moment time) { --deck: #2F2F35; --panel-2: #C2C1BC; }
+:root.studio:not(.paper, :has(> body > header > .offline)) #runs .cmp-tag { --ink: #111112; }
+/* Dark fills whose text was written as a surface colour ("paper on the deck"): there those names carry light text.
+   The bar is named twice so that this wins over its Graphite palette above, whose list counts as two classes; without
+   it the bar's words in Studio's preview were #111112 on #17171A. */
+:root.studio:not(.paper, :has(> body > header > .offline)) :is(.ovl-bubble, .cap-bar.cap-bar, .note-card) { --bg: #F4F3F0; --panel-2: #C2C1BC; }
+/* The mark is one file with a dark shape. On the dark shell it is turned light; the orange keeps its hue. */
+:root.studio:not(.paper, :has(> body > header > .offline)) img[src$="icons/offview.svg"] { filter: invert(1) hue-rotate(180deg); }
+
+/* ---------- An export being drawn inside Studio stays on paper, like the export window and the offline file ---------- */
+:root.studio:not(.paper, :has(> body > header > .offline)) .xp {
+  color: var(--ink);   /* text that sets no colour of its own takes the paper ink, never the dark shell's light one */
+  color-scheme: light;
+  font-family: var(--font);
+  --bg: #FAF9F5;
+  --panel: #F1F0EB;
+  --panel-2: #EAE9E3;
+  --raised: #FFFEFA;
+  --line: #E5E4DD;
+  --line-2: #D9D7D0;
+  --stage: #EEE8DE;   /* behind a recording */
+  --ink: #242421;   /* 16:1 on --panel */
+  --ink-2: #53524E;   /* 9.9:1 */
+  --ink-3: #68665F;   /* 5.8:1, the smallest readable grey */
+  --ink-4: #85827A;   /* icons, disabled and rules only (3.2:1) */
+  --on-dark: #FAF7F2;   /* text on a fill of --ink */
+  --accent: #F56A27;   /* orange is time: the playhead and the step being played */
+  --accent-strong: #BA410D;   /* emphasised text and switched-on controls are ink, not orange */
+  --accent-press: #A73504;
+  --accent-hover-soft: #D9480F;
+  --accent-tint: #FFEADB;
+  --accent-tint-2: #FBDDC6;
+  --ring: rgba(232, 89, 12, .35);
+  --rec: #D92D20;
+  --rec-tint: #FDE7E4;
+  --rec-fill: #D92D20;
+  --ok: #4D7C5B;
+  --ok-tint: #E6EFE7;
+  --warn: #9A6A12;
+  --warn-tint: #F7EED8;
+  --frozen: #4F6D86;
+  --frozen-tint: #E5ECF1;
+  --font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --shadow-1: 0 1px 2px rgba(31, 29, 26, .06);
+  --shadow-frame: 0 1px 2px rgba(31, 29, 26, .06), 0 12px 32px rgba(31, 29, 26, .10);
+  --shadow-pop: 0 1px 2px rgba(31, 29, 26, .08), 0 8px 24px rgba(31, 29, 26, .12);
+  --action: #FF7A36;   /* the one filled button per screen */
+  --action-hover: #FF894B;
+  --on-action: #24180E;
+  --matte: #232321;
+  --deck: #2C2C29;
+  --deck-on: #777770;
+  --deck-active: #492C1C;
+  --shadow-matte: 0 1px 2px #0005, 0 10px 24px #0004;
+  --shadow-poster: 0 2px 4px #26242017, 0 8px 18px #23231E0E;
+  --shadow-sheet: 0 1px 2px #31312B16, 0 6px 20px #2828210A;
+  --raised-2: #FAF9F5;   /* hover on a raised control */
+  --toast: #242421;
+  --on-toast: #FAF7F2;
+  --toast-ic: #FBDDC6;
+  --mask: #D8D1C4;
+  --knob: #fff;
+  --knob-on: #fff;
+  --focus: initial;    /* paper keeps its orange ring */
+  --seg: initial;      /* paper keeps its own well and segment */
+  --seg-on: initial;
+  --warn-ink: initial; /* and its own warning ink, white on orange, pale veil and dark smudge */
+  --on-accent: initial;
+  --veil: initial;
+  --veil-dim: initial;
+  --blur-ink: initial;
+  --blur-bg: initial;
+}
+:root.studio:not(.paper, :has(> body > header > .offline)) .xp :is(.xp-title-card, .cap-bar, .xp-cover, .xw-msg, .ovl, .chat-rail:not(.aside-page)) {
+  --bg: #FAF9F5;
+  --raised: #FFFEFA;
+  --panel: #F1F0EB;
+  --panel-2: #EAE9E3;
+  --line: #E5E4DD;
+  --line-2: #D9D7D0;
+  --ink: #242421;   /* 16:1 on --panel */
+  --ink-2: #53524E;   /* 9.9:1 */
+  --ink-3: #68665F;   /* 5.8:1, the smallest readable grey */
+  --ink-4: #85827A;   /* icons, disabled and rules only (3.2:1) */
+  --accent: #F56A27;   /* orange is time: the playhead and the step being played */
+  --accent-strong: #BA410D;   /* emphasised text and switched-on controls are ink, not orange */
+  --accent-press: #A73504;
+  --accent-tint: #FFEADB;
+  --action: #FF7A36;   /* the one filled button per screen */
+  --action-hover: #FF894B;
+  --on-action: #24180E;
+  --matte: #232321;
+  --deck: #2C2C29;
+  --deck-on: #777770;
+  --deck-active: #492C1C;
+  --shadow-matte: 0 1px 2px #0005, 0 10px 24px #0004;
+  --shadow-poster: 0 2px 4px #26242017, 0 8px 18px #23231E0E;
+  --shadow-sheet: 0 1px 2px #31312B16, 0 6px 20px #2828210A;
+  --raised-2: #FAF9F5;
+}
+:root.studio:not(.paper, :has(> body > header > .offline)) .xp :is(.tl, .conv-min .conv, .ag-out, .pp-head, .cp-head, #stage .st-stripbar, #stage .st-strip-label, #stage .st-idle, #stage .st-pager, #stage .tile-cap, #stage .st-frame-note, #stage:not(.st-framed) .st-head) {
+  --ink: #FBFAF5;   /* 16:1 on --panel */
+  --ink-2: #DEDED5;   /* 9.9:1 */
+  --ink-3: #C4C3BB;   /* 5.8:1, the smallest readable grey */
+  --ink-4: #A5A49C;   /* icons, disabled and rules only (3.2:1) */
+  --on-dark: var(--matte);   /* text on a fill of --ink */
+  --bg: #383935;
+  --raised: #444541;
+  --panel: var(--deck);
+  --panel-2: #51514D;
+  --line: #444541;
+  --line-2: #595A54;
+  --accent-strong: var(--action);   /* emphasised text and switched-on controls are ink, not orange */
+  --accent-tint: var(--deck-active);
+}
+:root.studio:not(.paper, :has(> body > header > .offline)) .xp :is(.ovl-bubble, .cap-bar, .note-card) { --bg: #FAF9F5; --panel-2: #EAE9E3; }
+:root.studio:not(.paper, :has(> body > header > .offline)) .xp img[src$="icons/offview.svg"] { filter: none; }
 
 @media (prefers-reduced-motion: reduce) {
   :root { --d-fast: 0ms; --d: 0ms; --d-cut: 0ms; }

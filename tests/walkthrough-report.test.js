@@ -41,7 +41,7 @@ test('the report keeps turns in order, ties outcomes to unique calls and never p
   assert.match(md, /Tool \d+ outcome:\*\* success/);
   assert.match(md, /R 3800 ms · Browser · lane 1 · V 6900 ms/);
   assert.match(md, /R 12700 ms · Browser · lane 2 · no mapped video step/);
-  assert.match(md, /last explicit result before Stop[\s\S]*Venus[\s\S]*Helper 1 · Result[\s\S]*after Stop[\s\S]*Later reply/);
+  assert.match(md, /last explicit result before Stop[\s\S]*Venus[\s\S]*Subagent 1 · Result[\s\S]*after Stop[\s\S]*Later reply/);
   assert.doesNotMatch(md, /OMIT|abcdef123|source conventions|echo 2|atlas\.example\/mars/);
 });
 

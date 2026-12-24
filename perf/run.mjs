@@ -4,7 +4,7 @@
 //                     [--settings '<json merged into abxSettings>'] [--suffix name] [--real]
 //                     [--gap-ms 3000] [--no-viewer] [--port 8710] [--seed 1] [--compact] [--blur-compare]
 // Writes perf/results/<label>-<tabs>[-suffix][-control].json and prints a summary.
-// Run locally to measure the workload.
+// Each run writes its numbers to perf/results.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';

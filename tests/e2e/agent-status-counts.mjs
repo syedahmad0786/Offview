@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { rm } from 'node:fs/promises';
 import { mediaBrowser, pageUrl } from './agent-media-lib.mjs';
 import { poll } from './agent-video-browser.mjs';
+import { holdIn } from './held-tabs.mjs';
 
 const parser = Promise.withResolvers();
 const site = createServer(async (req, res) => {
@@ -28,7 +29,8 @@ try {
   const open = url => owner.evaluate(async url => (await chrome.tabs.create({ url, active: false })).id, url);
   const parent = await open(base + 'parent');
   await b.ctx.target(base + 'parent');
-  const { sessionId } = await call('start', { tabIds: [parent] });
+  const { sessionId } = await call('start');
+  await holdIn(b.ctx, 'live-counts', parent);
   const evidence = () => b.settings.evaluate(async id => {
     const { openDB, get, getAllBySession } = await import('/db.js');
     const db = await openDB();

@@ -3,6 +3,7 @@
 import { siteName } from './format.js';
 
 const ID_SEG = /^(?:\d{3,}|[0-9a-f]{8,}|[0-9a-f-]{20,}|[A-Za-z0-9_-]{16,}|.*\d.*\d.*\d.*)$/;
+const HANDLE_HEAD = /^(?:store|stores|shop|shops|account|accounts|org|orgs|organi[sz]ations?|teams?|workspaces?|users?|u|profiles?|merchants?|sellers?|companies|customers?|clients?|tenants?|business(?:es)?|brands?|people|members?)$/i;
 const cap = (s, n = 40) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 
 function parse(url) {
@@ -145,7 +146,8 @@ function generic(u) {
     try { s = decodeURIComponent(raw); } catch { break; }
     if (ID_SEG.test(s) || /@/.test(s)) break;
     segs.push(s);
-    if (segs.length === 2) break;
+    // the next segment names an account, a store or a person ("/store/acme-widgets"): never part of a label
+    if (segs.length === 2 || HANDLE_HEAD.test(s)) break;
   }
   const path = segs.length ? '/' + segs.join('/') : '';
   // hash routers: "#/contacts", "#!/settings", "#inbox" (first segment only, never ids)

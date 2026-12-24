@@ -1,5 +1,6 @@
 import { esc, fmtDate, fmtTime, fmtTimecode } from '../core/format.js';
 import { matchingMoments, queryWords, recordingDocument } from '../core/library-search.js';
+import { recordingTime } from '../core/summary.js';
 import { icon } from './icons.js';
 
 const kinds = {
@@ -36,7 +37,9 @@ function momentHtml(m, href, words) {
 }
 
 function groupHtml(group, words, index) {
-  const { id, name, moments, site, startedAt, endedAt } = group;
+  const { id, name, moments, site, startedAt, activity } = group;
+  const { durationMs } = recordingTime(group);
+  const duration = durationMs == null ? 'Duration unknown' : `${fmtTime(durationMs)} elapsed`;
   const href = `viewer.html?session=${encodeURIComponent(id)}`;
   const title = `<a class="sc-link" data-id="${esc(id)}" href="${href}">${highlighted(name, words)}</a>`;
   const more = `<button type="button" class="btn btn-ghost btn-icon sc-more" data-act="menu" aria-haspopup="menu"
@@ -44,7 +47,9 @@ function groupHtml(group, words, index) {
   const n = moments.length;
   return `<article class="sc lb-result" data-id="${esc(id)}" aria-label="${esc(name)}">
     <div class="lb-record"><div class="sc-title"><h2>${title}</h2>
-      <div class="sc-meta">${esc(fmtDate(startedAt))} · ${fmtTime(endedAt - startedAt)}</div>
+      <div class="sc-meta">${esc(fmtDate(startedAt))}</div>
+      <div class="sc-meta">${duration}</div>
+      ${activity?.activeMs ? `<div class="sc-meta" title="Time between interactions, excluding gaps of 8 seconds or more">${fmtTime(activity.activeMs)} of interaction</div>` : ''}
     </div><div class="sc-tools">${more}</div></div>
     <div class="lb-lines">${n ? moments.slice(0, 3).map(m => momentHtml(m, href, words)).join('') :
       `<a class="lb-meta-hit" href="${href}">${icon(site ? 'globe' : 'film', 16)}${site ? highlighted(site, words) : 'Open recording'}${icon('arrow-right', 16)}</a>`}

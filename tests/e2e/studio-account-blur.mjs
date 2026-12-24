@@ -6,6 +6,8 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 import { makeAgentTask } from '../fixtures/agent-task.mjs';
 import { ffprobe, finishExport, root, startExport } from './export-lib.mjs';
+import { blurOn } from './blur-on.mjs';
+import { CLOSING_HOLD_MS } from '../../extension/core/recording-end.js';
 
 const name = 'Tessa Linden', label = `Google Account: ${name} (bridgeqa@example.org)`;
 const out = process.argv[2] || fs.mkdtempSync(path.join(os.tmpdir(), 'studio-account-'));
@@ -27,7 +29,7 @@ function recording(hint) {
     el(10, 'button', hint, text(11, 'Account')),
     el(12, 'div', { ...red, id: 'identity' }, text(13, name)),
     el(14, 'h1', {}, text(15, 'Orchard field notes')),
-    el(16, 'p', { style: 'color:#137c45' }, text(17, 'Linden trees in Tessa Park. Opened in 2024.')),
+    el(16, 'p', { style: 'color:#137c45' }, text(17, 'Rows of linden trees by the park. Opened in 2024.')),
     el(18, 'main', red),
   ];
   const change = events.find(e => e.type === 3 && e.data.source === 0);
@@ -42,9 +44,10 @@ function recording(hint) {
 function checkVideo(file, fmt) {
   const { codec, width, height, nb_frames } = ffprobe(file);
   assert.equal(codec, 'h264');
-  assert.deepEqual([width, height, nb_frames], fmt === '16x9' ? [1920, 1080, 105] : [1080, 1920, 105]);
+  const played = 105 + CLOSING_HOLD_MS * 15 / 1000; // seven seconds at 15 pictures each, and the hold of the last change
+  assert.deepEqual([width, height, nb_frames], fmt === '16x9' ? [1920, 1080, played] : [1080, 1920, played]);
   const pixels = execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-vf', 'scale=iw/4:ih/4,format=rgb24',
-    '-f', 'rawvideo', '-'], { maxBuffer: 48 << 20 });
+    '-f', 'rawvideo', '-'], { maxBuffer: 96 << 20 });
   const stride = width * height * 3 / 16;
   assert.equal(pixels.length, stride * nb_frames);
   let exposed = 0, publicFrames = 0;
@@ -69,6 +72,7 @@ try {
   page.on('pageerror', e => errors.push(e.message));
   const open = async (hint, t) => {
     await page.goto(origin + 'library.html');
+    await blurOn(page);
     const id = await page.evaluate(async task => {
       const { openDB, importDump } = await import('/db.js'), db = await openDB();
       try { return await importDump(db, task); } finally { db.close(); }
@@ -77,6 +81,8 @@ try {
     await page.waitForFunction(() => window.__abx?.blurs.get(1)?.doc.querySelector('h1') &&
       !document.body.classList.contains('loading-tabs'));
   };
+  // Covers Studio's own renderer (Save as); the background route is covered by studio-page-blur and studio-reversible-blur.
+  await page.addInitScript(() => { window.__abxExportInStudio = true; });
   await page.addInitScript(name => {
     if (window !== top) return;
     window.accountSamples = [];
@@ -118,7 +124,9 @@ try {
     checkVideo(file, fmt);
   }
   await open({}, 5300);
-  assert.equal(await page.evaluate(() => window.__abx.knownNames.size), 0);
+  // without the account hint the name is still caught as a bare name, and the park is not
+  const bare = await page.evaluate(() => [...window.__abx.knownNames]);
+  assert.ok(bare.includes(name) && !bare.some(n => n.includes('Park')), JSON.stringify(bare));
   await page.evaluate(v => {
     const d = window.__abx.blurs.get(1).doc;
     window.accountSamples = [];

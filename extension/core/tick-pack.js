@@ -2,7 +2,7 @@
 // centred on their time, so each one that would touch its neighbour is offset sideways (its time still shows on hover).
 // Ported to plain JS from PostHog's seekbarTickOffsets.ts (resolveOverlappingGlyphs):
 //   https://github.com/PostHog/posthog/blob/91bf421c39/frontend/src/scenes/session-recordings/player/controller/seekbarTickOffsets.ts
-//   commit 91bf421c39, MIT, PostHog Inc. (full licence in THIRD_PARTY_NOTICES.md)
+//   commit 91bf421c39, MIT, PostHog Inc. (full licence in ../THIRD_PARTY_NOTICES.md)
 
 export const GLYPH_GAP_PX = 2;
 

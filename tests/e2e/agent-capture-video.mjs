@@ -12,6 +12,7 @@ import { A } from '../aside-fixture.mjs';
 import { poll } from './agent-video-browser.mjs';
 import { cliJson, mcpSession } from './agent-video-jobs-lib.mjs';
 import { finishExport, root, startExport } from './export-lib.mjs';
+import { holdTabs } from './held-tabs.mjs';
 
 if (process.platform === 'win32') process.exit(0);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'offview-captures-'));
@@ -22,7 +23,7 @@ const env = { ...process.env, OFFVIEW_AGENT_DIR: path.join(tmp, 'agent'), OFFVIE
 fs.mkdirSync(out, { recursive: true });
 fs.mkdirSync(profile);
 const db = new DatabaseSync(env.OFFVIEW_ASIDE_DB);
-db.exec('CREATE TABLE bayside_events(session TEXT, seq INTEGER, epoch INTEGER, at INTEGER, kind TEXT, body TEXT, PRIMARY KEY(session,seq))');
+db.exec('PRAGMA journal_mode=WAL; CREATE TABLE bayside_events(session TEXT, seq INTEGER, epoch INTEGER, at INTEGER, kind TEXT, body TEXT, PRIMARY KEY(session,seq))');
 const insert = db.prepare('INSERT INTO bayside_events VALUES (?, ?, 0, ?, ?, ?)');
 const ask = "Record this: find out which of the world's three tallest buildings was finished most recently, and tell me its height and the year it opened. Keep the page you relied on open and close the others.";
 const answer = 'Merdeka 118 was finished most recently. It is 678.9 m tall and opened in 2024.';
@@ -160,8 +161,9 @@ try {
       return reply.result;
     };
     const start = kind === 'aside' ? await aside({ cmd: 'status' }) : kind === 'mcp'
-      ? await tool('start', { scope: 'tabs', tabIds: [tabId] }) : await cli('start', '--tabs', String(tabId));
+      ? await tool('start') : await cli('start');
     assert.equal(start.recording, true);
+    if (kind !== 'aside') await holdTabs(worker, key, tabId);
     const id = start.sessionId;
     const manual = kind === 'aside' && await send({ cmd: 'start', scope: { mode: 'tab', tabIds: [tabId] } });
     await delay(950);
@@ -194,7 +196,7 @@ try {
     assert.equal(stop.sessionId, id);
     assert.deepEqual(await settings.evaluate(async () => (await chrome.storage.local.get('abxSettings')).abxSettings), options);
     const pixels = { ...(recordCanvas && { canvas: [0, 255, 255, 255] }), ...(saveImages && { img: [255, 0, 255, 255] }) };
-    const expected = { pixels, ended: true, clicked: true, typed: false };
+    const expected = { pixels, ended: true, clicked: true, typed: true };
     assert.deepEqual(await stored(id), expected);
     const file = path.join(out, kind + '.mp4');
     if (kind === 'auto') {
@@ -270,6 +272,7 @@ try {
           return { bitmap: [...canvas.getContext('2d').getImageData(1, 1, 1, 1).data], width: canvas.getBoundingClientRect().width };
         }));
         await studio.screenshot({ path: path.join(out, 'studio.png') });
+        await studio.evaluate(() => { window.__abxExportInStudio = true; });
         const t = await startExport(studio, { kind: 'video', cut: 'full', camera: false });
         const original = await finishExport(studio, out, t, { timeoutMs: 60000 });
         assert.equal(original.info?.status, 'done');

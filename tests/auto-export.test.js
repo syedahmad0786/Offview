@@ -12,7 +12,7 @@ import { fakeDeps } from './agent-fakes.mjs';
 
 const id = 's1000';
 const url = 'viewer.html?session=' + id;
-const RESTORE = 'Open the Aside window; export will continue';
+const RESTORE = 'Show the browser window containing Offview Studio; export will continue';
 const rendered = { status: 'done', bytes: 2000, frames: 15, mime: 'video/mp4', delivery: 'viewer-requested',
   omittedScenes: [], omittedDurationMs: 0, timelineDurationMs: 1000 };
 
@@ -112,7 +112,7 @@ test('stop with autopilot exports a redacted SOP and one protected video, then c
   assert.equal(ae.sop.redacted, true);
   assert.match(ae.sop.sha256, /^[0-9a-f]{64}$/);
   const sop = await createRouter(fakeDeps().deps).handle({ v: 1, cmd: 'recording.sop', args: { id } }, { via: 'test' });
-  assert.ok(!sop.result.markdown.includes('sara.ahmed@northwind.test'));
+  assert.ok(!sop.result.markdown.includes('sara.ahmed@northwind.io'));
   assert.equal(W.requests(), 1);
   assert.equal(W.alarms.has(AUTO_EXPORT_ALARM + id), false);
   for (const s of ['queued', 'running', 'done']) assert.ok(W.edits.some((e) => e?.video?.state === s), 'video went through ' + s);
@@ -192,7 +192,7 @@ test('consent off at stop: both exports skipped with the reason, nothing built o
   assert.equal(W.alarms.size, 0);
 });
 
-// browser regression: a start that never claimed a tab ended itself and still "exported" a 269-byte SOP that was
+// Seen live in Aside: a start that never claimed a tab ended itself and still "exported" a 269-byte SOP that was
 // only a heading. A recording with nothing in it exports nothing, whoever stopped it.
 test('screen-only autopilot exports the local video but not a page guide', async () => {
   const W = world();
@@ -331,7 +331,7 @@ test('a privacy checksum failure fails closed as needs_person; invalid omission 
   for (const [msg, state, re] of [
     [{ status: 'failed', reason: 'privacy-checksum' }, 'needs_person', /privacy checksum/],
     [{ ...rendered, omittedDurationMs: 5 }, 'failed', /invalid video omission/],
-    // a recording with nothing to show says so on its record, instead of blaming Studio (live pass, 11 Dec)
+    // a recording with nothing to show says so on its record, instead of blaming Studio
     [{ status: 'failed', reason: 'no-tabs', message: 'No active, non-hidden page tabs are available to export.' }, 'failed', /no page to show in a video/],
   ]) {
     const W = world({ autopilot: { exportVideo: true } });
@@ -403,7 +403,7 @@ test('a renderer held by another export for many alarms does not use up the retr
 });
 
 test('SOP notes are sections in the auto-exported SOP, redacted like step text', async () => {
-  const note = { sessionId: id, tabId: 0, ts: 2500, kind: 'note', verb: 'Note', target: 'Reply to sara.ahmed@northwind.test', label: 'Reply to sara.ahmed@northwind.test', text: 'Called +92 300 1234567 first.\n# not a heading' };
+  const note = { sessionId: id, tabId: 0, ts: 2500, kind: 'note', verb: 'Note', target: 'Reply to sara.ahmed@northwind.io', label: 'Reply to sara.ahmed@northwind.io', text: 'Called +92 300 1234567 first.\n# not a heading' };
   const W = world({ autopilot: { exportSop: true }, steps: [note] });
   W.boot();
   await autoExportOnStop(id);
@@ -416,7 +416,7 @@ test('SOP notes are sections in the auto-exported SOP, redacted like step text',
   assert.match(md, /^### Reply to \\?\[email\\?\]$/m);
   assert.match(md, /^Called \\?\[phone\\?\] first\.$/m);
   assert.match(md, /^\\# not a heading$/m);
-  assert.ok(!md.includes('sara.ahmed@northwind.test') && !md.includes('1234567'));
+  assert.ok(!md.includes('sara.ahmed@northwind.io') && !md.includes('1234567'));
   const digest = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(md))).toString('hex');
   assert.equal(digest, sop.sha256, 'the agent reads the same verified SOP on demand');
 });

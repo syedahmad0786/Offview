@@ -1,40 +1,56 @@
 // Stepped export: verified DOM paint or restricted tab capture, then local video or SOP output.
-import { esc, fmtTime, fmtBytes, hostOf } from './core/format.js';
+import { TaskPicture } from './stage/task-picture.js';
+import { HeldPages } from './stage/task-hold.js';
+import { indexAgents, largeSpans, taskEnd, taskStop } from './core/task-lanes.js';
+import { esc, fmtTime, fmtBytes, hostOf, neutralFileBase } from './core/format.js';
 import { icon } from './ui/icons.js';
-import { redactPlain } from './ui/mask.js';
-import { capturedPictures, exportPrivacyIssue, pageOnlyVideo } from './core/export-privacy.js';
-import { studioPageOptions, studioVideoSettings } from './core/studio-page.js';
+import { modelOpts, redactHtml, redactPlain } from './ui/mask.js';
+import { capturedPictures, exportPrivacyIssue, pageOnlyVideo, typedOverflow } from './core/export-privacy.js';
+import { agentAmounts, blurLabels, editableBlur, fieldsAsTyped, exportBlurred, handHidden, mediaKey, recordingBlur, studioBlur, studioPageOptions, studioVideoSettings, uncovered } from './core/studio-page.js';
 import { projectVideoEvents } from './handoff/model.js';
 import { pageOnlyModel } from './core/media-timeline.js';
 import { plainRange, plainUnavailable } from './core/plain-video.js';
+import { CHAT_TAB, chatLane } from './core/chat-lane.js';
+import { isTerminalTab } from './core/terminal.js';
+import { indexEvents, safePath } from './core/export-index.js';
+import { SURFACE_LABEL, cleanChat, cleanFileName, chatMessages, chatSubtitles, subtitleName, laneNumber, cleanFrameTime, laneTime, cleanIndex, cleanLanes, cleanReview, cleanScenePlan, laneSurface, sameReview } from './core/clean-export.js';
 import { sourceTime } from './core/edit-list.js';
 import { reloadWindow, validLanding } from './media/page-time.js';
 import { sopSteps, buildSopMarkdown } from './core/sop.js';
 import { studioSopOptions } from './core/names.js';
 import { EV, MI, SRC, stepText, upperBound, urlAt, privateModel } from './core/session.js';
 import { REPLAY_WINDOW_MS } from './core/replay-window.js';
+import { picturesIn } from './stage/replay-scroll.js';
 import { makeZipBlob, blobEntry } from './core/zip.js';
 import { exportSkill } from './viewer-skill.js';
 import { voicePicker, prepareNarration } from './viewer-narration.js';
 import { pictureFrame } from './core/narration.js';
-import { actedTabIds, chapterList, excludeVideoLanes, selectVideoModel, withoutFailedPages, videoActivity } from './core/export-scenes.js';
+import { actedTabIds, chapterList, excludeVideoLanes, heldFrames, pageChanges, selectVideoModel, withoutFailedPages, videoActivity } from './core/export-scenes.js';
 import { blankMs, failedMs } from './core/lane-health.js';
-import { detachVideoOutput, exportJobKey, openAvcSpool, openVideoSpool, MAX_VIDEO_WRITE } from './core/video-spool.js';
+import { EncoderError, canvasFrame, detachVideoOutput, encoderLike, exportJobKey, openAvcSpool, openVideoSpool, MAX_VIDEO_WRITE } from './core/video-spool.js';
 import { checkVideoSpoolOwner, videoSpoolOwner, withVideoSpoolOwner } from './core/video-spool-files.js';
+import { offerVideoSave } from './core/video-delivery.js';
 import { isReplayOffline } from './stage/replay-policy.js';
 import { recordedCanvasPng } from './stage/replay-canvas.js';
+import { unbuiltCanvas } from './stage/replay-unbuilt.js';
 import { railTailFromPlan } from './stage/chat-rail.js';
-import { hasTaskChat, taskActions, codingOnly, codingRow } from './core/conversation.js';
-import { asideFrame } from './core/aside-display.js';
+import { saidModel, hasTaskChat, taskActions, codingOnly, codingRow } from './core/conversation.js';
+import { recordedEnd } from './core/recording-end.js';
+import { asideFrame, hideHome } from './core/aside-display.js';
 import { sameVerifiedFrame, watchReplayPaint } from './core/verified-frame.js';
-import { automaticScreen, hasScreenFrame, withoutScreens } from './core/screen-model.js';
+import { HOLD_MS } from './core/tab-video.js';
+import { realCopy } from './screen/copy.js';
+import { screenDB } from './screen/replayer.js';
+import { automaticScreen, frozenAt, hasScreenFrame, walkthroughScreens, withTabVideoLanes, withoutScreens } from './core/screen-model.js';
 import { modelWindowReceipt } from './core/window-coverage.js';
-import { containFit } from './core/screen-blur.js';
+import { activeBoxes, containFit, drawBoxes, sanitizeBoxes } from './core/screen-blur.js';
 import { canRetryVisible, reportAgentVideoResult, videoOmissions } from './core/video-omissions.js';
 import { observeStudioPaint } from './core/studio-paint-signal.js';
 import { faviconHtml } from './stage/stage.js';
 import { cutFromPrefs, cutOf, cutSummary } from './core/export-cut.js';
 import { ownCard, scenePlanOf, spanTime, storyAsk, storyTabs, wantsStory, withStory } from './core/walkthrough-plan.js';
+import { FRAME_CHARS, filmLog, videoForClips } from './core/film-video.js';
+import { hideTurned } from './stage/replay-backs.js';
 import { chooseLength, lengthChoice, lengthEstimator, lengthLine, videoJob } from './core/export-length.js';
 import { buildHandoff } from './handoff/export.js';
 
@@ -49,8 +65,13 @@ export const LIMITS = {
   permissionMs: 60000, // ... and after this the export gives up
   setupMs: 5000, // capture restriction, constraints, video start, window state
   readyMs: 3000, // replayers of the visible tiles mounted (and blur attached)
+  tabPictureMs: 15000, // the tabs' real pictures of this moment, read and decoded
+  buildMs: 1000, // the first page of a new replayer; after that the picture is taken as it is
+  decoderMs: 30000, // the hidden page that decodes pictures: its start, and one picture; it is replaced every few pictures
+  decoderTries: 3, // ... and after so many late ones in a row the export ends
   screenTries: 3, // a screen lane that has not drawn exactly T is asked again this many times, then the export fails
-  scanMs: 10000, // blur scan of one frame; a page that cannot be checked stops the export (fail closed)
+  scanMs: 10000, // the blur scan of one frame standing still for this long; a page that cannot be checked is never shown
+  settleMs: 120000, // a scan that goes on, on a busy computer or a page that keeps changing, is waited for this long
   frameMs: 1000, // the capture delivering the frame just drawn
   encodeMs: 8000, // encoder queue draining, screenshot PNG encoding
   finishMs: 30000, // encoder flush and MP4 finalisation
@@ -79,7 +100,13 @@ export function pickMime() {
   return c.find((m) => globalThis.MediaRecorder && MediaRecorder.isTypeSupported(m)) || 'video/webm';
 }
 
-// "Blur all text on this site" (REVIEW 8.9): exports hide every text node and image of private-site pages and say
+// Every tab's own video as a lane, without the pages the person excluded, also where that was after the recording.
+function filmLanes(state, model) {
+  const by = globalThis.ABX?.privacy?.excludedBy;
+  return withTabVideoLanes(model, url => !!url && !!(by?.(url, state.settings) || by?.(url, model.session?.settings)));
+}
+
+// "Blur all text on this site": exports hide every text node and image of private-site pages and say
 // only what kind of step happened there, unless the export dialog's "Show text on private sites" is ticked.
 const privCache = new WeakMap();
 function isPrivateUrl(state, url, settings = state.settings) {
@@ -99,8 +126,10 @@ export function exportModel(state, showPrivate, includeScreens = true) {
   return showPrivate ? m : privateModel(m, (u) => isPrivateUrl(state, u));
 }
 
-function fileBase(state) {
-  return ((state.model.session && state.model.session.name) || 'offview-recording').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').slice(0, 80) || 'offview';
+// Export file names say when the recording was made, never what it showed: a recording's name comes from its pages
+// (a store, a preview address, a person) and a file name travels further than the file.
+export function fileBase(state) {
+  return neutralFileBase(state.model.session?.startedAt);
 }
 
 function download(blob, name) {
@@ -120,6 +149,42 @@ function plainVideo(model, fps = 15) {
     titleCard: false, separate: false, includeFailed: false, includeScreens: false, unblurred: false, showPrivate: false };
 }
 
+// Clean: one MP4 per lane, each on its own clock from its first picture to its end, packed in one ZIP with index.json.
+// Hidden and removed lanes are left out (and listed); they never stop the other lanes.
+export function cleanVideo(model, fps = 15, hidden = [], screens = true, chat = true, tabVideo = true, marked = [], tasks = true) {
+  const { lanes, skipped } = cleanLanes(model, { hidden, screens, chat, tabVideo, marked, tasks });
+  if (!lanes.length) return null;
+  return { kind: 'video', presentation: 'plain', clean: true, format: '16x9', fps: fps === 30 ? 30 : 15, layout: 'director', cut: 'full',
+    range: { from: Math.min(...lanes.map(l => l.from)), to: Math.max(...lanes.map(l => l.to)) }, lanes, skippedLanes: skipped,
+    tabIds: lanes.flatMap(laneTabs), speed: 1, skip: false, camera: false, trail: false, captions: false, notes: false,
+    titleCard: false, separate: true, includeFailed: true, includeScreens: lanes.some(l => l.kind === 'window' || l.real != null), unblurred: false, showPrivate: false };
+}
+// A tab and the lane that holds its own video, if that is part of the file.
+const laneTabs = lane => [lane.tabId, lane.real].filter(id => id != null);
+// Keeps one lane of a clean batch, for an export job that makes one file at a time (agent/jobs.mjs). batch: all the
+// lanes, which the index names each other by.
+function oneLane(job, index) {
+  const lane = job.lanes[index];
+  Object.assign(job, { batch: job.lanes, lanes: [lane], skippedLanes: [], tabIds: lane.kind === 'task' ? job.tabIds : laneTabs(lane), range: { from: lane.from, to: lane.to }, includeScreens: lane.kind === 'window' || lane.real != null });
+}
+// Task: the Task view (stage/task-view.js) as one video, from the start of the recording to its end:
+// without its waits (core/task-waits.js), or whole.
+// Raw window video is left out; hidden tabs are too.
+function taskVideo(model, fps = 15, hidden = [], whole = false) {
+  const out = new Set(hidden), tabs = model.tabs.filter(t => t.kind !== 'screen' && !t.emptyReplay && !t.errorOnly && !out.has(t.tabId));
+  if (!tabs.length || !(model.end > model.start)) return null;
+  return { kind: 'video', presentation: 'task', whole, format: '16x9', fps: fps === 30 ? 30 : 15, layout: 'task', cut: 'full', range: { from: model.start, to: Math.min(taskEnd(taskStop(model), model.said || model.chat), model.session?.trim?.to ?? Infinity) },
+    tabIds: tabs.map(t => t.tabId), speed: 1, skip: false, camera: false, trail: false, captions: false, notes: false,
+    titleCard: false, separate: false, includeFailed: true, includeScreens: false, unblurred: false, showPrivate: false };
+}
+// The frame rate that matches the recorded window video where there is one: 30 when a lane was captured at 24 fps or more.
+export function cleanFps(model, fallback = 15) {
+  const rates = model.tabs.filter(t => t.kind === 'screen' && t.screen?.frames > 1 && t.end > t.start)
+    .map(t => (t.screen.frames - 1) * 1000 / ((t.screen.lastFrameAt ?? t.end) - (t.screen.firstFrameAt ?? t.start)));
+  if (!rates.length) return fallback === 30 ? 30 : 15;
+  return Math.max(...rates) >= 24 ? 30 : 15;
+}
+
 function plainError(state, model, hidden, fps) {
   if (hidden.length || state.removedLanes?.size) return 'Some tabs are hidden. Review them in Guided before exporting the full recording.';
   const reason = plainUnavailable(model);
@@ -130,22 +195,20 @@ function plainError(state, model, hidden, fps) {
 }
 
 // The one-click "Export video" (Library card, control panel): the Export dialog's video job as it first opens, in
-// landscape, with no dialog. Same lanes (hidden tabs, blank lanes and manual screen video left out), range and privacy.
+// landscape, with no dialog. Same lanes (hidden tabs, blank lanes and screen video left out), range and privacy.
 export function defaultVideoJob(state, h) {
   const source = h.exportSnapshot ? { ...state, ...h.exportSnapshot } : state;
-  const m = excludeVideoLanes(source.model, state.removedLanes);
+  const m = withoutScreens(excludeVideoLanes(source.model, state.removedLanes));
   const recordingId = state.sessionId || m.session?.id;
   const hidden = recordingId ? state.prefs?.['exportHidden:' + recordingId] || [] : [];
   if (plainSelected(state, m)) return plainError(state, m, hidden, state.prefs?.export?.fps) ? null : plainVideo(m, state.prefs?.export?.fps);
-  const pages = withoutScreens(m);
-  const activity = videoActivity(pages);
-  const monitors = m.tabs.filter(automaticScreen);
-  const tabIds = actedTabIds(pages, hidden, activity).concat(monitors.map(t => t.tabId));
+  const activity = videoActivity(m);
+  const tabIds = actedTabIds(m, hidden, activity);
   if (!tabIds.length && !(codingOnly(m) && state.settings?.chatInVideo !== false)) return null;
   const saved = state.prefs?.export;
   const job = videoJob(m, { ...DEFAULTS, ...saved, cut: cutFromPrefs(saved), range: 'all', titleCard: false }, { selected: new Set(tabIds), activity });
   return {
-    ...job, kind: 'video', format: '16x9', separate: false, unblurred: false, showPrivate: false, includeScreens: !!monitors.length, left: hidden,
+    ...job, kind: 'video', format: '16x9', separate: false, unblurred: false, showPrivate: false, includeScreens: false, left: hidden,
     blankMs: m.tabs.reduce((ms, t) => ms + (tabIds.includes(t.tabId) ? blankMs(t, job.range) : 0), 0),
     failedMs: m.tabs.reduce((ms, t) => ms + (tabIds.includes(t.tabId) ? failedMs(t, job.range) : 0), 0),
   };
@@ -153,11 +216,8 @@ export function defaultVideoJob(state, h) {
 
 // Offview's walkthrough for a video job: the cut an agent's stop --export walkthrough gets for this
 // recording, asked from the worker, so Studio's Walkthrough is the same video. null when the job is not a
-// walkthrough, or when the worker has none for this recording (it cannot be read for agents, it is longer than one
-// cut holds, or the worker did not answer): Studio's own cut is used then.
+// walkthrough, or when the worker has none for this recording: Studio's own cut is used then.
 const STORY_WAIT_MS = 30000;
-// -> { story, simple }: simple says why there is no story ('long': the recording is longer than one directed
-// walkthrough holds; 'none': it could not be made), for the length line.
 export async function walkthroughAnswer(state, job) {
   const id = state.sessionId || state.model?.session?.id;
   if (job.includeScreens || !wantsStory(job) || !id || !globalThis.chrome?.runtime?.sendMessage) return { story: null, simple: null };
@@ -165,20 +225,165 @@ export async function walkthroughAnswer(state, job) {
     // (a lane the person removed from this Studio view is not in the export's model: it is left out of the cut too)
     const ask = storyAsk({ ...job, left: [...(job.left || []), ...[...(state.removedLanes || [])].filter(Number.isSafeInteger)] });
     let late;
-    const r = await Promise.race([chrome.runtime.sendMessage({ cmd: 'agent.media', op: 'walkthrough', id, ...ask, ...(job.recorded ? { recorded: true } : {}) }), new Promise((resolve) => { late = setTimeout(resolve, STORY_WAIT_MS, null); })]).finally(() => clearTimeout(late));
-    return r && r.ok && r.story ? { story: r.story, simple: null } : { story: null, simple: r?.partial ? 'long' : 'none' };
-  } catch { return { story: null, simple: 'none' }; }
+    const r = await Promise.race([chrome.runtime.sendMessage({ cmd: 'agent.media', op: 'walkthrough', id, ...ask, ...(job.recorded ? { recorded: true } : {}), ...(job.agentFilm ? { agentFilm: true } : {}) }), new Promise((resolve) => { late = setTimeout(resolve, STORY_WAIT_MS, { simple: 'timeout' }); })]).finally(() => clearTimeout(late));
+    return r?.ok && r.story ? { story: r.story, simple: null } : { story: null, simple: r?.partial ? 'long' : r?.simple || (r ? 'none' : 'worker') };
+  } catch { return { story: null, simple: 'worker' }; }
 }
 export const walkthroughStory = async (state, job) => (await walkthroughAnswer(state, job)).story;
 
+// Working out the video of a long recording takes up to half a minute. It is said at once, and until then Export does
+// nothing else. Resolves to false when the person cancelled.
+async function whilePreparing(state, work) {
+  const bar = preparingBar('Preparing the video. A long recording can take half a minute.');
+  state.exporting = true;
+  try { return await Promise.race([work.then(() => true), new Promise(resolve => { bar.cancel.onclick = () => resolve(false); })]); }
+  finally { state.exporting = false; bar.root.remove(); }
+}
+export function preparingBar(text) {
+  const bar = buildViewerBar({ kind: 'video' });
+  bar.root.querySelector('.xbar-head b').textContent = 'Preparing export';
+  for (const el of [bar.root.querySelector('.xbar-where'), bar.bar.parentElement, bar.show, bar.finish, bar.retry]) el.remove();
+  bar.status.textContent = text;
+  return bar;
+}
+
 export function startDefaultVideo(state, h) {
   const job = defaultVideoJob(state, h);
-  if (!job) { h.toast('No active, non-hidden page tabs to export. Open Export to choose tabs.', 'triangle-alert'); return false; }
-  walkthroughStory(state, job).then((story) => { if (!state.disposed) startExportWindow(state, h, withStory(job, story)); });
+  if (!job) { h.toast('No active, non-hidden page tabs to export. Open Export to choose pages or review screen video.', 'triangle-alert'); return false; }
+  const session = h.exportSnapshot?.model.session || state.model.session;
+  Object.assign(job, withBlur(state, session, job, studioBlur(state, session)));
+  const story = walkthroughStory(state, job);
+  whilePreparing(state, story).then(async (go) => { if (go && !state.disposed) startExportWindow(state, h, withStory(job, await story)); });
   return true;
 }
 
-// The Export tab of Studio's inspector (regression slice C): every choice the Export dialog held, in the right-hand
+// The person's choice for one export. Without blur the tabs show their real video, and what was hidden by hand stays
+// hidden: a tab that has some of it shows its rebuilt page.
+function withBlur(state, session, job, blur) {
+  const hand = handHidden(state.settings, session);
+  return { unblurred: !blur && !hand.any, handOnly: !blur && hand.any, ...(!blur && job.kind === 'video' && !job.clean && !job.includeScreens && { withVideo: true }) };
+}
+// Whether a tab's own video must stay out of an export without blur: something hidden by hand, or a private site.
+function videoHides(state, job, tabId) {
+  if (handHidden(state.settings, state.model.session).hides(tabId)) return true;
+  const tab = !job.showPrivate && state.model.tabs.find(t => t.tabId === tabId);
+  return !!tab && [tab.url, tab.firstUrl, ...tab.navs.map(n => n.url)].some(u => isPrivateUrl(state, u, job.studioPages));
+}
+
+// A subagent's title as its file and the index say it: under the export's own blur.
+const laneTitle = (lane, clean) => lane.title && clean(lane.title);
+// The site of a lane as it may be named: null for a window, and changed where the site itself is private.
+function laneHost(state, lane, tab, formatSite, settings = state.settings) {
+  const url = tab?.firstUrl || tab?.url || '';
+  return lane.kind === 'window' || !tab ? null : url && isPrivateUrl(state, url, settings) ? 'private site' : formatSite(hostOf(url) || '');
+}
+
+// What a person hid by hand in this recording. pages: something is marked, so pages keep that part of the blur. words: a
+// marked word can stand on any page. tabs: those whose own video would show something hidden, because video has no blur.
+// settings: private sites are the ones the person listed, and the suggested ones only where Studio covers them.
+function hiddenByHand(state, model, session, blur, settings) {
+  const nodes = session?.blurNodes || [];
+  const words = !!state.settings?.blur?.terms?.length || blur.overrides.some(o => o[1] === true) || nodes.some(n => (typeof n?.text === 'string' && n.text.trim().length >= 2) || n?.words?.length);
+  const tabs = model.tabs.filter(t => t.kind !== 'screen' && (words || nodes.some(n => n.tabId === t.tabId) ||
+    [t.url, t.firstUrl, ...t.navs.map(n => n.url)].some(u => isPrivateUrl(state, u, settings)))).map(t => t.tabId);
+  return { pages: words || nodes.length > 0, words, tabs };
+}
+
+// The walkthrough an agent's command makes (agent/jobs.mjs), with the tabs' real video: the cut the worker has for it, the
+// same choices as agent/media-router.js media.direct, and the video only in the clips it is right for (core/film-video.js).
+// settings: as the export itself has them without blur (startOwnerClean's listed).
+// -> { job, model, real, clips }, or null when there is no such cut or no clip that real video could show.
+async function realWalkthrough(state, model, { hidden, fps, blur, settings }) {
+  const pages = withoutScreens(model), activity = videoActivity(pages), tabIds = actedTabIds(pages, hidden, activity);
+  if (!tabIds.length) return null;
+  const recorded = hasTaskChat(pages.chat);
+  let job = videoJob(pages, { ...DEFAULTS, fps, cut: 'walkthrough', includeScreens: false, titleCard: false, separate: false, left: hidden, camera: !recorded }, { selected: new Set(tabIds), activity });
+  if (recorded) Object.assign(job, { recorded, captions: false, range: { from: pages.start, to: pages.end } });
+  job.agentFilm = true;
+  const story = await walkthroughStory(state, job);
+  if (!story) return null;
+  job = Object.assign(withStory(job, story), blur, { withVideo: true });
+  const tabOf = new Map(story.lanes.map(l => [l.lane, l.tabId])), clips = story.items.filter(it => it.kind === 'clip').map(it => ({ tabId: tabOf.get(it.lane), from: story.start + it.from, to: story.start + it.to }));
+  const made = videoForClips(model.tabs, clips, pageChanges(pages), tabId => !videoHides({ ...state, settings }, job, tabId));
+  return made.real ? { job, model: { ...model, tabs: made.tabs }, real: made.real, clips: made.clips } : null;
+}
+
+// The owner's clean export from the CLI or MCP (offview video ID --clean --per-lane): the worker opened this Studio tab
+// with a one-time token after the owner approved; it hands the clean batch to the background queue and reports the job.
+export async function startOwnerClean(state, h, token) {
+  const tell = (m) => chrome.runtime.sendMessage({ ownerClean: 'started', token, ...m }).catch(() => null);
+  const claim = await chrome.runtime.sendMessage({ ownerClean: 'claim', token }).catch(() => null);
+  if (!claim?.ok) return;
+  const source = h.exportSnapshot ? { ...state, ...h.exportSnapshot } : state;
+  const m = filmLanes(state, excludeVideoLanes(source.model, state.removedLanes));
+  const hidden = state.sessionId ? state.prefs?.['exportHidden:' + state.sessionId] || [] : [];
+  const chatIn = state.settings?.chatInVideo !== false;
+  const session = h.exportSnapshot?.model.session || state.model.session;
+  const blur = editableBlur(session) ? recordingBlur(state.settings, session) : null;
+  // Video of a tab or a window cannot be blurred. A tab's own video is part of the export only when blur is off for
+  // this recording and nobody asked for a blurred copy (claim.blurred), or when the caller asked for one without
+  // (claim.unblurred). A window's is, too, when no person looks at the
+  // export before it is made. What the person hid by hand stays hidden without blur as well.
+  const tabVideo = !!blur && (claim.unblurred === true || !exportBlurred(state.settings, session, claim.blurred));
+  const listed = tabVideo && !state.privateView ? { ...state.settings, privateSuggested: false } : state.settings;
+  const byHand = tabVideo ? hiddenByHand(state, m, session, blur, listed) : { pages: false, words: false, tabs: [] };
+  const screens = tabVideo && !byHand.words || !claim.unattended;
+  const { tabs } = m, fps = claim.fps || cleanFps({ ...m, tabs: tabs.filter(t => t.kind !== 'screen' || (t.of == null ? screens : tabVideo)) }, state.prefs?.export?.fps);
+  // the walkthrough as one video (agent/jobs.mjs): Studio's own, with the real video of the tabs
+  if (claim.film) {
+    let film = null;
+    try { film = tabVideo && await realWalkthrough(state, m, { hidden, fps: claim.fps === 30 ? 30 : 15, blur: { unblurred: !byHand.pages, handOnly: byHand.pages }, settings: listed }); }
+    catch (e) { console.error(e); await tell({ message: 'Studio could not prepare the walkthrough.' }); return; }
+    if (!film) { await tell({ message: 'No real video of the tabs fits this walkthrough.' }); return; }
+    await start(film.job, undefined, { ...h, exportSnapshot: { ...h.exportSnapshot, model: film.model } }, { real: film.real, clips: film.clips });
+    return;
+  }
+  const make = () => {
+    const made = cleanVideo(m, fps, hidden, screens, chatIn, tabVideo, byHand.tabs);
+    return made && Object.assign(made, blur && { unblurred: tabVideo && !byHand.pages, handOnly: byHand.pages, covered: !!claim.blurred });
+  };
+  const job = make();
+  // what the owner reviews (claim.phase 'plan') and, once approved, must still be exactly what is rendered
+  const { lanes, skipped } = job ? { lanes: job.lanes, skipped: job.skippedLanes } : cleanLanes(m, { hidden, screens, chat: chatIn, tabVideo, marked: byHand.tabs, tasks: true });
+  const review = cleanReview({ model: m, session, fps: job?.fps ?? (fps === 30 ? 30 : 15), lanes, skipped, blur, boxes: sanitizeBoxes(session?.screenBlur) });
+  // the names the files will have, so that one that cannot be made can be named
+  if (claim.unattended && blur) {
+    const opts = job?.unblurred ? uncovered(h.blurOpts()) : studioPageOptions(h.blurOpts(), state.settings, session);
+    lanes.forEach((lane, i) => {
+      const tab = m.tabs.find(t => t.tabId === lane.tabId), host = laneHost(state, lane, tab, site => redactPlain(site, opts), listed);
+      review.lanes[i].file = cleanFileName(laneNumber(lanes, i) - 1, { ...lane, title: laneTitle(lane, text => redactPlain(hideHome(text), opts)), surface: laneSurface(tab), unblurred: tabVideo || lane.kind === 'window' },
+        host === hostOf(tab?.firstUrl || tab?.url || '') ? host : '');
+    });
+  }
+  if (claim.phase !== 'run') await chrome.runtime.sendMessage({ ownerClean: 'plan', token, review }).catch(() => null);
+  if (claim.phase === 'plan') return;
+  if (claim.phase === 'run' && !sameReview(claim.review, review)) {
+    await tell({ changed: true, message: 'This recording’s lanes, masks or blur changed after you approved the export. Run the command again to review it.' });
+    return;
+  }
+  if (!job) { await tell({ message: 'No lane has recorded pictures to export.' }); return; }
+  async function start(one, lane, host = h, more = {}) {
+    if (lane !== undefined) oneLane(one, lane);
+    window.__abxLastExport = null;
+    if (claim.unattended) one.agentJob = true;
+    startExportWindow(state, host, one);
+    const until = performance.now() + 60000;
+    while (performance.now() < until && !state.disposed) {
+      const x = window.__abxLastExport;
+      if (x?.job) return tell({ job: x.job, ...more }); // a short one can already be over
+      if (x?.status) break;
+      await new Promise(r => setTimeout(r, 200));
+    }
+    return tell({ message: window.__abxLastExport?.message || 'The clean export needs Offline replay and a browser with WebCodecs.' });
+  }
+  if (claim.phase === 'run') { await start(job, claim.lane); return; }
+  // an export job: this page stays open and starts the lanes it is asked for, until it is told to stop
+  for (let next; (next = await chrome.runtime.sendMessage({ ownerClean: 'next', token }).catch(() => null))?.ok && !state.disposed;) await start(make(), next.lane);
+  // the worker closes this tab; if it restarted meanwhile, nobody else would
+  chrome.tabs.getCurrent().then(tab => chrome.tabs.remove(tab.id)).catch(() => {});
+}
+
+// The Export tab of Studio's inspector: every choice the Export dialog held, in the right-hand
 // column, sized to fit it without scrolling. The look of the video (captions bar, camera zoom, cursor trail, title
 // cards) is the Style tab's: h.style() reads it, h.refresh() is called when it changes. The tabs list and the privacy
 // block fold to one line when the column is too short for them; the summary card and its button always show.
@@ -190,6 +395,12 @@ export function openExportPane(state, h) {
   const hiddenKey = recordingId ? 'exportHidden:' + recordingId : null;
   const hidden = new Set(hiddenKey ? state.prefs?.[hiddenKey] : []);
   let plain = !state.sel && plainSelected(state, source.model);
+  let clean = !state.sel && recordingId && state.prefs?.['presentation:' + recordingId] === 'clean';
+  // The Task view on screen is what a video is expected to show, unless another choice was made for this recording.
+  const chosen = state.prefs?.['presentation:' + recordingId];
+  let task = !state.sel && recordingId && (chosen ? chosen === 'task' : state.mode === 'task');
+  if (task) plain = false;
+  let cleanWindows = true, cleanTasks = true, taskWhole = false;
   if (state.sel) prefs.range = 'sel'; else if (prefs.range === 'sel') prefs.range = 'all';
   const d = h.pane;
   const narration = voicePicker((control, reveal) => {
@@ -198,8 +409,13 @@ export function openExportPane(state, h) {
   }, h.toast);
   // A fold the person opened or closed stays so; null folds by itself when the column is too short.
   const fold = { tabs: null, privacy: null };
-  let unblurred = false;
-  let showPrivate = false; // never remembered, like "Include unblurred content"
+  let cloudPaired = false;
+  chrome.runtime?.sendMessage?.({ cmd: 'cloud', op: 'status' }).then(r => {
+    if (r?.origin && r.render !== false && !cloudPaired && !state.disposed) { cloudPaired = true; rerender(); }
+  }, () => {});
+  const layer = editableBlur(source.model.session) ? recordingBlur(state.settings, source.model.session) : null;
+  let unblurred = !studioBlur(state, source.model.session);
+  let showPrivate = false; // never remembered
   let includeScreens = false;
   let writingSkill = false;
   let writing = false;
@@ -218,14 +434,14 @@ export function openExportPane(state, h) {
     nPrivate = privateTabCount(sopSource);
     activity = videoActivity(pages);
     active = new Set(actedTabIds(pages, [], activity));
-    selected = new Set(m.tabs.filter(t => t.kind === 'screen' ? selected?.has(t.tabId) ?? automaticScreen(t)
+    selected = new Set(m.tabs.filter(t => t.kind === 'screen' ? includeScreens && selected?.has(t.tabId)
       : !hidden.has(t.tabId) && !unticked.has(t.tabId) && (active.has(t.tabId) || ticked.has(t.tabId))).map(t => t.tabId));
     if (!nScreen) includeScreens = false;
     stories.clear();
     estimate = lengthEstimator(m);
   };
   syncLanes();
-  const hasMonitor = () => prefs.kind === 'video' && m.tabs.some(t => automaticScreen(t) && selected.has(t.tabId));
+  const exportingScreens = () => includeScreens && (prefs.kind === 'sop' || m.tabs.some(t => t.kind === 'screen' && selected.has(t.tabId)));
   const ctx = () => ({ sel: state.sel, selected, activity });
   const rangeOf = (p) => (p.kind === 'video' ? videoJob(m, p, ctx()).range : p.range === 'sel' && state.sel ? state.sel : { from: m.playStart, to: m.end });
   const blankOf = t => blankMs(t, rangeOf(prefs));
@@ -256,75 +472,153 @@ export function openExportPane(state, h) {
   // answers (and when it has none) the line shows Studio's own cut.
   const leftOut = () => [...new Set([...hidden, ...unticked, ...[...active].filter((id) => !selected.has(id))])].filter((id) => pageIds.has(id));
   const storyOf = (job) => {
-    if (!wantsStory(job)) return null;
+    if (!wantsStory(job)) {
+      if (job.cut !== 'walkthrough') return null;
+      if (job.layout !== 'director') return { done: true, simple: 'grid' };
+      if (job.includeFailed) return { done: true, simple: 'failed' };
+      if (job.notes === false) return { done: true, simple: 'notes' };
+      return null;
+    }
     const key = JSON.stringify(storyAsk(job));
     if (!stories.has(key)) {
       const entry = { story: null, simple: null, done: false };
       stories.set(key, entry);
-      entry.ready = walkthroughAnswer(state, job).then((a) => { Object.assign(entry, a, { done: true }); if (open && stories.get(key) === entry) rerender(); return a.story; });
+      entry.ready = walkthroughAnswer(state, job).then((a) => {
+        Object.assign(entry, a, { done: true });
+        const refresh = () => {
+          if (!open || stories.get(key) !== entry) return;
+          if (d.querySelector('button:active')) requestAnimationFrame(refresh);
+          else rerender(d.contains(document.activeElement) ? document.activeElement : null);
+        };
+        refresh();
+        return a.story;
+      });
     }
     return stories.get(key);
   };
   const guidedJob = (p) => ({ ...videoJob(m, p, ctx(), { includeFailed, director: directorLayout() }), left: leftOut(), kept: [...ticked].filter((id) => selected.has(id) && pageIds.has(id)) });
   // a screen or app lane in the video is Studio's own cut: the walkthrough is of pages
-  const storyFor = (p) => ([...selected].some((id) => !pageIds.has(id)) ? null : storyOf(guidedJob(p)));
+  const storyFor = (p) => ([...selected].some((id) => !pageIds.has(id)) ? { done: true, simple: 'screen' } : storyOf(guidedJob(p)));
   const jobOf = (p) => withStory(guidedJob(p), storyFor(p)?.story);
   const lengthOf = (choice) => estimate(jobOf(chooseLength(prefs, choice)));
   const selectionError = () => codingOnly(m) ? state.settings?.chatInVideo === false ? 'Turn on conversation in video to export a chat-only task.' : ''
     : !selected.size ? 'Select at least one tab or screen lane to export a video.' : !directorLayout() && selected.size > MAX_GRID_TABS ? `Grid supports up to ${MAX_GRID_TABS} tabs and screen lanes. Select fewer or use Director.` : '';
   const plainIssue = () => plainError(state, m, leftOut(), prefs.fps);
   const omitted = () => new Set([...state.removedLanes, ...hidden, ...unticked]);
+  // The one line that says what the file will show, with the switch that changes it for this export.
+  const blurRow = () => {
+    const words = layer?.categories.amounts === false ? 'names and emails' : 'names, emails and amounts', said = words[0].toUpperCase() + words.slice(1);
+    const more = unblurred ? 'Blur them in this export' : (state.blurOn ? '' : 'Studio still shows them. ') + 'Tabs show the rebuilt page, not the real video';
+    return `<div class="xd-blur${unblurred ? ' is-open' : ''}" title="${more}">${icon(unblurred ? 'eye' : 'eye-off', 16)}
+      <label for="xdBlur"><b>${said} are ${unblurred ? 'visible' : 'blurred<span> in this export</span>'}</b><small>${more}</small></label>
+      <span class="switch"><input type="checkbox" role="switch" id="xdBlur" aria-label="Blur ${words} in this export" ${unblurred ? '' : 'checked'}><span class="track"></span></span></div>`;
+  };
   const handoff = () => {
     const excluded = omitted();
     const pages = m.tabs.filter(t => t.kind !== 'screen' && !excluded.has(t.tabId)).length;
     const chat = m.chat?.length && !m.session.chatHidden && state.settings?.chatInVideo !== false;
     const blocked = !pages && !chat;
     return `<div class="ipx-body handoff">
+      ${blurRow()}
       <h3>One offline recording</h3>
       <p>Double-click the HTML file to play it in a browser. No extension, upload or internet connection needed.</p>
       <div>${icon('clapperboard', 17)}<section><b>Read-only replay</b><p>${pages ? `${pages} page ${pages === 1 ? 'tab' : 'tabs'} with captions and steps${chat ? ', plus chat and Trace' : ''}` : chat ? 'Chat and Trace, without page tabs' : 'No visible pages or chat'}.${state.sel ? ' Includes the whole recording, not just the selection.' : ''}</p></section></div>
-      <div>${icon('shield-check', 17)}<section><b>Blurred text is replaced</b><p>Hidden reasoning stays out.${m.chat?.length && !chat ? ' Conversation text and Trace are excluded.' : ''} Review the file before sending it. Detection can miss details.</p></section></div>
+      <div>${icon('shield-check', 17)}<section><b>${unblurred ? 'Text as recorded' : 'Blurred text is replaced'}</b><p>Hidden reasoning stays out.${m.chat?.length && !chat ? ' Conversation text and Trace are excluded.' : ''} Review the file before sending it. Detection can miss details.</p></section></div>
       <div>${icon('image', 17)}<section><b>What stays behind</b><p>Images, canvas and real window or screen video. Pages can look simpler than in Studio.</p></section></div>
       ${blocked ? '<p role="status">No pages or visible conversation to export. Use Video for screen recordings.</p>' : ''}
       </div>
-      <div class="ipx-sum"><span class="xd-est num">Full recording · ${fmtTime(m.end - m.start)} · HTML</span>
+      <div class="ipx-sum"><span class="xd-est num">Full recording · ${fmtTime(recordedEnd(m) - m.start)} · HTML</span>
       <button class="btn btn-primary" data-go ${blocked || writing ? 'disabled' : ''}>${icon('file-down', 16)}${writing ? 'Preparing file…' : 'Export HTML'}</button></div>`;
   };
+  // tabs whose own video would show what was hidden by hand, or a private site: only their rebuilt page goes in
+  const listed = { ...state.settings, ...(!state.privateView && { privateSuggested: false }) };
+  const handTabs = () => m.tabs.filter(t => t.kind !== 'screen' && videoHides({ settings: listed, model: m }, { showPrivate }, t.tabId)).map(t => t.tabId);
+  const cleanJob = () => cleanVideo(filmLanes(state, m), prefs.fps, [...hidden], cleanWindows, state.settings?.chatInVideo !== false, unblurred, handTabs(), cleanTasks);
+  // window lanes by what they show: an entire screen, an app window, the Aside window, a shared window
+  const surfaceCounts = lanes => {
+    const n = new Map(), all = filmLanes(state, m).tabs;
+    for (const l of lanes) if (l.kind === 'window') { const k = laneSurface(all.find(t => t.tabId === l.tabId)); n.set(k, (n.get(k) || 0) + 1); }
+    return [...n].map(([k, c]) => `${c} ${SURFACE_LABEL[k].toLowerCase()}${c === 1 ? '' : 's'}`).join(' · ');
+  };
+  const cleanSection = (error, notice) => {
+    const job = !error && cleanJob();
+    const pages = job ? job.lanes.filter(l => l.kind === 'page').length : 0, windows = job ? job.lanes.filter(l => l.kind === 'window').length : 0;
+    const talk = job && job.lanes[0].kind === 'chat' ? chatLane(m) : null, shells = job ? job.lanes.filter(l => l.kind === 'terminal').length : 0;
+    const real = job ? job.lanes.filter(l => l.kind === 'page' && l.real != null).length : 0;
+    const nWindows = (unblurred ? filmLanes(state, m) : m).tabs.filter(t => t.kind === 'screen' && !t.emptyReplay).length;
+    const videosOut = job ? job.skippedLanes.filter(s => s.reason === 'not-blurred').length : 0;
+    const out = job ? job.skippedLanes.filter(s => s.reason !== 'window-left-out' && s.reason !== 'not-blurred') : [];
+    const tasks = job ? cleanLanes(filmLanes(state, m), { hidden: [...hidden], chat: state.settings?.chatInVideo !== false, tasks: true }).lanes.filter(l => l.kind === 'task') : [], helpers = tasks.filter(l => l.part === 'agent').length;
+    return `<section class="xd-plain xd-clean" role="status">
+      ${error ? `<p>${esc(error)}</p>` : `
+      <b>Clean · one video per lane · 1×</b>
+      <p>${talk ? 'The chat, each page tab' : 'Each page tab'} and window lane as its own MP4, start to end, with no cuts. No cursor, clicks, steps, captions, zoom or titles on top. Quiet stretches hold the last picture. One ZIP with index.json.</p>
+      <div class="xd-grid"><span class="xd-l">Lanes</span><span>${talk ? `Chat (${talk.label}) · ` : ''}${pages} page ${pages === 1 ? 'tab' : 'tabs'}${real ? ` (${real} with real video)` : ''}${windows ? ' · ' + surfaceCounts(job.lanes) : ''}${shells ? ` · ${shells} command output` : ''}</span>
+      <span class="xd-l">Frame rate</span><div class="seg seg-sm" role="group" aria-label="Frame rate"><button data-fps="15" aria-pressed="${prefs.fps === 15}">15 fps</button><button data-fps="30" aria-pressed="${prefs.fps === 30}">30 fps</button></div></div>
+      <p class="xd-protection">${icon('shield-check', 16)}<span>${notice} Typed text shows as recorded; password fields stay masked.</span></p>
+      ${nWindows ? `<p class="xd-protection xd-clean-window">${icon('monitor', 16)}<span><b>${m.tabs.some(t => t.kind === 'screen') ? 'Window lanes' : 'Tab videos'} are raw video.</b> Only your X-box masks are applied (${nBoxes ? nBoxes + (nBoxes === 1 ? ' box' : ' boxes') : 'none yet'}). Nothing else in the window is blurred: mail, banking and anything typed there can appear.${m.tabs.some(t => laneSurface(t) === 'monitor' && !t.emptyReplay) ? ' An entire-screen lane also shows every other app and notification on that monitor.' : ''}</span></p>
+      <label class="xd-unblur"><input type="checkbox" id="xdCleanWindows" ${cleanWindows ? 'checked' : ''}> Include window lanes</label>` : ''}
+      ${videosOut ? `<p class="xd-tabs-note">${videosOut === 1 ? 'One tab also has a real video. It is' : `${videosOut} tabs also have real videos. They are`} not blurred, so ${videosOut === 1 ? 'it is' : 'they are'} left out while blur is on.</p>` : ''}
+      ${tasks.length ? `<label class="xd-unblur"><input type="checkbox" id="xdCleanTasks" ${cleanTasks ? 'checked' : ''}> Include the Task view${tasks.some(l => l.parts) ? ', without its waits and uncut' : ''}${helpers ? ` and ${helpers === 1 ? 'a video of the subagent' : `one video for each of ${helpers} subagents`}` : ''}</label>` : ''}
+      ${out.length ? `<p class="xd-tabs-note">${out.length} ${out.length === 1 ? 'lane is' : 'lanes are'} left out (hidden, blank or failed to load) and listed in index.json.</p>` : ''}`}
+      <a href="clean-review.html" target="_blank" rel="noopener">Review two Clean exports in sync</a>
+    </section>`;
+  };
+  const taskJob = () => taskVideo(m, prefs.fps, [...hidden], taskWhole);
+  const taskMs = () => { const job = taskJob(); return !job ? 0 : taskWhole ? job.range.to - m.start : scenePlanOf(m, job).frames * 1000 / job.fps; };
+  const taskSection = (error, notice) => `<section class="xd-plain" role="status">${error ? `<p>${esc(error)}</p>` : `
+      <b>Task · one video, ${taskWhole ? 'start to end' : 'without the waiting'} · 1×</b>
+      <p>${m.chat?.length ? 'The conversation, its steps and subagents, with every open tab beside them.' : 'Every open tab in one picture.'} The tab being worked in is shown larger. ${taskWhole ? 'Nothing is cut or sped up.' : 'Waits of more than 3 seconds are cut, and the picture says how much later it goes on.'} Drawn from the recording and labelled so.</p>
+      <div class="xd-grid"><span class="xd-l">Tabs</span><span>${taskJob().tabIds.length}</span>
+      <span class="xd-l">Frame rate</span><div class="seg seg-sm" role="group" aria-label="Frame rate"><button data-fps="15" aria-pressed="${prefs.fps === 15}">15 fps</button><button data-fps="30" aria-pressed="${prefs.fps === 30}">30 fps</button></div></div>
+      <label class="xd-unblur"><input type="checkbox" id="xdTaskWhole" ${taskWhole ? 'checked' : ''}> Keep every second, also the waits</label>
+      <p class="xd-protection">${icon('shield-check', 16)}<span>${notice}</span></p>`}</section>`;
+  const cleanIssue = () => cleanJob() ? '' : 'No lane has recorded pictures to export. Unhide a tab or include window lanes.';
+  // names in this window follow its own switch
+  const seen = text => unblurred && !handHidden(state.settings, source.model.session).words ? String(text ?? '') : redactPlain(text, h.blurOpts());
   const render = () => {
-    const simple = prefs.kind === 'video' && plain;
-    const p = simple ? plainVideo(m, prefs.fps) : prefs, f = FORMATS[p.format], r = simple ? p.range : rangeOf(p);
-    const director = directorLayout(), error = p.kind === 'video' && (simple ? plainIssue() : selectionError());
+    const cleanOn = prefs.kind === 'video' && clean;
+    const taskOn = prefs.kind === 'video' && task;
+    const simple = prefs.kind === 'video' && plain && !cleanOn && !taskOn;
+    const p = simple ? plainVideo(m, prefs.fps) : prefs, f = FORMATS[cleanOn || taskOn ? '16x9' : p.format], r = simple ? p.range : rangeOf(p);
+    const director = directorLayout(), error = p.kind === 'video' && (cleanOn ? cleanIssue() : taskOn ? taskJob() ? '' : 'No visible page tab to show. Unhide a tab.' : simple ? plainIssue() : selectionError());
     const sopModel = includeFailed ? (includeScreens ? m : withoutScreens(m)) : withoutFailedPages(includeScreens ? m : withoutScreens(m));
     const choice = lengthChoice(p, state.sel);
-    const lens = simple && !error ? { full: estimate(p) } : p.kind === 'video' && !error ? Object.fromEntries(['walkthrough', 'full', ...(state.sel ? ['sel'] : [])].map((k) => [k, lengthOf(k)])) : {};
+    const lens = cleanOn || taskOn ? {} : simple && !error ? { full: estimate(p) } : p.kind === 'video' && !error ? Object.fromEntries(['walkthrough', 'full', ...(state.sel ? ['sel'] : [])].map((k) => [k, lengthOf(k)])) : {};
     // until the worker has answered, the walkthrough has no length to show: never the length of another cut
-    const asked = p.kind === 'video' && !simple && !error ? storyFor(chooseLength(prefs, 'walkthrough')) : null;
+    const asked = p.kind === 'video' && !simple && !cleanOn && !taskOn && !error ? storyFor(chooseLength(prefs, 'walkthrough')) : null;
     const working = !!asked && !asked.done;
     if (working) lens.walkthrough = null;
     const len = lens[choice] || null;
-    const line = len && lengthLine(len, choice, choice === 'walkthrough' ? storyTabs(jobOf(p), [...selected].filter((id) => pageIds.has(id))) : null, choice === 'walkthrough' ? storyFor(p)?.simple : null);
+    const line = len && lengthLine(len, choice, choice === 'walkthrough' ? storyTabs(jobOf(p), [...selected].filter((id) => pageIds.has(id))) : null, asked?.simple);
     const lengthButton = (k, label, attrs = '') => `<button data-length="${k}" aria-pressed="${choice === k}"${lens[k] ? ` data-ms="${lens[k].videoMs}"` : ''} ${attrs}>${label}</button>`;
     const mime = videoEncoderLikely() ? 'video/mp4' : pickMime();
     const nSteps = sopSteps(sopModel, p.range === 'sel' ? state.sel : null).length;
-    const speaking = p.kind === 'video' && !simple && narration.enabled;
+    const speaking = p.kind === 'video' && !simple && !cleanOn && !taskOn && narration.enabled;
     const blockedVoice = director && p.separate ? 'Choose one MP4 instead of separate clips.' : !nSteps ? 'This recording has no page steps to narrate.' : '';
     const nNotes = m.steps.filter((s) => s.kind === 'note' && s.ts >= r.from && s.ts <= r.to).length;
     const notes = !error && (selectedBlank() || failedTotal() || plainCount());
     const tabsOpen = !!error || fold.tabs !== false;
     const privOpen = fold.privacy !== false;
-    const screenOn = includeScreens || hasMonitor();
-    const pageNotice = m.session?.imported ? 'Imported recordings use the stricter shared blur rules, including phone numbers and addresses.' :
+    const screenOn = exportingScreens();
+    const cloudIssue = simple || !director ? 'Cloud render needs Guided with Director layout.' :
+      speaking || p.separate || p.titleCard ? 'Turn off narration, separate clips and title cards for cloud render.' :
+      screenOn || includeFailed ? 'Cloud render excludes screen video and failed pages. Deselect them first.' :
+      showPrivate || unblurred !== !recordingBlur(state.settings, m.session).enabled ? 'Cloud render uses the saved blur settings. Restore them or export locally.' : '';
+    const selectedBlur = layer && Object.keys(blurLabels).filter(key => layer.categories[key]).map(key => blurLabels[key].toLowerCase());
+    const pageNotice = unblurred ? 'Passwords and card fields stay masked, and what you hid by hand stays hidden.' : layer ?
+      `Page blur: ${selectedBlur.join(', ') || 'no categories'}. ${layer.overrides.length ? `${layer.overrides.length} individual ${layer.overrides.length === 1 ? 'exception' : 'exceptions'}. ` : ''}Review in Blur before sharing.` :
+      m.session?.imported ? 'Imported recordings use the stricter shared blur rules, including phone numbers and addresses.' :
       `Page video blurs emails${state.settings?.blur?.names !== false ? ', recognized names and companies' : ''}${state.settings?.studioAmounts !== false ? ', and currency amounts' : ''}. Phone numbers, addresses and IDs can be visible.`;
-    const loosened = [unblurred && 'Unblurred', showPrivate && 'Private sites shown', screenOn && 'Screen video included'].filter(Boolean);
+    const loosened = [showPrivate && 'Private sites shown', screenOn && 'Screen video included'].filter(Boolean);
     const privacy = `<details class="xd-privacy ipx-fold" data-fold="privacy" ${privOpen ? 'open' : ''}>
-          <summary><span class="xd-pi">${icon('shield-check', 16)}</span><b>Sensitive details are blurred</b>${loosened.length ? `<span class="ipx-flag">${loosened.join(' · ')}</span>` : ''}<span class="ipx-chev">${icon('chevron-down', 14)}</span></summary>
-          <div class="ipx-fold-body"><span>${p.kind === 'video' ? pageNotice : 'Emails, phone numbers, IP addresses, card and account numbers, text you typed and names Offview can recognise are blurred in screenshots and text.'}</span>
-          <label class="xd-unblur"><input type="checkbox" id="xdUnblur" ${unblurred ? 'checked' : ''}> Include unblurred content</label>
+          <summary><span class="xd-pi">${icon('shield-check', 16)}</span><b>${nScreen ? 'Private sites & screen video' : 'Private sites'}</b>${loosened.length ? `<span class="ipx-flag">${loosened.join(' · ')}</span>` : ''}<span class="ipx-chev">${icon('chevron-down', 14)}</span></summary>
+          <div class="ipx-fold-body"><span>${pageNotice}</span>
           <span class="xd-private">${p.kind === 'video' && !m.session?.imported ? 'Sites you added in Settings are fully blurred. The Blur menu controls full blur on suggested sites.' : nPrivate ? `${nPrivate} tab${nPrivate === 1 ? ' is' : 's are'} on private sites (mail, chat, banking): all text and images there are blurred, and their steps say only what kind of action happened.` : 'Text and images on private sites (mail, chat, banking) are blurred completely.'}</span>
           <span>${isReplayOffline(state.settings) ? 'Offline replay blocks requests to the original asset hosts.' : 'Online replay loads assets from the original sites. Those hosts can see the requests and their timing.'}</span>
           <label class="xd-unblur"><input type="checkbox" id="xdPrivate" ${showPrivate ? 'checked' : ''}> Show text on private sites</label>
-          ${nScreen ? `<span class="xd-private xd-screen">${icon('monitor', 16)}<span>${!screenOn ? (nScreen === 1 ? 'The screen video is left out. ' : `${nScreen} screen videos are left out. `) : hasMonitor() ? 'Your shared screen is included. ' : ''}Screen video is not blurred automatically: if you include it, it is exported as recorded and only your blur boxes are covered (${nBoxes ? nBoxes + (nBoxes === 1 ? ' box' : ' boxes') : 'none yet'}; press X in the viewer to draw one).</span></span>
-          <label class="xd-unblur"><input type="checkbox" id="xdScreen" ${screenOn ? 'checked' : ''}> Include screen video</label>` : ''}</div>
+          ${nScreen ? `<span class="xd-private xd-screen" id="xdScreenWarning">${icon('monitor', 16)}<span>${!screenOn ? (nScreen === 1 ? 'The screen video is left out. ' : `${nScreen} screen videos are left out. `) : ''}Screen video is not blurred automatically. Mail, banking and anything typed in a recorded window can appear. Review each lane and press X to cover sensitive areas (${nBoxes ? nBoxes + (nBoxes === 1 ? ' box' : ' boxes') : 'none yet'}).${p.kind === 'video' && nScreen > 1 && m.tabs.some(automaticScreen) ? ' Then select the lanes to include above.' : ''}</span></span>
+          <label class="xd-unblur"><input type="checkbox" id="xdScreen" aria-describedby="xdScreenWarning" ${includeScreens ? 'checked' : ''}> ${p.kind === 'sop' ? 'Include all screen lanes in this SOP' : 'Include screen video in this export'}</label>` : ''}</div>
         </details>`;
     d.innerHTML = `
       <div class="ipx-head">
@@ -337,17 +631,20 @@ export function openExportPane(state, h) {
         <button class="btn btn-ghost btn-icon btn-sm" data-close aria-label="Close Export (Esc)" data-tip="Close (Esc)">${icon('x', 16)}</button></div>
       ${p.kind === 'handoff' ? handoff() : `
       <div class="ipx-body">
+      ${blurRow()}
       ${p.kind === 'video' ? `
         ${capture ? `<div class="xd-hint xd-coverage" role="status"><b>${capture.message}</b> ${capture.coverage === 'recorded'
-          ? 'For window video only, choose Guided, select a gap-free range on the timeline and use Selection at 1× in Director. Keep only the window lanes checked.'
+          ? 'Window video is left out by default. To include it, choose Guided, review the warning under Sensitive details and select only the lanes you want.'
           : capture.action}</div>` : ''}
         <div class="ipx-presentation"><span class="xd-l">Presentation</span>
           <div class="seg seg-sm ipx-wide" role="group" aria-label="Presentation">
-            <button data-presentation="plain" aria-pressed="${plain}">Plain</button>
-            <button data-presentation="guided" aria-pressed="${!plain}">Guided</button>
+            <button data-presentation="plain" aria-pressed="${plain && !clean}">Plain</button>
+            <button data-presentation="guided" aria-pressed="${!plain && !clean && !task}">Guided</button>
+            <button data-presentation="task" aria-pressed="${!!task}" data-tip="The conversation and every tab in one uncut video">Task</button>
+            <button data-presentation="clean" aria-pressed="${clean}" data-tip="One raw video per tab and window lane">Clean</button>
           </div>
         </div>
-        ${simple ? `<section class="xd-plain" role="status">
+        ${cleanOn ? cleanSection(error, pageNotice) : taskOn ? taskSection(error, pageNotice) : simple ? `<section class="xd-plain" role="status">
           ${error ? `<p>${esc(error)}</p>` : `
           <b>Full recording · 1×</b>
           <p>Just the work, including waits${r.to > m.end + 500 ? ' through Stop' : ''}. No added titles, captions or zoom.</p>
@@ -380,20 +677,20 @@ export function openExportPane(state, h) {
           <div class="xd-tablist">
             ${m.tabs.map((t, i) => {
               const screen = t.kind === 'screen';
-              const site = screen ? (t.screen.surface === 'monitor' ? 'Screen' : capture && t.screen.source === 'session-share' ? 'Browser window' : 'App window') : esc(redactPlain(t.name || hostOf(t.firstUrl || t.url) || 'Unknown site', h.blurOpts()));
+              const site = screen ? (t.screen.surface === 'monitor' ? 'Screen' : capture && t.screen.source === 'session-share' ? 'Browser window' : 'App window') : esc(seen(t.name || hostOf(t.firstUrl || t.url) || 'Unknown site'));
               // the page's own title, as Studio shows it (blurred where it would be), never on a private site
               const title = screen || [t.url, t.firstUrl].some((u) => isPrivateUrl(source, u)) ? '' : String(t.title || '').trim();
-              const named = title && title !== t.name ? `<span class="xd-tab-title">${esc(redactPlain(title, h.blurOpts()))}</span>` : '';
+              const named = title && title !== t.name ? `<span class="xd-tab-title">${esc(seen(title))}</span>` : '';
               const hiddenTab = hidden.has(t.tabId);
               return `<div class="xd-tab" data-lane-kind="${screen ? 'screen' : 'page'}">
-                <label class="xd-tab-main"><input type="checkbox" id="xdTab${i}" data-scene-tab="${i}" ${selected.has(t.tabId) ? 'checked' : ''} ${hiddenTab || (screen && !includeScreens && !automaticScreen(t)) ? 'disabled' : ''}>
+                <label class="xd-tab-main"><input type="checkbox" id="xdTab${i}" data-scene-tab="${i}" ${selected.has(t.tabId) ? 'checked' : ''} ${hiddenTab || (screen && !includeScreens) ? 'disabled' : ''}>
                   ${faviconHtml(t)}<span class="xd-tab-name"><b>${site}</b>${named}<small>${screen ? `Lane ${i + 1}` : ''}${t.errorOnly ? ' · Failed to load' : t.emptyReplay ? ' · Blank' : !screen && !active.has(t.tabId) ? ' · No activity' : failedOf(t) ? ` · Failed to load ${fmtTime(failedOf(t))}` : blankOf(t) ? ` · Blank ${fmtTime(blankOf(t))}` : ''}</small></span></label>
                 ${screen ? '' : `<label class="xd-tab-hide"><input type="checkbox" id="xdHide${i}" data-hide-tab="${i}" aria-label="Hide ${site}, tab ${i + 1}, from this recording’s video exports" ${hiddenTab ? 'checked' : ''}> Hidden</label>`}
               </div>`;
             }).join('')}
             ${(m.uncaptured || []).filter((u) => u.reason).map((u) => `<div class="xd-tab" data-lane-kind="uncaptured">
-                <label class="xd-tab-main"><input type="checkbox" disabled aria-label="${esc(redactPlain(u.host || 'Unknown site', h.blurOpts()))}: not captured, nothing to include">
-                  <span>${esc(redactPlain(u.host || 'Unknown site', h.blurOpts()))} <small>· Not captured · ${esc(u.label)}</small></span></label>
+                <label class="xd-tab-main"><input type="checkbox" disabled aria-label="${esc(seen(u.host || 'Unknown site'))}: not captured, nothing to include">
+                  <span>${esc(seen(u.host || 'Unknown site'))} <small>· Not captured · ${esc(u.label)}</small></span></label>
               </div>`).join('')}
           </div>
           <p class="xd-tabs-note" role="status">${error || 'Hidden tabs stay excluded from this recording’s videos until you unhide them.'}</p>
@@ -420,10 +717,12 @@ export function openExportPane(state, h) {
         ${privacy}`}
       </div>
       <div class="ipx-sum">
-        <span class="xd-est num">${p.kind === 'video' ? `${len ? `${speaking ? 'At least' : 'Export will be'} <b class="mono">${fmtTime(len.videoMs)}</b> · ` : ''}${director && p.separate ? 'ZIP · ' : ''}${mime.includes('mp4') ? 'MP4' : 'WebM'} · <span class="mono">${f.sub}</span>` : `${nSteps} step${nSteps === 1 ? '' : 's'}${p.shots ? ' · PNG screenshots' : ''}`}</span>
+        <span class="xd-est num">${cleanOn ? `Clean · ${error ? 0 : cleanJob().lanes.length} MP4 files · ZIP · <span class="mono">${f.sub}</span>` : taskOn ? `Task · <b class="mono">${fmtTime(error ? 0 : taskMs())}</b> · <span class="mono">${f.sub}</span>` : p.kind === 'video' ? `${len ? `${speaking ? 'At least' : 'Export will be'} <b class="mono">${fmtTime(len.videoMs)}</b> · ` : ''}${director && p.separate ? 'ZIP · ' : ''}${mime.includes('mp4') ? 'MP4' : 'WebM'} · <span class="mono">${f.sub}</span>` : `${nSteps} step${nSteps === 1 ? '' : 's'}${p.shots ? ' · PNG screenshots' : ''}`}</span>
         <div class="ipx-sum-actions">
         ${p.kind === 'sop' ? `<button class="btn" data-copy>${icon('copy', 16)}Copy text</button>` : ''}
-        <button class="btn btn-primary" data-go ${error || (speaking && (blockedVoice || !narration.voice)) ? 'disabled' : ''}>${icon(p.kind === 'video' ? 'film' : 'file-down', 16)}${p.kind === 'video' ? director && p.separate ? 'Export clips' : 'Export video' : 'Export SOP'}</button>
+        ${p.kind === 'video' && location.protocol === 'chrome-extension:' && window.showSaveFilePicker ? `<button class="btn" data-save-as data-tip="Choose a file now and verify the save after rendering" ${error || (speaking && (blockedVoice || !narration.voice)) ? 'disabled' : ''}>Save as…</button>` : ''}
+        ${p.kind === 'video' && !cleanOn && !taskOn && cloudPaired && state.sessionId && lengthChoice(p, state.sel) !== 'sel' ? `<button class="btn" data-cloud-render ${error || cloudIssue ? 'disabled' : ''} data-tip="${cloudIssue || 'Uploads the unblurred original of the selected tabs to your Offview Cloud and renders it there'}">${icon('upload', 16)}Render in cloud</button>` : ''}
+        <button class="btn btn-primary" data-go ${error || (speaking && (blockedVoice || !narration.voice)) ? 'disabled' : ''}>${icon(p.kind === 'video' ? 'film' : 'file-down', 16)}${cleanOn ? 'Export clean lanes' : p.kind === 'video' ? director && p.separate ? 'Export clips' : 'Export video' : 'Export SOP'}</button>
         </div>
       </div>`}`;
     bind();
@@ -464,16 +763,27 @@ export function openExportPane(state, h) {
       writingSkill = true;
       rerender();
       try {
-        await exportSkill(sopSource, { opts: h.blurOpts(), range: prefs.range === 'sel' ? state.sel : null,
+        await exportSkill(sopSource, { opts: h.blurOpts(), covered: !(unblurred && typedOverflow(source.model.session)), settings: state.settings, range: prefs.range === 'sel' ? state.sel : null,
           isPrivate: url => isPrivateUrl(sopSource, url), download, toast: h.toast });
       } catch (e) { h.toast(e.message, 'triangle-alert'); }
       finally { writingSkill = false; rerender(); }
     };
     d.querySelectorAll('[data-fold] > summary').forEach((s) => { s.onclick = () => { fold[s.parentElement.dataset.fold] = !s.parentElement.open; }; });
     d.querySelectorAll('[data-fps]').forEach(b => { b.onclick = () => { prefs.fps = Number(b.dataset.fps); rerender(b); }; });
-    d.querySelectorAll('[data-kind]').forEach((b) => { b.onclick = () => { prefs.kind = b.dataset.kind; rerender(b); }; });
+    d.querySelectorAll('[data-kind]').forEach((b) => { b.onclick = () => {
+      if (prefs.kind !== b.dataset.kind) {
+        includeScreens = false;
+        for (const t of m.tabs) if (t.kind === 'screen') selected.delete(t.tabId);
+      }
+      prefs.kind = b.dataset.kind;
+      rerender(b);
+    }; });
     d.querySelectorAll('[data-presentation]').forEach(b => { b.onclick = () => {
       plain = b.dataset.presentation === 'plain';
+      const wasClean = clean;
+      clean = b.dataset.presentation === 'clean';
+      task = b.dataset.presentation === 'task';
+      if (clean && !wasClean) prefs.fps = cleanFps(m, prefs.fps);
       if (recordingId) h.savePrefs({ ['presentation:' + recordingId]: b.dataset.presentation });
       rerender(b);
     }; });
@@ -505,13 +815,18 @@ export function openExportPane(state, h) {
         rerender(i);
       };
     });
-    const ub = d.querySelector('#xdUnblur'); if (ub) ub.onchange = () => { unblurred = ub.checked; };
-    const pv = d.querySelector('#xdPrivate'); if (pv) pv.onchange = () => { showPrivate = pv.checked; };
+    const bl = d.querySelector('#xdBlur'); if (bl) bl.onchange = () => { unblurred = !bl.checked; rerender(bl); };
+    const tw = d.querySelector('#xdTaskWhole'); if (tw) tw.onchange = () => { taskWhole = tw.checked; rerender(tw); };
+    const ct = d.querySelector('#xdCleanTasks'); if (ct) ct.onchange = () => { cleanTasks = ct.checked; rerender(ct); };
+    const cw = d.querySelector('#xdCleanWindows'); if (cw) cw.onchange = () => { cleanWindows = cw.checked; rerender(cw); };
+    const pv = d.querySelector('#xdPrivate'); if (pv) pv.onchange = () => { showPrivate = pv.checked; rerender(pv); };
     const sc = d.querySelector('#xdScreen');
     if (sc) sc.onchange = () => {
       includeScreens = sc.checked;
+      const choose = prefs.kind === 'video' && nScreen > 1 && m.tabs.some(automaticScreen);
+      if (includeScreens && choose) fold.tabs = true;
       for (const t of m.tabs) if (t.kind === 'screen') {
-        if (includeScreens) selected.add(t.tabId); else selected.delete(t.tabId);
+        if (includeScreens && !choose) selected.add(t.tabId); else selected.delete(t.tabId);
       }
       rerender(sc);
     };
@@ -519,25 +834,25 @@ export function openExportPane(state, h) {
     if (fl) fl.onchange = () => { includeFailed = fl.checked; rerender(fl); };
     const cp = d.querySelector('[data-copy]');
     if (cp) cp.onclick = async () => {
-      const blur = !unblurred;
+      const hand = handHidden(state.settings, source.model.session);
       const model = exportModel(includeFailed ? sopSource : { ...sopSource, model: withoutFailedPages(sopSource.model) }, showPrivate, includeScreens);
       const range = prefs.range === 'sel' ? state.sel : null;
       let opts = h.blurOpts();
-      const issue = blur && exportPrivacyIssue(model.session, opts);
+      const issue = !unblurred && exportPrivacyIssue(model.session, opts);
       if (issue) { h.toast(issue.message, 'triangle-alert'); return; }
-      try { if (blur) opts = await studioSopOptions(sopSource, opts, globalThis.ABX?.detect); }
+      try { opts = unblurred ? uncovered(opts, hand.overrides) : await studioSopOptions(sopSource, opts, globalThis.ABX?.detect); }
       catch (e) { h.toast(e.message, 'triangle-alert'); return; }
-      const md = buildSopMarkdown(model, { blur, detect: globalThis.ABX?.detect, opts, range, capture });
+      const md = buildSopMarkdown(unblurred ? saidModel(model) : model, { blur: true, covered: !unblurred, detect: globalThis.ABX?.detect, opts, range, capture });
       try { await navigator.clipboard.writeText(md); h.toast('SOP copied', 'copy'); } catch (e) { h.toast('Clipboard is blocked here', 'triangle-alert'); }
     };
-    d.querySelector('[data-go]').onclick = async () => {
+    const start = async (h) => {
       if (writing) return;
       if (prefs.kind === 'handoff') {
         writing = state.preparingExport = true;
         rerender();
         try {
           const html = await buildHandoff({ db: state.db, id: state.sessionId, model: m, settings: state.settings,
-            opts: h.blurOpts(), exclude: omitted(), omittedScreens: nScreen > 0 });
+            opts: h.blurOpts(), covered: !unblurred, exclude: omitted(), omittedScreens: nScreen > 0 });
           if (state.disposed) return;
           const file = new Blob([html], { type: 'text/html;charset=utf-8' });
           download(file, 'offview-replay.html');
@@ -550,9 +865,26 @@ export function openExportPane(state, h) {
         }
         return;
       }
+      if (prefs.kind === 'video' && clean) {
+        const job = cleanJob();
+        if (!job) return rerender();
+        Object.assign(job, withBlur(state, source.model.session, job, !unblurred));
+        h.close();
+        startExportWindow(state, h, job);
+        return;
+      }
+      if (prefs.kind === 'video' && task) {
+        const job = taskJob();
+        if (!job) return rerender();
+        Object.assign(job, withBlur(state, source.model.session, job, !unblurred));
+        h.close();
+        startExportWindow(state, h, job);
+        return;
+      }
       if (prefs.kind === 'video' && plain) {
         if (plainIssue()) return rerender();
         const job = plainVideo(m, prefs.fps);
+        Object.assign(job, withBlur(state, source.model.session, job, !unblurred));
         h.close();
         startExportWindow(state, h, job);
         return;
@@ -566,13 +898,35 @@ export function openExportPane(state, h) {
       const voice = prefs.kind === 'video' && narration.voice;
       const blank = selectedBlank(), failed = failedTotal();
       h.close();
-      if (pending && !pending.done) await pending.ready;
+      if (pending && !pending.done && !await whilePreparing(state, pending.ready)) return;
       if (state.disposed) return;
-      startExportWindow(state, h, {
-        ...(prefs.kind === 'video' ? jobOf(prefs) : prefs), unblurred, showPrivate, includeScreens: includeScreens || hasMonitor(), includeFailed, failedMs: failed, range: rangeOf(prefs),
+      const job = {
+        ...(prefs.kind === 'video' ? jobOf(prefs) : prefs), showPrivate, includeScreens: exportingScreens(), includeFailed, failedMs: failed, range: rangeOf(prefs),
         ...(prefs.kind === 'video' ? { separate: director && prefs.separate, blankMs: blank } : { capture }),
         ...(voice ? { voice } : {}),
-      });
+      };
+      startExportWindow(state, h, Object.assign(job, withBlur(state, source.model.session, job, !unblurred)));
+    };
+    d.querySelector('[data-go]').onclick = () => start(h);
+    const cloud = d.querySelector('[data-cloud-render]');
+    if (cloud) cloud.onclick = async () => (await import('./core/cloud-render-ui.js')).openCloudRender({ id: state.sessionId, mode: lengthChoice(prefs, state.sel), fps: prefs.fps,
+      format: prefs.format, speed: prefs.speed, include: [...selected].filter(id => pageIds.has(id)),
+      style: { captions: prefs.captions !== false, camera: prefs.camera !== false, trail: prefs.trail !== false, notes: prefs.notes !== false } });
+    const saveAs = d.querySelector('[data-save-as]');
+    if (saveAs) saveAs.onclick = async () => {
+      if (writing) return;
+      writing = state.preparingExport = true;
+      let destination;
+      try {
+        const zip = clean || (!plain && directorLayout() && prefs.separate);
+        const ext = videoEncoderLikely() || pickMime().includes('mp4') ? 'mp4' : 'webm';
+        const suggestedName = clean ? `${fileBase(state)}-clean.zip` : zip ? 'offview-scenes.zip' : `${fileBase(state)}-${plain ? '16x9' : prefs.format}.${ext}`;
+        destination = await window.showSaveFilePicker({ suggestedName });
+      } catch (e) {
+        h.toast(e.name === 'AbortError' ? 'Save cancelled. Export did not start.' : 'Could not choose a file. Try Export video instead.', 'triangle-alert');
+        return;
+      } finally { writing = state.preparingExport = false; }
+      if (open && !state.disposed) start({ ...h, destination });
     };
   };
   let open = true;
@@ -582,7 +936,8 @@ export function openExportPane(state, h) {
   render();
   return {
     get kind() { return prefs.kind; },
-    get plain() { return prefs.kind === 'video' && plain; },
+    get plain() { return prefs.kind === 'video' && plain && !clean && !task; },
+    get clean() { return prefs.kind === 'video' && clean; },
     director: () => directorLayout(),
     // Length Walkthrough: Offview's cut places its own cards, so a title card per scene does not apply
     walkthrough: () => prefs.kind === 'video' && lengthChoice(prefs, state.sel) === 'walkthrough',
@@ -593,7 +948,7 @@ export function openExportPane(state, h) {
       if (lanes) syncLanes();
       prefs.format = state.prefs?.export?.format === '9x16' ? '9x16' : '16x9';
       Object.assign(prefs, h.style());
-      if (range === 'sel' && state.sel) { prefs.range = 'sel'; plain = false; }
+      if (range === 'sel' && state.sel) { prefs.range = 'sel'; plain = clean = task = false; }
       else if (prefs.range === 'sel' && !state.sel) prefs.range = 'all';
       rerender();
     },
@@ -672,15 +1027,13 @@ export async function startAgentVideo(state, h, { signal, deferred = false, onBa
     }
     if (signal?.aborted || state.disposed) return { status: 'cancelled', reason: 'user' };
   }
-  const model = pageOnly ? pageOnlyModel(source) : excludeVideoLanes(source, new Set(source.tabs.filter(t => t.kind === 'screen' && !automaticScreen(t)).map(t => t.tabId)));
-  const pages = withoutScreens(model);
-  const activity = videoActivity(pages);
-  const monitors = model.tabs.filter(automaticScreen);
-  const tabIds = actedTabIds(pages, state.prefs?.['exportHidden:' + state.sessionId] || [], activity).concat(monitors.map(t => t.tabId));
-  if (!tabIds.length && !(codingOnly(model) && state.settings?.chatInVideo !== false)) return { status: 'failed', reason: 'no-tabs', message: 'No active, non-hidden page tabs are available to export.' };
+  const model = pageOnly ? pageOnlyModel(source) : withoutScreens(source);
+  const activity = videoActivity(model);
+  const tabIds = actedTabIds(model, state.prefs?.['exportHidden:' + state.sessionId] || [], activity);
+  if (!tabIds.length && !(codingOnly(model) && state.settings?.chatInVideo !== false)) return { status: 'failed', reason: 'no-tabs', message: 'No active, non-hidden page tabs are available to export. Window video needs review and explicit selection in Studio.' };
   const cut = plain ? 'full' : cutOf(choices.cut);
   const recorded = !plain && choices.cut == null && (model.session.startedBy?.agent === 'aside' || model.chat?.some(codingRow));
-  const job = plain ? plainVideo(model) : videoJob(model, { ...DEFAULTS, cut, includeScreens: !!monitors.length, unblurred: false, showPrivate: false, camera: recorded ? choices.zoom === true : choices.zoom !== false,
+  const job = plain ? plainVideo(model) : videoJob(model, { ...DEFAULTS, cut, includeScreens: false, unblurred: false, showPrivate: false, camera: recorded ? choices.zoom === true : choices.zoom !== false,
     separate: false, titleCard: false, left: state.prefs?.['exportHidden:' + state.sessionId] || [] }, { selected: new Set(tabIds), activity });
   if (pageOnly) job.pageOnly = true;
   if (recorded) Object.assign(job, { recorded, captions: false, range: { from: model.start, to: model.end } });
@@ -688,7 +1041,7 @@ export async function startAgentVideo(state, h, { signal, deferred = false, onBa
   // What this cut keeps of the recording, said in the result next to the file: never a shorter video without the reason.
   // The summary of the plan the renderer that painted the video ran: Studio's renderers keep the moments of notes,
   // the protected text renderer plans without notes. videoMs is the file's own length (its frames).
-  const summaryOf = (notes) => cutSummary(scenePlanOf(model, { ...job, layout: 'director', notes }), job.range, { cut, fps: job.fps, speed: job.speed });
+  const summaryOf = (notes) => cutSummary(scenePlanOf(model, { ...job, layout: 'director', notes }), job.range, { cut, fps: job.fps, speed: job.speed, recordedTo: recordedEnd(model) });
   const withLength = (r) => (r && r.status === 'done'
     ? { ...r, pageOnly, length: { ...summaryOf(r.surface !== 'text' && !!job.notes), ...(Number.isSafeInteger(r.frames) && r.frames > 0 && { videoMs: Math.round(r.frames * 1000 / job.fps) }) } } : r);
   job.blankMs = model.tabs.reduce((ms, t) => ms + (tabIds.includes(t.tabId) ? blankMs(t, job.range) : 0), 0);
@@ -751,7 +1104,7 @@ export async function startAgentVideo(state, h, { signal, deferred = false, onBa
   else {
     path('text');
     const textJob = { ...job, tabIds: tabIds.filter(id => id >= 0), includeScreens: false, settle: false };
-    result = { ...await unattendedVideo(state, h, textJob, pages, signal), surface: 'text' };
+    result = { ...await unattendedVideo(state, h, textJob, model, signal), surface: 'text' };
   }
   if (result.background && result.status === 'failed' && canRetryVisible(result.reason) && !cancelled() && !nativeFailed && visible() && await onBrowserScreen()) {
     path('visible');
@@ -807,7 +1160,7 @@ async function unattendedVideo(state, h, job, model, caller) {
     source = await openRangeSource(model, model.session.sourceRevision, signal);
     const settings = { ...h.exportSettings, replayOffline: true, privateSuggested: true };
     h.diag?.('export.start', { kind: 'video', via: 'agent-background' });
-    const result = await renderProtectedAgentVideo({ model, job, settings, blur: structuredClone(h.blurOpts()),
+    const result = await renderProtectedAgentVideo({ model, job, settings, blur: { ...structuredClone(h.blurOpts()), amounts: agentAmounts(state.settings, model.session) },
       signal, loadWindow: source.readChunks,
       progress(p) {
         b.status.textContent = p.text;
@@ -853,6 +1206,12 @@ export function startExportWindow(state, h, job, agent = null) {
   const selected = job.kind === 'video' ? selectVideoModel(m, job.tabIds) : job.includeFailed ? m : withoutFailedPages(m);
   const snapshot = { ...selected, session: structuredClone(m.session) };
   if (job.presentation === 'plain') snapshot.end = job.range.to;
+  // an unblurred copy that keeps what the person hid by hand: no category is blurred, single marks and words are
+  if (job.handOnly) snapshot.session.pageBlur = { ...snapshot.session.pageBlur, enabled: true, chosen: true, categories: Object.fromEntries(Object.keys(blurLabels).map(k => [k, false])) };
+  // a blurred copy of a recording whose blur is off
+  if (job.covered) snapshot.session.pageBlur = { ...snapshot.session.pageBlur, enabled: true, chosen: true };
+  // without blur the messages are the words as they were said, not their protected copy
+  if (job.unblurred || job.handOnly) Object.assign(snapshot, saidModel(snapshot));
   if (agent) snapshot.session.name = 'Offview-recording';
   if (job.pageOnly) snapshot.tabs = projectedTabs(snapshot.tabs);
   const dlog = h.diag || (() => {});
@@ -863,6 +1222,7 @@ export function startExportWindow(state, h, job, agent = null) {
   dlog('export.start', { kind: job.kind, format: job.format, speed: job.speed, rangeMs: Math.round(job.range.to - job.range.from), unblurred: !!job.unblurred, showPrivate: !!job.showPrivate, tabs: m.tabs.length, window: `${size.w}x${size.h}` });
   window.__abxLastExport = null;
   let result = null, win = null, nativeWindowId, nativeTabId, poll = 0, launchTimer = 0, firstTimer = 0, last = {};
+  let progressTimer = 0, stopping = false;
   let launchPhase = 'window-load-timeout', launching = true, focusRequested = false, inline = false, dialog, frame;
   let studioRetries = 0;
   let launchDeadline = t0 + LIMITS.launchMs;
@@ -888,11 +1248,14 @@ export function startExportWindow(state, h, job, agent = null) {
   const finish = (x, launchFailure = false) => {
     if (result) return;
     if (x.status === 'failed' && toBackground(x.reason)) return;
+    clearTimeout(progressTimer);
+    bar.finish.remove();
     if (x.status === 'cancelled' && (x.reason === 'window' || host.windowClosed)) {
-      const resume = last.checkpoint ? ' Export again with the same settings to resume.' : '';
-      x = { ...x, reason: 'window', message: 'Export window closed. No download was requested.' + resume };
+      const resume = last.checkpoint ? ' Retry to resume from the last available checkpoint.' : '';
+      x = { ...x, reason: 'window', frames: x.frames ?? last.frames, message: 'Export window closed. No download was requested.' + resume };
     }
     result = x;
+    host.ended = true;
     agent?.signal?.removeEventListener('abort', cancel);
     studioRun.abort('cancel');
     clearTimeout(launchTimer);
@@ -903,7 +1266,7 @@ export function startExportWindow(state, h, job, agent = null) {
     if (agent?.noRefocus && backgroundFallbackReasons.has(x.reason)) dlog('export.native_interrupted', { ...common, reason: x.reason });
     else if (x.status === 'cancelled') dlog('export.cancelled', { ...common, reason: x.reason });
     else if (x.status === 'failed') dlog('export.failed', { ...common, reason: x.reason, error: x.error || 'Error', message: x.message, diag: x.diag || (launchFailure ? { attempt: host.attempt, surface: inline ? 'studio-tab' : 'popup' } : null) });
-    else dlog('export.done', { ...common, mime: x.mime || '', diag: x.diag || null });
+    else dlog(x.unconfirmed ? 'export.rendered' : 'export.done', { ...common, mime: x.mime || '', diag: x.diag || null });
     if (state.exportHost === host) {
       state.exportHost = null;
       state.exporting = false;
@@ -916,19 +1279,20 @@ export function startExportWindow(state, h, job, agent = null) {
     frame?.remove();
     dialog = frame = null;
     bar.show.onclick = null;
-    if (!agent && (launchFailure || (inline && x.retry))) {
+    if (!agent && (launchFailure || (inline && x.retry) || (extension && job.kind === 'video' && (x.reason === 'window' || x.status === 'failed' && !x.retry)))) {
       const dismiss = () => {
         bar.root.remove();
         bar.cancel.onclick = bar.retry.onclick = null;
         launchRetries.delete(state);
       };
       launchRetries.set(state, dismiss);
-      bar.root.querySelector('.xbar-head b').textContent = job.kind === 'video' ? 'Video export failed' : 'SOP export failed';
+      bar.root.querySelector('.xbar-head b').textContent = x.reason === 'window' ? 'Video export interrupted' : job.kind === 'video' ? 'Video export failed' : 'SOP export failed';
       bar.root.querySelector('.xbar-where').remove();
       bar.bar.parentElement.remove();
-      bar.status.textContent = x.message;
+      bar.status.textContent = `${x.message}${x.frames ? ` (${x.frames} frames)` : ''}`;
       bar.show.remove();
       bar.cancel.textContent = 'Dismiss';
+      bar.cancel.disabled = false;
       bar.cancel.onclick = dismiss;
       bar.retry.hidden = false;
       bar.retry.style.removeProperty('display');
@@ -972,7 +1336,9 @@ export function startExportWindow(state, h, job, agent = null) {
   // the download arrives as usual. Nothing brings Studio or a window to the front. Needs Offline replay (the
   // background renderer never loads site assets) and WebCodecs; without them the export fails as before.
   function toBackground(reason) {
-    if (result || !personBackground || host.background || reason !== 'window-hidden') return false;
+    if (result || stopping || !personBackground || host.background || reason !== 'window-hidden') return false;
+    clearTimeout(progressTimer);
+    bar.finish.hidden = true;
     dlog('export.background_fallback', { kind: job.kind, reason, via: 'person', phase: launching ? 'startup' : 'render', attempt: host.attempt + 1, frames: last.frames || 0 });
     host.attempt += 1;
     try { host.abort?.('cancel'); } catch (e) { /* window closed */ }
@@ -997,23 +1363,48 @@ export function startExportWindow(state, h, job, agent = null) {
     !!globalThis.VideoEncoder && !!globalThis.VideoFrame;
   const blurOptions = structuredClone(h.blurOpts());
   const settings = structuredClone(h.exportSettings || state.settings);
+  const watchProgress = () => {
+    if (agent || job.kind !== 'video' || result || launching) return;
+    clearTimeout(progressTimer);
+    progressTimer = setTimeout(() => {
+      finish({ status: 'failed', reason: 'stalled', frames: last.frames,
+        message: 'The export stopped responding. No file was requested. Retry with the same settings to resume an available checkpoint.' });
+    }, Math.max(LIMITS.permissionMs, LIMITS.finishMs, LIMITS.watchdogMs) + 5000);
+  };
+  const personalLayer = !agent && editableBlur(snapshot.session);
   const studioPages = !agent && h.pane && job.kind === 'video' ? studioVideoSettings(settings, snapshot.session, state.privateView) : undefined;
+  if (personalLayer) Object.assign(blurOptions, studioPageOptions(blurOptions, settings, snapshot.session));
+  if (agent) Object.assign(blurOptions, { companies: true, amounts: agentAmounts(settings, snapshot.session) });
   if (studioPages) settings.privateSites = studioPages.privateSites;
   if (agent || job.presentation === 'plain') Object.assign(settings, { replayOffline: true, privateSuggested: true });
+  // without blur only the sites the person listed stay covered, not the suggested ones
+  if (!agent && (job.unblurred || job.handOnly) && !state.privateView) settings.privateSuggested = false;
   const host = {
-    id, attempt: 1, inline: false, background: false, noRefocus: !!agent?.noRefocus, recoversHidden: personBackground, nativeAvailable: compact, job: { ...structuredClone(job), studioPages }, model: snapshot, indexed: !!state.replay, limits: { ...LIMITS },
+    id, attempt: 1, inline: false, background: false, noRefocus: !!agent?.noRefocus, recoversHidden: personBackground, personVideo: !agent && extension && job.kind === 'video', nativeAvailable: compact, job: { ...structuredClone(job), studioPages, personalLayer }, model: snapshot, indexed: !!state.replay, limits: { ...LIMITS },
     knownNames: new Set(job.pageOnly ? blurOptions.knownNames : state.knownNames),
     selfTerms: new Set(job.pageOnly ? blurOptions.self : h.exportSnapshot?.selfTerms || state.selfTerms),
     recordingRevision: state.replay && state.db && state.sessionId === m.session?.id ? m.session.sourceRevision : undefined,
     recordingId: state.db && state.sessionId === m.session?.id ? state.sessionId : null,
-    settings, blurOpts: () => blurOptions, diag: dlog, abort: null,
+    settings, blurOpts: () => blurOptions, diag: dlog, abort: null, destination: h.destination,
     toast: (text, ic) => h.toast(text, ic),
-    save(blob, name) {
-      if (state.disposed || window.closed || state.exportHost !== host || result || agent?.signal?.aborted) return false;
-      download(blob, name);
+    save(blob, name, video) {
+      if (state.disposed || window.closed || state.exportHost !== host || result || agent?.signal?.aborted || host.published) return false;
+      host.published = true;
+      if (video && !agent && extension) {
+        offerVideoSave({ blob: structuredClone(blob), name, ...video, destination: h.destination, download,
+          verified() {
+            if (result && window.__abxLastExport?.diag === result.diag) Object.assign(window.__abxLastExport, { unconfirmed: false, delivery: 'file-verified' });
+          } });
+      } else download(blob, name);
       return true;
     },
     progress(p) {
+      watchProgress();
+      if (p.stopping) stopping = true;
+      if (p.finalizing || stopping) {
+        bar.finish.hidden = true;
+        if (stopping) bar.cancel.disabled = true;
+      }
       last = Object.assign(last, p);
       if (p.frac != null) bar.bar.style.width = (Math.min(1, p.frac) * 100).toFixed(1) + '%';
       if (p.text) bar.status.textContent = p.text;
@@ -1032,6 +1423,8 @@ export function startExportWindow(state, h, job, agent = null) {
     ready() {
       if (!host.startup(launchPhase, 'Starting export…')) return false;
       launching = false;
+      watchProgress();
+      if (!agent && job.kind === 'video') bar.finish.hidden = false;
       clearTimeout(launchTimer);
       clearTimeout(firstTimer);
       if (inline && !host.background) {
@@ -1052,6 +1445,9 @@ export function startExportWindow(state, h, job, agent = null) {
   };
   const cancel = () => { if (!launching && host.abort) host.abort('cancel'); else finish({ status: 'cancelled', reason: 'user' }); };
   bar.cancel.onclick = cancel;
+  bar.finish.onclick = () => {
+    if (!launching && !result && host.abort && !stopping) host.abort('finish');
+  };
   const focus = () => {
     try { win?.focus(); } catch (e) { /* window already closed */ }
     if (nativeWindowId != null) {
@@ -1211,51 +1607,177 @@ export function startExportWindow(state, h, job, agent = null) {
     else openStudio(1);
     return host;
   }
-  if (extension && !compact && job.presentation === 'plain') { openBackground(); return host; }
-  armLaunch();
-  const refused = () => failLaunch('window-open-failed', 'The export window could not be opened.');
-  if (extension) {
-    const open = async () => {
-      try {
-        const owner = await chrome.tabs.getCurrent().catch(() => null);
-        const ownerWindow = personBackground && owner?.active && !studioHidden()
-          ? await chrome.windows.get(owner.windowId).catch(() => null) : null;
-        if (result || inline || performance.now() >= launchDeadline) return;
-        if (personBackground && (!ownerWindow?.focused || ownerWindow.state === 'minimized' || studioHidden())) {
-          dlog('export.background_fallback', { kind: job.kind, reason: 'window-hidden', via: 'person', phase: 'startup', attempt: 1, frames: 0 });
-          openBackground();
-          return;
-        }
-        if (useStudioExport()) { openStudio(1); return; }
-        if (studioHidden() && (!(await ensureStudioVisible()) || result)) return;
-        if (owner?.id == null) { refused(); return; }
-        launchAttempt('chrome-windows-create');
-        launchPhase = 'window-load-timeout';
-        firstTimer = setTimeout(() => tryStudio(launchPhase), Math.max(0, firstDeadline - performance.now()));
-        url.searchParams.set('owner', owner.id);
-        const created = await chrome.windows.create({ url: url.href, type: 'popup', state: 'normal', focused: true, width: size.w, height: size.h, left: size.left, top: size.top });
-        if (result || inline) { if (created?.id != null) closeNative(created.id); return; }
-        if (created?.id == null) { refused(); return; }
-        nativeWindowId = created.id;
-        chrome.windows.onRemoved?.addListener(onWindowRemoved);
-        const tabs = created.tabs || await focusRun.wait(chrome.tabs.query({ windowId: created.id }));
-        if (result || inline) return;
-        const tab = tabs.find(t => t.url === url.href || t.pendingUrl === url.href);
-        if (tab?.id == null) { refused(); return; }
-        nativeTabId = tab.id;
-        dlog('export.launch_created', { kind: job.kind, attempt: host.attempt, focused: created.focused, state: created.state, active: tab.active });
-        if (!created.focused || created.state !== 'normal' || !tab.active || isOffscreen(created)) focus();
-      } catch (e) { if (!result && !inline) refused(); }
-    };
-    void open();
+  // A person's video renders in the worker's offscreen document (core/export-queue.js) when it can: Studio may then be
+  // hidden, minimized or closed, and no window opens or takes focus. Save as keeps its chosen file on the Studio path.
+  // The suites that cover the Studio renderers (still used for Save as and without WebCodecs) set __abxExportInStudio.
+  if (personBackground && !h.destination && window.__abxExportInStudio !== true) {
+    armLaunch();
+    bar.root.querySelector('.xbar-where').textContent = 'in the background';
+    bar.show.remove();
+    bar.status.textContent = 'Starting the export in the background…';
+    void handOffExport(state, host, job).then(jobId => {
+      if (result) {
+        if (jobId) chrome.runtime.sendMessage({ exportJob: 'cancel', id: jobId }).catch(() => {});
+        return;
+      }
+      if (!jobId) {
+        dlog('export.offscreen_unavailable', { kind: job.kind });
+        launchHere();
+        return;
+      }
+      result = { status: 'background', job: jobId };
+      clearTimeout(launchTimer);
+      clearTimeout(firstTimer);
+      studioRun.abort('cancel');
+      focusRun.abort('cancel');
+      if (state.exportHost === host) {
+        state.exportHost = null;
+        state.exporting = false;
+      }
+      bar.root.remove();
+      bar.cancel.onclick = bar.finish.onclick = null;
+      Object.assign(host, { model: null, job: null, knownNames: null, selfTerms: null, settings: null, blurOpts: null, save: null });
+      const ms = Math.round(performance.now() - t0);
+      window.__abxLastExport = { status: 'background', job: jobId, ms };
+      dlog('export.offscreen', { kind: job.kind, ms });
+      followBackgroundExport(h, job, jobId);
+    });
     return host;
   }
-  launchAttempt('window-open');
-  try { win = window.open(url.href, 'abx-export-' + id, `popup,width=${size.w},height=${size.h},left=${size.left},top=${size.top}`); } catch (e) { /* handled below */ }
-  if (!win) { refused(); return host; }
-  focus();
-  poll = setInterval(() => { if (win.closed) finish({ status: 'cancelled', reason: 'window' }); }, 250);
+  launchHere();
   return host;
+  function launchHere() {
+    if (extension && !compact && job.presentation === 'plain') { openBackground(); return; }
+    armLaunch();
+    const refused = () => failLaunch('window-open-failed', 'The export window could not be opened.');
+    if (extension) {
+      const open = async () => {
+        try {
+          const owner = await chrome.tabs.getCurrent().catch(() => null);
+          const ownerWindow = personBackground && owner?.active && !studioHidden()
+            ? await chrome.windows.get(owner.windowId).catch(() => null) : null;
+          if (result || inline || performance.now() >= launchDeadline) return;
+          if (personBackground && (!ownerWindow?.focused || ownerWindow.state === 'minimized' || studioHidden())) {
+            dlog('export.background_fallback', { kind: job.kind, reason: 'window-hidden', via: 'person', phase: 'startup', attempt: 1, frames: 0 });
+            openBackground();
+            return;
+          }
+          if (useStudioExport()) { openStudio(1); return; }
+          if (studioHidden() && (!(await ensureStudioVisible()) || result)) return;
+          if (owner?.id == null) { refused(); return; }
+          launchAttempt('chrome-windows-create');
+          launchPhase = 'window-load-timeout';
+          firstTimer = setTimeout(() => tryStudio(launchPhase), Math.max(0, firstDeadline - performance.now()));
+          url.searchParams.set('owner', owner.id);
+          const created = await chrome.windows.create({ url: url.href, type: 'popup', state: 'normal', focused: true, width: size.w, height: size.h, left: size.left, top: size.top });
+          if (result || inline) { if (created?.id != null) closeNative(created.id); return; }
+          if (created?.id == null) { refused(); return; }
+          nativeWindowId = created.id;
+          chrome.windows.onRemoved?.addListener(onWindowRemoved);
+          const tabs = created.tabs || await focusRun.wait(chrome.tabs.query({ windowId: created.id }));
+          if (result || inline) return;
+          const tab = tabs.find(t => t.url === url.href || t.pendingUrl === url.href);
+          if (tab?.id == null) { refused(); return; }
+          nativeTabId = tab.id;
+          dlog('export.launch_created', { kind: job.kind, attempt: host.attempt, focused: created.focused, state: created.state, active: tab.active });
+          if (!created.focused || created.state !== 'normal' || !tab.active || isOffscreen(created)) focus();
+        } catch (e) { if (!result && !inline) refused(); }
+      };
+      void open();
+      return;
+    }
+    launchAttempt('window-open');
+    try { win = window.open(url.href, 'abx-export-' + id, `popup,width=${size.w},height=${size.h},left=${size.left},top=${size.top}`); } catch (e) { /* handled below */ }
+    if (!win) { refused(); return; }
+    focus();
+    poll = setInterval(() => { if (win.closed) finish({ status: 'cancelled', reason: 'window' }); }, 250);
+  }
+}
+
+// Hands a person's video to the worker's background export queue: everything the renderer needs goes into the job
+// store (core/export-jobs.js), and the worker renders it in its offscreen document. Resolves with the job id, or
+// null when that is not possible here (the caller then renders in Studio as before).
+async function handOffExport(state, host, job) {
+  try {
+    const { putJobPackage, deleteJobPackage, newJobId } = await import('./core/export-jobs.js');
+    const id = newJobId();
+    // With Offview Cloud paired, the finished MP4 is kept for its upload review, as Studio's save card offers it.
+    const cloudReceipt = job.kind === 'video' && !job.separate && !!(await import('./core/cloud-upload.js')
+      .then(m => m.callCloud('status')).then(s => s?.origin, () => null).catch(() => null));
+    await putJobPackage(id, { cloudReceipt,
+      job: host.job, model: host.model, indexed: host.indexed, limits: host.limits, settings: host.settings, blurOptions: host.blurOpts(),
+      knownNames: [...host.knownNames], selfTerms: [...host.selfTerms], recordingRevision: host.recordingRevision, recordingId: host.recordingId,
+      createdAt: Date.now(),
+    });
+    const title = `${state.model?.session?.name || 'Recording'} · ${job.clean ? 'clean lanes' : job.format === '9x16' ? 'vertical' : job.format === '1x1' ? 'square' : 'video'}`;
+    const r = await chrome.runtime.sendMessage({ exportJob: 'start', id, sessionId: state.sessionId, title, ...(job.agentJob && { agentJob: true }) }).catch(() => null);
+    if (r?.ok) return id;
+    await deleteJobPackage(id).catch(() => {});
+  } catch (e) { /* not storable here: render in Studio */ }
+  return null;
+}
+
+// Studio's view of a background export: progress, Cancel, and the result. Closing Studio does not stop the export;
+// the toolbar panel and Library show the same job.
+function followBackgroundExport(h, job, id) {
+  const b = buildViewerBar(job);
+  b.root.querySelector('.xbar-where').textContent = 'in the background';
+  b.show.remove();
+  b.status.textContent = 'Rendering in the background. You can close Studio; the Offview panel and Library show progress.';
+  b.cancel.onclick = () => { b.cancel.disabled = true; chrome.runtime.sendMessage({ exportJob: 'cancel', id }).catch(() => {}); };
+  const KEY = 'abxExportJobs';
+  let ended = false;
+  const stop = () => { ended = true; clearInterval(timer); document.removeEventListener('visibilitychange', ask); chrome.storage.onChanged.removeListener(changed); removeEventListener('pagehide', stop); };
+  const show = j => {
+    if (!j || ended) return;
+    if (j.status === 'queued' || j.status === 'running' || j.status === 'delivering') {
+      if (j.status === 'delivering') b.cancel.disabled = true;
+      if (j.frac != null) b.bar.style.width = (Math.min(1, j.frac) * 100).toFixed(1) + '%';
+      if (j.text) b.status.textContent = `${j.text} · You can close Studio.`;
+      return;
+    }
+    stop();
+    window.__abxLastExport = { status: j.status, job: id, bytes: j.bytes, frames: j.frames, delivery: j.delivery, where: j.where, message: j.message };
+    if (j.status === 'done') {
+      b.root.remove();
+      // the saved file's place and one button to get there; with a copy kept for Offview Cloud, the same in that card
+      if (j.receipt) void import('./ui/export-jobs.js').then(m => m.offerReceiptUpload(j)).then(shown => shown || import('./ui/export-saved.js').then(m => m.savedCard(j, { clean: job.clean })));
+      else void import('./ui/export-saved.js').then(m => m.savedCard(j, { clean: job.clean }));
+      return;
+    }
+    if (j.status === 'cancelled') { b.root.remove(); h.toast('Export cancelled. Nothing was saved. Retry or discard it in the panel or Library.', 'x'); return; }
+    b.root.querySelector('.xbar-head b').textContent = 'Video export failed';
+    b.bar.parentElement.remove();
+    b.status.textContent = j.message || 'The export failed. Nothing was saved.';
+    b.cancel.disabled = false;
+    b.cancel.textContent = 'Discard';
+    b.cancel.title = 'Removes this export and its data. Retry is no longer possible.';
+    b.cancel.onclick = () => {
+      b.cancel.disabled = b.retry.disabled = true;
+      chrome.runtime.sendMessage({ exportJob: 'dismiss', id }).then(r => {
+        if (r?.ok) { b.root.remove(); return; }
+        b.cancel.disabled = b.retry.disabled = false;
+        b.status.textContent = r?.error || 'Offview could not discard this export. Try again.';
+      }, () => { b.cancel.disabled = b.retry.disabled = false; });
+    };
+    b.retry.hidden = false;
+    b.retry.style.removeProperty('display');
+    b.retry.onclick = () => {
+      b.root.remove();
+      chrome.runtime.sendMessage({ exportJob: 'retry', id }).then(r => { if (r?.ok) followBackgroundExport(h, job, id); else h.toast(r?.error || 'This export can no longer be retried.', 'triangle-alert'); }, () => {});
+    };
+  };
+  function changed(changes, area) {
+    if (area === 'local' && changes[KEY]) show(changes[KEY].newValue?.find(j => j.id === id));
+  }
+  chrome.storage.onChanged.addListener(changed);
+  addEventListener('pagehide', stop);
+  chrome.storage.local.get(KEY).then(got => show(got[KEY]?.find(j => j.id === id)), () => {});
+  // A page in the background can miss a change of the store: the worker is asked as well, so an export that has ended
+  // never goes on here.
+  function ask() { chrome.runtime.sendMessage({ exportJob: 'list' }).then(r => show(r?.jobs?.find(j => j.id === id)), () => {}); }
+  const timer = setInterval(ask, 5000);
+  document.addEventListener('visibilitychange', ask);
 }
 
 function isOffscreen(w) {
@@ -1293,9 +1815,10 @@ function buildViewerBar(job) {
   root.setAttribute('aria-label', 'Export progress');
   root.innerHTML = `<div class="xbar-head">${icon(job.kind === 'video' ? 'film' : 'file-down', 16)}<b>${job.kind === 'video' ? 'Exporting video' : 'Exporting SOP'}</b><span class="xbar-where">in its own window</span></div>
     <div class="progress"><i style="width:0%"></i></div>
-    <div class="xbar-foot"><span class="xbar-status num">Opening the export window…</span><span class="grow"></span><button class="btn btn-sm btn-ghost" data-show>Show window</button><button class="btn btn-sm" data-cancel>Cancel</button><button class="btn btn-sm btn-primary" data-retry hidden style="display:none">Retry</button></div>`;
+    <span class="xbar-status num">Opening the export window…</span>
+    <div class="xbar-foot"><span class="grow"></span><button class="btn btn-sm btn-ghost" data-show>Show window</button><button class="btn btn-sm" data-cancel>Cancel</button><button class="btn btn-sm btn-primary" data-finish hidden>Stop and save</button><button class="btn btn-sm btn-primary" data-retry hidden style="display:none">Retry</button></div>`;
   document.body.appendChild(root);
-  return { root, bar: root.querySelector('.progress > i'), status: root.querySelector('.xbar-status'), cancel: root.querySelector('[data-cancel]'), show: root.querySelector('[data-show]'), retry: root.querySelector('[data-retry]') };
+  return { root, bar: root.querySelector('.progress > i'), status: root.querySelector('.xbar-status'), cancel: root.querySelector('[data-cancel]'), show: root.querySelector('[data-show]'), retry: root.querySelector('[data-retry]'), finish: root.querySelector('[data-finish]') };
 }
 
 function videoEncoderLikely() { return !!(globalThis.VideoEncoder && globalThis.VideoFrame && globalThis.isSecureContext); }
@@ -1362,6 +1885,17 @@ export function makeRun() {
     sleep(ms) { return run.wait(new Promise(() => {}), ms); },
   };
   return run;
+}
+
+// The value of p, or TIMEOUT after ms. The wait has its own end, so the watchdog leaves it alone.
+async function patient(run, p, ms) {
+  for (const end = performance.now() + ms; ;) {
+    const left = end - performance.now();
+    if (left <= 0) return TIMEOUT;
+    const value = await run.wait(p, Math.min(left, 5000));
+    run.progress();
+    if (value !== TIMEOUT) return value;
+  }
 }
 
 const raf = () => new Promise((r) => requestAnimationFrame(() => r()));
@@ -1479,7 +2013,8 @@ async function acquireStream(run, streamP, ui) {
     ui.status.textContent = 'Waiting for permission to capture this window…';
     report(ui, { text: ui.status.textContent });
     await bringToFront(run);
-    s = await run.wait(streamP, Math.max(0, LIMITS.permissionMs - LIMITS.promptMs));
+    run.asking = true; // the person has permissionMs to answer: that is no stalled export
+    try { s = await run.wait(streamP, Math.max(0, LIMITS.permissionMs - LIMITS.promptMs)); } finally { run.asking = false; run.progress(); }
     if (s === TIMEOUT) throw new Stop('permission', 'Bring the Offview export window to the front to allow capture');
   }
   return s;
@@ -1497,22 +2032,39 @@ export async function runExport(state, h, job, streamP) {
   ui.progress = h.progress || null;
   ui.cancel.onclick = () => run.abort('cancel');
   ui.finish.onclick = () => run.abort('finish');
+  run.signal.addEventListener('abort', () => {
+    ui.finish.disabled = true;
+    if (job.kind === 'video' && run.stop.kind === 'finish') {
+      ui.cancel.disabled = true;
+      ui.status.textContent = 'Finishing verified frames…';
+      report(ui, { text: ui.status.textContent, stopping: true });
+    }
+  }, { once: true });
   const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); run.abort('cancel'); } };
   addEventListener('keydown', onKey, true);
   const watchdog = setInterval(() => {
-    if (run.waitingForVisibility) return;
-    if (performance.now() - run.progressAt > LIMITS.watchdogMs) run.abort('stalled', `no progress for ${Math.round(LIMITS.watchdogMs / 1000)} s`);
+    if (run.waitingForVisibility || run.asking) return;
+    if (performance.now() - run.progressAt > LIMITS.watchdogMs) run.abort('stalled', `No export progress for ${Math.round(LIMITS.watchdogMs / 1000)} s. Retry or export a shorter selection.`);
   }, 250);
   state.exporting = true;
   h.setPlaying(false);
   // Manual screen video still requires per-export consent.
   const fullModel = state.model;
-  if (!job.includeScreens) state.model = withoutScreens(fullModel);
+  if (job.clean) state.model = filmLanes(state, fullModel);
+  if (!job.includeScreens) state.model = withoutScreens(state.model);
   let result;
   const diag = { window: h.background ? 'background' : h.inline ? 'studio-tab' : 'popup', restrict: 'none', sync: 'marker', late: 0, notReady: 0, mismatched: 0 };
   // The composition is read from the DOM: painted by the browser (native), or serialised and decoded (background).
   const dom = h.native || h.background;
-  let snapper = null, decoder = null;
+  let snapper = null, decoder = null, parts = null;
+  const prepareBackground = async () => {
+    const { createSnapshotter, inlineFontFaces, xmlText, FONTS } = await run.wait(import('./core/dom-snapshot.js'));
+    const fontCss = await patient(run, inlineFontFaces(document), LIMITS.decoderMs);
+    if (fontCss === TIMEOUT) throw new Stop('unsupported', 'The export fonts could not be read.');
+    snapper = createSnapshotter({ host: document });
+    decoder = createPictureDecoder(run, { [FONTS]: xmlText(fontCss) });
+    promptTimers(window);
+  };
   window.__abxExportDiag = diag;
   try {
     if (!dom) {
@@ -1531,7 +2083,9 @@ export async function runExport(state, h, job, streamP) {
     if ((!job.unblurred || privateOn(state, job)) && !state.blurMod?.createBlur) {
       throw new Stop('privacy-module', 'Privacy protection could not start.');
     }
-    const issue = (!job.unblurred || job.voice) && exportPrivacyIssue(state.model.session, h.blurOpts());
+    // after overflow only an export with blur is refused, not one that hides what the person hid by hand, nor a voice
+    const covered = !(typedOverflow(state.model.session) && (job.unblurred || job.handOnly));
+    const issue = covered && (!job.unblurred || job.voice) && exportPrivacyIssue(state.model.session, h.blurOpts());
     if (issue) throw new Stop(issue.kind, issue.message);
     if (track && h.afterStream) { await run.wait(h.afterStream(run), 6500); run.progress(); }
     track?.addEventListener('ended', () => run.abort('ended', 'capture was stopped'));
@@ -1539,11 +2093,14 @@ export async function runExport(state, h, job, streamP) {
     if (!h.background) await run.sleep(50);
     // The viewer's own replayers sit idle behind the export; free them (they come back when it ends).
     if (state.stage && state.stage.releaseReplayers) state.stage.releaseReplayers();
-    ui.status.textContent = 'Preparing…';
-    report(ui, { text: 'Preparing…' });
-    const fmt = job.kind === 'sop' ? SOP_FMT : FORMATS[job.format];
+    ui.status.textContent = h.software ? 'Starting again with another video encoder…' : 'Preparing…';
+    report(ui, { text: ui.status.textContent });
+    const copy = h.software ? null : await realVideoCopy({ state, job, h, run, diag });
+    const fmt = copy ? { W: copy.width, H: copy.height, unit: 1 } : job.kind === 'sop' ? SOP_FMT : FORMATS[job.format];
     const plain = job.presentation === 'plain';
-    const height = plain ? fmt.H + MARK : fmt.H;
+    // The mark of a frame goes under the picture where nothing may cover it: Plain, and the Task view's title.
+    const under = plain || (job.layout === 'task' && !!h.native);
+    const height = under ? fmt.H + MARK : fmt.H;
     const vertical = job.kind === 'video' && job.format === '9x16';
     let comp;
     if (h.native) {
@@ -1567,11 +2124,7 @@ export async function runExport(state, h, job, streamP) {
       ui.comp.style.height = ui.inner.style.height = ui.box.style.height = fmt.H + 'px';
       ui.title.style.setProperty('--xp-title-size', `${Math.min(fmt.W, fmt.H) * 0.076}px`);
       comp = { box: ui.box, inner: ui.inner, rotated: false, k: 1 };
-      const { createSnapshotter, inlineFontFaces, xmlText, FONTS } = await run.wait(import('./core/dom-snapshot.js'));
-      const fontCss = await run.wait(inlineFontFaces(document), LIMITS.setupMs);
-      if (fontCss === TIMEOUT) throw new Stop('unsupported', 'The export fonts could not be read.');
-      snapper = createSnapshotter({ host: document });
-      decoder = createPictureDecoder(run, { [FONTS]: xmlText(fontCss) });
+      await prepareBackground();
     } else {
       comp = layoutComp(ui, fmt, vertical);
       relayout = () => { comp = layoutComp(ui, fmt, vertical); if (exportStage) exportStage.layoutDirty = true; };
@@ -1579,24 +2132,31 @@ export async function runExport(state, h, job, streamP) {
     }
     const mode = job.kind === 'video' && job.format === '16x9' ? job.layout || 'director' : 'director';
     const model = exportModel(state, job.showPrivate);
-    const stageModel = job.kind === 'video' ? selectVideoModel(model, job.tabIds) : model;
-    const scenePlan = job.kind === 'video' ? scenePlanOf(state.model, { ...job, layout: mode }) : null;
-    if (plain && (scenePlan.skippedMs || stageModel.tabs.some(t => !scenePlan.scenes.some(s => s.tabId === t.tabId)))) {
+    const selected = job.kind === 'video' ? selectVideoModel(model, job.tabIds) : model;
+    const stageModel = job.kind === 'video' && job.skip ? walkthroughScreens(selected) : selected;
+    const scenePlan = job.kind === 'video' ? job.clean ? cleanScenePlan(job.lanes, job.fps) : scenePlanOf(state.model, { ...job, layout: mode }) : null;
+    if (plain && !job.clean && (scenePlan.skippedMs || stageModel.tabs.some(t => !scenePlan.scenes.some(s => s.tabId === t.tabId)))) {
       throw new Stop('plain-unavailable', 'Plain cannot show every recorded tab. Review the recording in Guided.');
     }
-    if (h.background) promptTimers(window);
+    // without blur a password, a code, a key or a card number is still taken out of the words Offview draws
+    const bare = uncovered(h.blurOpts());
+    const taskFilm = !!job.clean && !!(job.unblurred || job.handOnly) && job.lanes.some(l => l.kind === 'task');
     exportStage = new h.Stage(comp.inner, stageModel, {
       layout: 'export', format: job.kind === 'sop' ? '16x9' : job.format, captions: job.kind === 'video' && job.captions,
       camera: job.kind === 'video' && job.camera, trail: job.kind === 'video' && job.trail, speed: job.kind === 'video' ? job.speed : 1,
-      mode, unit: fmt.unit, showStrip: false, reduced: false, plain,
+      mode, unit: fmt.unit, showStrip: false, reduced: false, plain, clean: !!job.clean,
       taskActions: hasTaskChat(stageModel.chat) ? taskActions(stageModel) : null,
       monitorTabs: stageModel.tabs.filter(automaticScreen),
       lastFrame: job.range?.to - scenePlan?.dt, endTime: job.range?.to,
-      settings: state.settings, story: !!scenePlan?.story, ...(job.kind === 'video' ? { chatTail: railTailFromPlan(scenePlan, job.skip ? null : stageModel) } : { chat: false }),
+      ...((job.withVideo || taskFilm) && { pictures: { sessionId: state.sessionId ?? state.model.session?.id, task: taskFilm, unnamed: !!job.agentFilm, shown: tabId => !videoHides(state, job, tabId) } }),
+      settings: state.settings, whole: () => stageModel, story: !!scenePlan?.story, ...(job.kind === 'video' && !job.clean ? { chatTail: railTailFromPlan(scenePlan, job.skip ? null : stageModel) } : { chat: false }),
       // stepped clock; only the replayers on screen are kept
-      step: true, keep: mode === 'grid' ? 10 : 2, cardAfterMs: 0,
-      textHtml: job.unblurred ? (t) => esc(t) : (t) => (state.blurMod && state.blurMod.blurHtml ? state.blurMod.blurHtml(t, h.blurOpts()) : esc(t)),
+      step: true, keep: mode === 'grid' ? 10 : 2, cardAfterMs: 0, drawn: !!h.native,
+      // the words drawn into an export pass here (a model's name: task-agents.js): no folder of the person, with or without blur
+      textHtml: job.unblurred ? (t) => redactHtml(hideHome(t), bare, 'abx-redact') : (t) => (state.blurMod && state.blurMod.blurHtml ? state.blurMod.blurHtml(hideHome(t), h.blurOpts()) : esc(hideHome(t))),
+      modelHtml: label => (job.unblurred ? redactHtml(hideHome(label), bare, 'abx-redact') : !state.blurMod?.blurHtml ? esc(hideHome(label)) : state.blurMod.blurHtml(hideHome(label), modelOpts(label, h.blurOpts()))),
       replayCanvas: !job.pageOnly && !!state.model.session?.settings?.recordCanvas,
+      originalFields: fieldsAsTyped(job, state.model.session),
       ...(h.background ? { createReplayer: steppedReplayer(h.createReplayer) }
         : h.createReplayer ? { createReplayer: h.createReplayer } : {}),
       onReplayer: (tab, r) => attachExportBlur(state, h, blurs, tab, r, job),
@@ -1629,7 +2189,7 @@ export async function runExport(state, h, job, streamP) {
     const ts = track?.getSettings() || {};
     // The background renderer reads its mark back from every picture it draws, so its canvas stays in memory.
     const g = canvas.getContext('2d', { alpha: false, ...(h.background && { willReadFrequently: true }) });
-    if (plain) {
+    if (under) {
       output = document.createElement('canvas');
       output.width = fmt.W;
       output.height = fmt.H;
@@ -1646,7 +2206,7 @@ export async function runExport(state, h, job, streamP) {
     const mg = !dom && marker.getContext('2d', { alpha: false });
     if (dom) {
       marker.style.cssText = `width:${MARK}px;height:${MARK}px;display:grid;grid-template:repeat(4,1fr)/repeat(4,1fr)`;
-      if (plain) marker.style.top = fmt.H + 'px';
+      if (under) marker.style.top = fmt.H + 'px';
       for (let i = 0; i < 16; i++) marker.append(document.createElement('i'));
     }
     // A serialised picture carries its mark in the image markup instead (see drawSerialised).
@@ -1654,7 +2214,7 @@ export async function runExport(state, h, job, streamP) {
     Object.assign(diag, { source: video.kind, capture: null, track: ts.width ? `${ts.width}x${ts.height}` : null, viewport: `${innerWidth}x${innerHeight}`, dpr: devicePixelRatio, scale: dom ? 1 : Math.round(comp.k * devicePixelRatio * 1000) / 1000 });
     const stageBg = getComputedStyle(ui.box).backgroundColor;
     const draw = async () => {
-      if (h.background) return drawSerialised(c, { snapper, decoder }, g, stageBg);
+      if (h.background) return drawSerialised(c, { snapper, decoder, parts: make => parts ||= make() }, g, stageBg);
       if (h.native) {
         if (ui.comp.parentNode !== canvas || !ui.comp.isConnected) throw new Stop('restriction-rejected', 'The export composition is no longer attached.');
         try { g.drawElementImage(ui.comp, 0, 0, fmt.W, height); }
@@ -1687,8 +2247,26 @@ export async function runExport(state, h, job, streamP) {
     const c = {
       run, state, h, job, ui, exportStage, blurs, canvas: output || canvas, video, fmt, T0: job.range.from, T1: job.range.to, diag, pageWatch: new WeakMap(),
       visibilityEpoch: h.visibility?.verifiedEpoch,
-      scenePlan, tabById: new Map(state.model.tabs.map((t) => [t.tabId, t])),
+      scenePlan, copy, tabById: new Map(state.model.tabs.map((t) => [t.tabId, t])),
       mark: 0, draw,
+      async continueHidden() {
+        await prepareBackground();
+        h.background = true;
+        h.native = false;
+        marker.remove();
+        ui.box.moveBefore(ui.comp, canvas);
+        canvas.remove();
+        ui.box.style.width = ui.comp.style.width;
+        ui.box.style.height = ui.comp.style.height;
+        exportStage.o.createReplayer = steppedReplayer(h.createReplayer);
+        for (const tile of exportStage.tiles.values()) if (tile.r) instantScroll(tile.r);
+        c.paintWatch?.close();
+        c.verifiedFrame = null;
+        video.next = () => nextTask().then(() => true);
+        diag.backgroundFrom = c.frame;
+        ui.status.textContent = `Continuing in the background at frame ${c.frame}…`;
+        report(ui, { text: ui.status.textContent });
+      },
       preview: () => { try { pg.drawImage(c.canvas, 0, 0, pv.width, pv.height); } catch (e) { /* */ } },
       setMark(bits) {
         if (h.testFault === 'source-marker') return;
@@ -1703,7 +2281,7 @@ export async function runExport(state, h, job, streamP) {
         }
       },
       readMark() {
-        const d = g.getImageData(0, plain ? fmt.H : 0, MARK, MARK).data;
+        const d = g.getImageData(0, under ? fmt.H : 0, MARK, MARK).data;
         let bits = 0;
         for (let i = 0; i < 16; i++) {
           const x = (i % 4) * MARK_CELL + MARK_CELL / 2;
@@ -1713,9 +2291,10 @@ export async function runExport(state, h, job, streamP) {
         }
         return bits;
       },
-      coverMark: () => {
+      coverMark: (checked) => {
         if (output) return output.getContext('2d', { alpha: false }).drawImage(canvas, 0, 0);
-        g.fillStyle = ui.title.hidden && exportStage.layer.classList.contains('show-task') ? '#161616' : stageBg;
+        if (checked) return;
+        g.fillStyle = ui.title.hidden && exportStage.layer.classList.contains('show-task') ? '#161616' : exportStage.view ? getComputedStyle(exportStage.view.el).backgroundColor : stageBg;
         g.fillRect(0, 0, MARK, MARK);
       },
     };
@@ -1740,12 +2319,21 @@ export async function runExport(state, h, job, streamP) {
     if (canvas) { canvas.width = 0; canvas.height = 0; }
     if (output) { output.width = 0; output.height = 0; }
     if (pv) { pv.width = 0; pv.height = 0; }
+    parts?.close();
     snapper?.close();
     decoder?.close();
     ui.root.remove();
     state.exporting = false;
     state.exportT = null;
     state.model = fullModel;
+  }
+  // The computer's encoder failed in the middle: the same video once more from the start, with the browser's own.
+  if (result?.status === 'failed' && diag.encoderFailed && dom && !h.software && !run.stop) {
+    console.warn('export: another encoder', diag.encoderFailed);
+    h.software = true;
+    const again = await runExport(state, h, job, streamP);
+    if (again.diag) again.diag.encoderBefore = diag.encoderFailed;
+    return again;
   }
   if (job.blankMs && result?.status === 'done') result.blankMs = job.blankMs;
   if (job.failedMs && result?.status === 'done') Object.assign(result, { failedMs: job.failedMs, failedIncluded: !!job.includeFailed });
@@ -1765,6 +2353,9 @@ function toastFor(h, job, x) {
   const failed = job.failedMs ? job.includeFailed ? ` · includes ${fmtTime(job.failedMs)} of pages that failed to load` : ` · pages that failed to load left out (${fmtTime(job.failedMs)})` : '';
   if (x.status === 'cancelled') h.toast(x.message || 'Export cancelled. Nothing was saved.', x.reason === 'user' ? 'x' : 'triangle-alert');
   else if (x.status === 'failed') h.toast(x.delivery ? `Export stopped: ${x.message}. Partial download requested${sop}${size}` : `Export failed: ${x.message}`, 'triangle-alert');
+  else if (x.unconfirmed) {
+    if (x.delivery !== 'file-pending') h.toast(`${x.partial ? 'Partial video' : 'Video'} download requested${size} · Check Downloads.`, 'file-down');
+  }
   else if (x.partial) h.toast(`Partial download requested${sop}${size}`, 'check');
   else if (x.diag?.held?.length) {
     const ms = x.diag.held.reduce((sum, h) => sum + h.outToMs - h.outFromMs, 0);
@@ -1793,11 +2384,15 @@ function attachExportBlur(state, h, blurs, tab, r, job) {
       const nodes = () => (state.model.session.blurNodes || []).filter((b) => b.tabId === tab.tabId).map((b) => r.getMirror().getNode(b.nodeId)).filter(Boolean);
       const orig = state.model.tabs.find((t) => t.tabId === tab.tabId) || tab;
       const b = state.blurMod.createBlur(doc, {
-        opts: job.studioPages ? studioPageOptions(h.blurOpts(), state.settings) : h.blurOpts(),
+        opts: job.studioPages && !job.personalLayer ? studioPageOptions(h.blurOpts(), state.settings, state.model.session) : h.blurOpts(),
+        mediaId: el => mediaKey(orig, state.exportT ?? orig.start, r.getMirror().getId(el)),
         knownNames: state.knownNames, selfTerms: state.selfTerms, blurNodes: nodes, guard: on, sliceMs: 12,
         fullCss: state.blurMod.FULL_BARS_CSS, full: privateOn(state, job) && isPrivateUrl(state, urlAt(orig, state.exportT != null ? state.exportT : orig.start), job.studioPages),
       });
       b.setEnabled(on);
+      r.on('event-cast', e => {
+        if (e.type === 3 && e.data?.source === 5) b.field(r.getMirror().getNode(e.data.id));
+      });
       if (on && !hardenForExport(doc)) { b.detach(); return; }
       blurs.set(tab.tabId, b);
     } catch (e) { console.warn('export blur failed', e); }
@@ -1827,19 +2422,23 @@ function hardenForExport(doc) {
 function steppedReplayer(create) {
   return (tab, root, opts) => {
     const r = create(tab, root, opts);
-    try {
-      const win = r.iframe?.contentWindow;
-      if (win && !win.__abxInstant) {
-        const instant = (fn) => function scrollTo(a, b) {
-          return a && typeof a === 'object' ? fn.call(this, { ...a, behavior: 'instant' }) : fn.call(this, a, b);
-        };
-        win.__abxInstant = true;
-        win.scrollTo = win.scroll = instant(win.scrollTo);
-        win.Element.prototype.scrollTo = win.Element.prototype.scroll = instant(win.Element.prototype.scrollTo);
-      }
-    } catch (e) { /* a screen lane has no replay window */ }
+    instantScroll(r);
     return r;
   };
+}
+
+function instantScroll(r) {
+  try {
+    const win = r.iframe?.contentWindow;
+    if (win && !win.__abxInstant) {
+      const instant = (fn) => function scrollTo(a, b) {
+        return a && typeof a === 'object' ? fn.call(this, { ...a, behavior: 'instant' }) : fn.call(this, a, b);
+      };
+      win.__abxInstant = true;
+      win.scrollTo = win.scroll = instant(win.scrollTo);
+      win.Element.prototype.scrollTo = win.Element.prototype.scroll = instant(win.Element.prototype.scrollTo);
+    }
+  } catch {}
 }
 
 const serialisedPrivacy = (b, full) => ({
@@ -1849,14 +2448,14 @@ const serialisedPrivacy = (b, full) => ({
 const chromePrivacy = { masked: el => el.classList.contains('abx-redact') };
 
 // What a serialised page depends on besides its scroll position: the nodes (any mutation), every replayed event
-// that is not a pointer move or a page scroll (style rules, shadow trees, inputs, nested scrollers), the scanner's
-// marks, and the frame size. While this is unchanged the page's markup is reused.
+// that is not a pointer move, a page scroll or the recorder's clock tick (style rules, shadow trees, inputs, nested
+// scrollers), the scanner's marks, and the frame size. While this is unchanged the page's markup is reused.
 function pageKey(c, tile, b, T) {
   const frame = tile.r.iframe, doc = frame.contentDocument;
   if (doc.fonts?.status === 'loading') return null;
   let w = c.pageWatch.get(doc);
   if (!w) {
-    w = { revision: 0, at: 0, quiet: 0, root: null };
+    w = { id: c.pagesWatched = (c.pagesWatched || 0) + 1, revision: 0, at: 0, quiet: 0, styles: 0, root: null };
     // Each replay step lifts and sets the replayer's pause class on the root element; that alone changes nothing.
     const paused = /(?:^|\s)rrweb-paused(?=\s|$)/g;
     const classes = value => (value || '').replace(paused, ' ').trim().replace(/\s+/g, ' ');
@@ -1877,10 +2476,11 @@ function pageKey(c, tile, b, T) {
   w.consume(w.observer.takeRecords());
   const events = tile.tab.events;
   const end = upperBound(events, T, 'timestamp');
-  if (end < w.at) { w.at = 0; w.quiet = 0; w.revision++; }
+  if (end < w.at) { w.at = 0; w.quiet = 0; w.revision++; w.styles++; }
   for (; w.at < end; w.at++) {
     const e = events[w.at], d = e.data;
-    if (e.type === 3 && d && (d.source === 1 || d.source === 2 || d.source === 6 || (d.source === 3 && d.id === w.root))) w.quiet++;
+    if (e.type === 5 ? d?.tag === 'abx-tick' : e.type === 3 && d && (d.source === 1 || d.source === 2 || d.source === 6 || (d.source === 3 && d.id === w.root))) w.quiet++;
+    else if (e.type !== 3 || d?.source) w.styles++; // it can alter a style without altering a node
   }
   let before = end;
   while (before > 0 && events[before - 1].timestamp === T) before--;
@@ -1888,9 +2488,97 @@ function pageKey(c, tile, b, T) {
   return parts.join(':');
 }
 
-async function drawSerialised(c, { snapper, decoder }, g, background) {
+// For a clean lane drawn in the background: everything its picture depends on. The page by the same key that lets its
+// markup be reused, where the page is scrolled to, and every element around it. While this is unchanged the picture on
+// the canvas is this frame, and nothing has to be read again. Null when that cannot be told.
+function stillKey(c, T) {
+  const { ui, exportStage } = c;
+  if (!c.h.background || !c.job.clean || exportStage.pictures) return null;
+  if (!c.around) {
+    const around = c.around = { revision: 0 };
+    around.consume = (records) => {
+      if (records.some(m => m.type !== 'attributes' || m.oldValue !== m.target.getAttributeNS(m.attributeNamespace, m.attributeName))) around.revision++;
+    };
+    around.observer = new MutationObserver(around.consume);
+    around.observer.observe(ui.comp, { childList: true, characterData: true, attributes: true, attributeOldValue: true, subtree: true });
+    ui.comp.addEventListener('load', () => { around.revision++; }, true);
+  }
+  c.around.consume(c.around.observer.takeRecords());
+  if (ui.comp.getAnimations({ subtree: true }).some(a => a.pending || a.effect?.getComputedTiming().progress !== 1)) return null;
+  const { task } = exportStage; // the drawn chat
+  const parts = [c.around.revision, task && !task.el.hidden ? task.feed.scrollTop : ''];
+  for (const tile of exportStage.tiles.values()) {
+    if (!tile.visible) continue;
+    const doc = !tile.r?.isScreen && tile.tier !== 'card' && tile.r?.iframe?.contentDocument;
+    if (!doc?.body) return null;
+    const { scan, full } = tilePrivacy(c, tile, T);
+    const key = pageKey(c, tile, scan || full ? c.blurs.get(tile.tab.tabId) : null, T);
+    if (key == null) return null;
+    parts.push(c.pageWatch.get(doc).id, key, doc.defaultView.scrollX, doc.defaultView.scrollY);
+  }
+  return parts.join('|');
+}
+
+// Only an export asked to carry tab video has these (job.withVideo, or the Task films of a clean export): the picture
+// stageReady confirmed for T. null: none is to be shown. false: it cannot be had, and the rebuilt page is shown instead.
+function tabPicture(c, el, T) {
+  const tile = [...c.exportStage.tiles.values()].find(t => t.visible && t.picture?.canvas === el), p = tile?.picture;
+  if (!p) return null;
+  // the rebuilt page shows, or, where the person excluded the page, nothing of the tab at all
+  if (!c.exportStage.filmed(tile.tab, T) && getComputedStyle(el).visibility === 'hidden') return null;
+  // the picture may have come after its place was made visible: what it is of decides
+  if (el.style.visibility === 'hidden' || c.exportStage.excluded(urlAt(tile.tab, p.drawnT))) return null;
+  // a very large picture is stored a little coarser, and does not end the film
+  if (p.settled() && p.drawnFor === T) for (const quality of [.94, .8, .6]) {
+    const src = el.toDataURL('image/jpeg', quality);
+    if (src.length <= FRAME_CHARS) { c.filmShown = true; return src; }
+  }
+  if (!c.exportStage.filmed(tile.tab, T)) return null;
+  c.diag.withoutFilm = (c.diag.withoutFilm || 0) + 1;
+  return false;
+}
+
+function gridWindowFrame(c, el, T) {
+  for (const tile of c.exportStage.tiles.values()) {
+    const { r, tab } = tile;
+    if (!tile.visible || tile.role !== 'grid' || !r?.isScreen || r.canvas !== el ||
+        tab.screen?.surface !== 'window' || !c.job.tabIds.includes(tab.tabId) ||
+        frozenAt(tab, T) || !hasScreenFrame(tab, T)) continue;
+    if (!r.settled() || r.drawnFor !== T || r.drawnT == null || r.lane.laneId !== tab.tabId ||
+        [T, r.drawnT].some(at => activeBoxes(c.state.model.session.screenBlur, tab.tabId, at).some(box => !r.paintedBoxes?.has(box.id)))) {
+      throw new Stop('window-frame', 'The reviewed window frame and its masks could not be verified.');
+    }
+    const rect = el.getBoundingClientRect();
+    const copy = c.gridCopy ||= document.createElement('canvas');
+    copy.width = Math.min(el.width, c.fmt.W, Math.ceil(rect.width));
+    copy.height = Math.min(el.height, c.fmt.H, Math.ceil(rect.height));
+    copy.getContext('2d', { alpha: false }).drawImage(el, 0, 0, copy.width, copy.height);
+    const src = copy.toDataURL('image/jpeg', .94);
+    if (!src.startsWith('data:image/')) throw new Stop('window-frame', 'The reviewed window frame could not be prepared.');
+    return src;
+  }
+}
+
+const NOT_DRAWN = 'This page could not be drawn at this moment.';
+function drawNote(g, fmt, text) {
+  g.fillStyle = '#1F1D1A';
+  g.fillRect(0, 0, fmt.W, fmt.H);
+  g.fillStyle = '#EFE9DE';
+  g.font = `500 ${Math.round(fmt.H * 0.026)}px system-ui, sans-serif`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(text, fmt.W / 2, fmt.H / 2, fmt.W * 0.9);
+}
+
+// The picture on the canvas lacks its page's pictures and it is time to try them again, even if nothing on the page changed.
+const picturesDue = (c, T) => !!c.pictureless && !(T < c.noPictures?.until);
+
+async function drawSerialised(c, { snapper, decoder, parts }, g, background) {
   const { run, fmt, ui, exportStage, state, diag } = c;
   const T = state.exportT;
+  // The long exports, the Task view and one video per tab, keep what they read of a page's styles and leave out the
+  // rows of a long table that are far outside the picture.
+  const stylesOf = doc => (exportStage.view || c.job.clean ? c.pageWatch.get(doc)?.styles : undefined);
   const frame = (el) => {
     for (const t of exportStage.tiles.values()) {
       if (!t.r || t.r.isScreen || t.r.iframe !== el) continue;
@@ -1898,51 +2586,99 @@ async function drawSerialised(c, { snapper, decoder }, g, background) {
       if (!doc?.body) return null;
       // A transition started by a replayed change never advances without frames: show where it ends.
       try { for (const a of doc.getAnimations()) if (a.transitionProperty) a.finish(); } catch (e) { /* */ }
+      // A small tab of the Task view stands where it was last moved to: what was recorded since is not in it yet.
+      const at = exportStage.view && !t.hot && t.refreshedAt < T ? t.refreshedAt : T;
       const { scan, full } = tilePrivacy(c, t, T);
       const b = c.blurs.get(t.tab.tabId);
-      if (!scan && !full) return { privacy: null, key: pageKey(c, t, null, T) };
+      const originalFields = fieldsAsTyped(c.job, state.model.session);
+      if (!scan && !full) {
+        const key = pageKey(c, t, null, at);
+        return { privacy: originalFields ? { originalFields } : null, key, styles: stylesOf(doc) };
+      }
       if (!b || b.doc !== doc) return null;
-      return { privacy: serialisedPrivacy(b, full), key: pageKey(c, t, b, T) };
+      const key = pageKey(c, t, b, at);
+      return { privacy: { ...serialisedPrivacy(b, full), originalFields }, key, styles: stylesOf(doc) };
     }
     return null;
   };
-  const t0 = performance.now();
-  let shot;
-  const canvas = exportStage.o.replayCanvas ? recordedCanvasPng : undefined;
+  const canvas = el => exportStage.o.replayCanvas && recordedCanvasPng(el) || unbuiltCanvas(el);
+  if (exportStage.view) {
+    const s = diag.snapshot ||= { frames: 0, same: 0, reused: 0, decoders: 0, serialiseMs: 0, decodeMs: 0, bytes: 0, maxBytes: 0, elements: 0, masked: 0 };
+    s.frames++;
+    c.partFrame = frame;
+    const picture = parts(() => new TaskPicture({ snapper, frame: el => c.partFrame(el), privacy: chromePrivacy, stats: s, canvas, film: (el, at) => tabPicture(c, el, at), decode: (...a) => decoder.decode(...a) }));
+    try {
+      const drawn = await picture.draw(g, { comp: ui.comp, view: exportStage.view, width: fmt.W, height: fmt.H, T, background, fresh: !c.drawnPieces });
+      s.decoders = decoder.opened;
+      diag.capture = fmt.W + 'x' + fmt.H;
+      c.pendingPieces = [];
+      return drawn;
+    } catch (e) {
+      if (e instanceof Stop) throw e;
+      throw new Stop(e.reason === 'mark' ? 'source-marker' : 'source-snapshot', e.message || 'A page could not be drawn for background rendering.');
+    }
+  }
+  const grid = c.h.personVideo && c.job.includeScreens && c.job.layout === 'grid', films = new Map();
+  const filmOf = el => { if (!films.has(el)) films.set(el, tabPicture(c, el, T)); return films.get(el); };
+  const windowFrame = grid ? el => gridWindowFrame(c, el, T) : c.job.withVideo ? filmOf : undefined;
+  // a real picture that cannot be had must not lie over the rebuilt page as an empty box
+  const bare = !grid && c.job.withVideo ? el => el.classList.contains('tab-picture') && filmOf(el) === false : undefined;
   const height = g.canvas.height;
-  try { shot = snapper.render(ui.comp, { width: fmt.W, height, privacy: chromePrivacy, frame, canvas }); }
-  catch (e) { throw new Stop('source-snapshot', 'A page could not be serialised for background rendering.'); }
-  const t1 = performance.now();
   const s = diag.snapshot ||= { frames: 0, same: 0, reused: 0, decoders: 0, serialiseMs: 0, decodeMs: 0, bytes: 0, maxBytes: 0, elements: 0, masked: 0, late: 0, joined: 0, holes: 0 };
-  s.frames++; s.reused += shot.stats.reused; s.serialiseMs += t1 - t0;
-  s.bytes += shot.stats.bytes; s.maxBytes = Math.max(s.maxBytes, shot.stats.bytes); s.elements += shot.stats.elements;
-  s.masked += shot.stats.masked; s.late += shot.stats.late; s.joined += shot.stats.joined; s.holes += shot.stats.holes;
-  // The markup is the whole picture: it loads nothing and decodes the same way every time. When it equals the
-  // markup of the verified picture still on the canvas, that picture is this frame.
-  const pieces = shot.pieces, drawn = c.drawnPieces;
-  if (drawn && drawn.length === pieces.length && pieces.every((p, i) => p === drawn[i])) { s.same++; return 'same'; }
-  const last = pieces.at(-1);
-  if (typeof last !== 'string' || !last.endsWith('</svg>')) throw new Stop('source-snapshot', 'A page could not be serialised for background rendering.');
   // This frame's mark, drawn over the corner of the picture: reading it back from the canvas shows that the pixels
   // there are the decoded markup of this frame.
   let cells = `<rect width="${MARK}" height="${MARK}" fill="#000"/>`;
   for (let i = 0; i < 16; i++) {
     if (c.stamp & (1 << i)) cells += `<rect x="${(i % 4) * MARK_CELL}" y="${(i >> 2) * MARK_CELL}" width="${MARK_CELL}" height="${MARK_CELL}" fill="#fff"/>`;
   }
-  let bitmap;
   if (height > fmt.H) cells = `<g transform="translate(0 ${fmt.H})">${cells}</g>`;
-  try { bitmap = await decoder.decode([...pieces.slice(0, -1), last.slice(0, -6) + cells + '</svg>'], shot.units, fmt.W, height); }
-  catch (e) {
-    if (e instanceof Stop) throw e;
-    throw new Stop('source-snapshot', 'A serialised page could not be decoded for background rendering.');
+  const attempt = async (pictures) => {
+    const t0 = performance.now();
+    let shot;
+    try { shot = snapper.render(ui.comp, { width: fmt.W, height, privacy: chromePrivacy, frame, canvas, windowFrame, skip: bare, cull: !!c.job.clean, pictures }); }
+    catch (e) {
+      if (e instanceof Stop) throw e;
+      throw new Stop('source-snapshot', 'A page could not be serialised for background rendering.');
+    }
+    s.frames++; s.reused += shot.stats.reused; s.serialiseMs += performance.now() - t0;
+    s.bytes += shot.stats.bytes; s.maxBytes = Math.max(s.maxBytes, shot.stats.bytes); s.elements += shot.stats.elements;
+    s.masked += shot.stats.masked; s.late += shot.stats.late; s.joined += shot.stats.joined; s.holes += shot.stats.holes;
+    // The markup is the whole picture: it loads nothing and decodes the same way every time. When it equals the
+    // markup of the verified picture still on the canvas, that picture is this frame.
+    const pieces = shot.pieces, drawn = c.drawnPieces;
+    if (drawn && drawn.length === pieces.length && pieces.every((p, i) => p === drawn[i])) { s.same++; return { same: true }; }
+    const last = pieces.at(-1);
+    if (typeof last !== 'string' || !last.endsWith('</svg>')) throw new Stop('source-snapshot', 'A page could not be serialised for background rendering.');
+    const t1 = performance.now();
+    try { return { pieces, bitmap: await decoder.decode([...pieces.slice(0, -1), last.slice(0, -6) + cells + '</svg>'], shot.units, fmt.W, height, { once: pictures && !windowFrame }) }; }
+    catch (e) {
+      if (e instanceof Stop) throw e;
+      return null;
+    } finally { s.decodeMs += performance.now() - t1; }
+  };
+  // A page that cannot be decoded with its pictures is drawn without them. They are tried again later, less and less
+  // often while that keeps failing, since a failure can take seconds.
+  const lane = exportStage.pinned, at = c.laneTime ?? T, skip = c.noPictures?.lane === lane && at < c.noPictures.until;
+  let drawn = skip ? null : await attempt(true), pictures = !!drawn;
+  if (drawn) c.noPictures = null;
+  else if (!windowFrame) {
+    if (!skip) {
+      const wait = c.noPictures?.lane === lane ? Math.min(60_000, c.noPictures.wait * 2) : 1000;
+      c.noPictures = { lane, wait, until: at + wait };
+      diag.withoutPictures = (diag.withoutPictures || 0) + 1;
+    }
+    drawn = await attempt(false);
   }
+  if (!drawn) throw new Stop('source-snapshot', 'A serialised page could not be decoded for background rendering.');
+  c.pictureless = !pictures;
+  if (drawn.same) return 'same';
+  const { pieces, bitmap } = drawn;
   c.drawnPieces = null; // the canvas no longer holds a verified picture until this one's mark is read back
   g.fillStyle = background;
   g.fillRect(0, 0, fmt.W, height);
   g.drawImage(bitmap, 0, 0, fmt.W, height);
   bitmap.close();
   c.pendingPieces = pieces;
-  s.decodeMs += performance.now() - t1;
   s.decoders = decoder.opened;
   diag.capture = `${fmt.W}x${fmt.H}`;
   return true;
@@ -1952,6 +2688,8 @@ async function drawSerialised(c, { snapper, decoder }, g, background) {
 // keeps each decoded SVG image, several megabytes with its fonts and layout, until a full garbage collection that
 // a page cannot ask for. Replacing the frame every few dozen pictures ends its process and returns that memory.
 const DECODER = { pictures: 16, chars: 64e6 };
+// A long film needs hundreds of them, and on a busy computer one now and then is late: another takes over, and the
+// pictures already made stay.
 function createPictureDecoder(run, fixed) {
   let frame = null, port = null, ready = null, pictures = 0, chars = 0, sent = new Set(), serial = 0, pending = null;
   const close = () => {
@@ -1984,30 +2722,35 @@ function createPictureDecoder(run, fixed) {
   });
   const decoder = {
     opened: 0,
-    async decode(pieces, units, width, height) {
-      if (frame && (pictures >= DECODER.pictures || chars >= DECODER.chars)) close();
-      if (!frame) { ready = open(); decoder.opened++; }
-      if (await run.wait(ready, LIMITS.setupMs) === TIMEOUT) {
+    // once: a late picture is given up at once, since the caller has another way to draw it
+    async decode(pieces, units, width, height, { once = false } = {}) {
+      for (let late = 0; ;) {
+        if (frame && (pictures >= DECODER.pictures || chars >= DECODER.chars)) close();
+        if (!frame) { ready = open(); decoder.opened++; }
+        if (await patient(run, ready, LIMITS.decoderMs) === TIMEOUT) {
+          close();
+          if (++late >= LIMITS.decoderTries) throw new Stop('unsupported', 'The picture decoder could not start.');
+          continue;
+        }
+        const store = [], keys = new Set();
+        let size = 0;
+        for (const p of pieces) {
+          if (typeof p === 'string') { size += p.length; continue; }
+          const value = fixed[p] ?? (p % 2 ? units.get((p - 1) / 2).css : units.get(p / 2).body);
+          size += value.length;
+          keys.add(p);
+          if (!sent.has(p)) store.push([p, value]);
+        }
+        sent = keys; // the decoder forgets what a picture did not use
+        pictures++; chars += size;
+        const id = ++serial;
+        const reply = new Promise((resolve) => { pending = resolve; });
+        port.postMessage({ id, width, height, parts: pieces, store });
+        const answer = await patient(run, reply, once ? LIMITS.scanMs : LIMITS.decoderMs);
+        if (answer !== TIMEOUT && answer.bitmap) return answer.bitmap;
         close();
-        throw new Stop('unsupported', 'The picture decoder could not start.');
+        if (answer !== TIMEOUT || once || ++late >= LIMITS.decoderTries) throw new Error('decode');
       }
-      const store = [], keys = new Set();
-      let size = 0;
-      for (const p of pieces) {
-        if (typeof p === 'string') { size += p.length; continue; }
-        const value = fixed[p] ?? (p % 2 ? units.get((p - 1) / 2).css : units.get(p / 2).body);
-        size += value.length;
-        keys.add(p);
-        if (!sent.has(p)) store.push([p, value]);
-      }
-      sent = keys; // the decoder forgets what a picture did not use
-      pictures++; chars += size;
-      const id = ++serial;
-      const reply = new Promise((resolve) => { pending = resolve; });
-      port.postMessage({ id, width, height, parts: pieces, store });
-      const answer = await run.wait(reply, LIMITS.scanMs);
-      if (answer === TIMEOUT || !answer.bitmap) { close(); throw new Error('decode'); }
-      return answer.bitmap;
     },
     close,
   };
@@ -2022,23 +2765,40 @@ function tilePrivacy(c, t, T) {
   return { scan: !c.job.unblurred, full };
 }
 
+// The stage has no recorded page to show at this moment. Its key goes on with the name of the page that is loading.
+const noPage = tile => !!tile.veilKey?.startsWith('missing');
+
+// A new replayer puts its first page into the frame a moment later. Until then the frame is an empty white document.
+const pageBuilt = (tile, doc) => tile.r.getMirror().getId(doc) > 0 || !tile.tab.events.some(e => e.type === 2);
+
 // A screen tile must confirm it drew exactly T, with masks or as a slate. Retry a stalled player before failing.
 async function stageReady(c, T, now) {
   const { run, exportStage, state, diag } = c;
   state.exportT = T;
   let end = performance.now() + LIMITS.readyMs, tries = 0;
+  const builtBy = performance.now() + LIMITS.buildMs;
+  let picturesBy = performance.now() + LIMITS.tabPictureMs;
+  const painted = async () => { const ms = await waitForVisiblePaint(c); end += ms; picturesBy += ms; };
   for (;;) {
-    end += await waitForVisiblePaint(c);
-    let ok = true;
+    await painted();
+    let ok = true, late = false;
     const stuck = [];
     for (const t of exportStage.tiles.values()) {
       if (!t.visible || t.tier === 'card') { if (t.visible && (t.role === 'main' || t.role === 'grid')) ok = false; continue; }
       if (t.r && t.r.isScreen) { if (!t.r.settled() || t.r.drawnFor !== T) { ok = false; stuck.push(t); } continue; }
       const doc = t.r && t.r.iframe && t.r.iframe.contentDocument;
-      if (!doc || !doc.body) ok = false;
+      if (!doc || !doc.body || (!pageBuilt(t, doc) && performance.now() < builtBy)) ok = false;
+      else {
+        const pictures = picturesIn(t.r, c.pictures ||= new WeakSet());
+        if (pictures) await run.wait(pictures, 400);
+        const p = t.picture;
+        if ((p || !exportStage.view || t.hot) && exportStage.filmed(t.tab, T) && !(p?.settled() && p.drawnFor === T && (p.drawnT == null || (p.canvas.style.visibility === 'hidden') === exportStage.excluded(urlAt(t.tab, p.drawnT))))) late = true;
+      }
     }
-    if (ok) return true;
-    if (performance.now() > end) {
+    // a Task film that shows a tab's real picture says so in the index (core/clean-export.js)
+    if (ok && !late && exportStage.taskLane && !exportStage.taskLane.filmed && [...exportStage.tiles.values()].some(t => t.visible && t.picture?.drawnT != null && t.picture.canvas.style.visibility !== 'hidden' && exportStage.filmed(t.tab, T))) exportStage.taskLane.filmed = true;
+    if (ok && !late) return true;
+    if (performance.now() > (ok ? picturesBy : end)) {
       if (stuck.length) {
         if (++tries >= LIMITS.screenTries) {
           const t = stuck[0];
@@ -2053,7 +2813,7 @@ async function stageReady(c, T, now) {
       }
     }
     await run.wait(nextFrame(c), 100);
-    end += await waitForVisiblePaint(c);
+    await painted();
     exportStage.frame(T, now);
   }
 }
@@ -2084,17 +2844,18 @@ function privacyFailure(status) {
   return new Stop(status, status === 'privacy-scanner' ? 'Privacy protection could not attach to a visible page.' : 'A visible page could not be checked for private details in time.');
 }
 
-async function blurDrained(c, T, deadline = Infinity) {
-  let start = performance.now();
+async function blurDrained(c, T, deadline = performance.now() + LIMITS.settleMs) {
+  let start = performance.now(), moved = start, seen = -1;
   for (;;) {
     const paused = await waitForVisiblePaint(c);
-    start += paused; deadline += paused;
+    start += paused; moved += paused; deadline += paused;
     // The scanner works in timer slices, which a hidden document rarely gets: its queue is drained here instead.
-    if (c.h.background) for (const b of c.blurs.values()) { try { b.flush(40); } catch (e) { /* reported below */ } }
+    if (c.h.background || c.job.personalLayer) for (const b of c.blurs.values()) { try { b.flush(40); } catch (e) { /* reported below */ } }
     const status = privacyStatus(c, T);
     if (!status) return;
-    const now = performance.now();
-    if (now > deadline || now - start > (status === 'privacy-scanner' ? LIMITS.readyMs : LIMITS.scanMs)) throw privacyFailure(status);
+    const now = performance.now(), scanned = [...c.blurs.values()].reduce((n, b) => n + (b.scanned || 0), 0);
+    if (scanned !== seen) { seen = scanned; moved = now; c.run.progress(); }
+    if (now > deadline || (status === 'privacy-scanner' ? now - start > LIMITS.readyMs : now - moved > LIMITS.scanMs)) throw privacyFailure(status);
     await c.run.wait(nextFrame(c), 100);
   }
 }
@@ -2145,28 +2906,27 @@ async function waitForVisiblePaint(c) {
   const text = c.h.inline ? 'Paused while hidden. Return to this Studio tab to continue.' : 'Paused while hidden. Restore the export window to continue.';
   c.ui.status.textContent = text;
   report(c.ui, { text });
-  const { signal } = c.run;
   c.run.check();
-  c.run.waitingForVisibility = true;
-  await new Promise((resolve, reject) => {
-    const done = () => {
-      document.removeEventListener('visibilitychange', visible);
-      signal.removeEventListener('abort', stop);
-    };
-    const stop = () => { done(); reject(signal.reason); };
-    const visible = () => { if (!document.hidden) { done(); resolve(); } };
-    document.addEventListener('visibilitychange', visible);
-    signal.addEventListener('abort', stop, { once: true });
-  });
+  let visible;
+  try {
+    const restored = await c.run.wait(new Promise(resolve => {
+      visible = () => { if (!document.hidden) resolve(); };
+      document.addEventListener('visibilitychange', visible);
+      visible();
+    }), c.h.recoversHidden ? LIMITS.readyMs : LIMITS.watchdogMs);
+    if (restored === TIMEOUT && document.hidden) {
+      if (!c.h.recoversHidden) throw new Stop('window-hidden');
+      await c.continueHidden();
+    }
+  } finally { document.removeEventListener('visibilitychange', visible); }
   c.verifiedFrame = null;
-  c.run.waitingForVisibility = false;
   c.run.progress();
   return performance.now() - start;
 }
 
 async function captureFrame(c, T) {
   const { video, diag } = c;
-  let deadline = performance.now() + LIMITS.scanMs;
+  let deadline = performance.now() + LIMITS.settleMs;
   for (;;) {
     deadline += await waitForVisiblePaint(c);
     const stamps = new Map();
@@ -2187,6 +2947,11 @@ async function captureFrame(c, T) {
       if (!studioPaintCurrent(c)) break;
       if (next === TIMEOUT) {
         if (c.h.native && document.hidden) break;
+        if (c.h.native && !c.h.inline && c.h.recoversHidden &&
+            (left > LIMITS.frameMs / 2 || (await c.run.wait(chrome.windows.getCurrent(), LIMITS.setupMs))?.state === 'minimized')) {
+          await c.continueHidden();
+          break;
+        }
         diag.late++;
         throw new Stop('source-marker', 'Could not verify the captured image came from this Offview export tab.');
       }
@@ -2194,8 +2959,8 @@ async function captureFrame(c, T) {
       const drawn = await c.draw();
       if (!studioPaintCurrent(c)) break;
       // 'same': the markup equals the picture already verified on the canvas, so nothing was decoded or drawn.
-      const same = drawn === 'same';
-      if (!same && (!drawn || c.readMark() !== mark)) {
+      const same = drawn === 'same', checked = drawn === 'checked';
+      if (!same && !checked && (!drawn || c.readMark() !== mark)) {
         if (!c.h.background) continue;
         c.drawnPieces = null;
         throw new Stop('source-marker', 'Could not verify the rendered image came from this export.');
@@ -2204,11 +2969,12 @@ async function captureFrame(c, T) {
       if (privacy) {
         if (performance.now() > deadline) throw privacyFailure(privacy);
         diag.privacyRetries = (diag.privacyRetries || 0) + 1;
+        c.run.progress(); // a page that changes at every picture is waited for until the deadline
         await blurDrained(c, T, deadline);
         break;
       }
       if (!same) {
-        c.coverMark();
+        c.coverMark(checked);
         if (c.h.background) c.drawnPieces = c.pendingPieces;
       }
       c.pendingPieces = null;
@@ -2220,7 +2986,7 @@ async function captureFrame(c, T) {
 }
 
 function frameIdentity(c, T) {
-  if (!c.h.native || c.job.layout !== 'director' || !isReplayOffline(c.state.settings) || c.sceneFrame.discontinuity) return null;
+  if (!c.h.native || c.job.layout !== 'director' || c.exportStage.view || !isReplayOffline(c.state.settings) || c.sceneFrame.discontinuity) return null;
   const st = c.exportStage, tile = st.tiles.get(st.mainId);
   if ([...st.tiles.values()].some(t => t.visible && t.r?.isScreen && !t.el.classList.contains('is-card'))) return null;
   const doc = tile?.r?.iframe?.contentDocument;
@@ -2246,7 +3012,15 @@ function projectedTabs(tabs) {
 
 async function ensureExportRange(c, T, tabId) {
   if (!c.state.rangeSource) return;
-  const ids = tabId != null ? [tabId] : (c.job.tabIds || c.state.model.tabs.map(t => t.tabId));
+  const pictures = c.state.model.tabs.find(t => t.tabId === tabId && t.of != null);
+  if (pictures) {
+    if (c.exportStage.tiles.has(tabId)) return;
+    c.range = null;
+    c.exportStage.setModel({ ...c.state.model, tabs: [pictures] }, { resetReplayers: true });
+    c.exportStage.seek(T);
+    return;
+  }
+  const ids = tabId != null ? [tabId] : c.exportStage.taskLane ? c.state.model.tabs.filter(t => t.kind !== 'screen' && c.job.tabIds.includes(t.tabId)).map(t => t.tabId) : (c.job.tabIds || c.state.model.tabs.map(t => t.tabId));
   const key = JSON.stringify(ids), old = c.range;
   const clip = c.exportStage.pageClip;
   const whole = clip && clip.from <= T && T < clip.to && clip.to - clip.from <= REPLAY_WINDOW_MS;
@@ -2267,7 +3041,8 @@ async function ensureExportRange(c, T, tabId) {
   c.range = { ...loaded.range, key };
   c.exportStage.pageRange = loaded.range;
   c.tabById = new Map(loaded.model.tabs.map(t => [t.tabId, t]));
-  c.exportStage.setModel(exportModel({ ...c.state, model: loaded.model }, c.job.showPrivate), { resetReplayers: true });
+  const model = exportModel({ ...c.state, model: loaded.model }, c.job.showPrivate);
+  c.exportStage.setModel(c.job.kind === 'video' && c.job.skip ? walkthroughScreens(model) : model, { resetReplayers: true });
   c.exportStage.seek(T);
   c.verifiedFrame = null;
   c.diag.rangeReads = (c.diag.rangeReads || 0) + 1;
@@ -2286,7 +3061,7 @@ function buildExportUi(job, inline) {
         <div class="xp-head"><span class="badge badge-rec">REC</span><h2 id="xpTitle">${job.kind === 'video' ? 'Exporting video' : 'Capturing SOP screenshots'}</h2></div>
         <div class="xp-preview ${job.kind === 'video' && job.format === '9x16' ? 'v' : ''}"></div>
         <div class="progress"><i style="width:0%"></i></div>
-        <div class="xp-meta"><span class="xp-status num">Preparing…</span><span class="grow"></span><span class="xp-keep">${inline ? 'Keep this Studio tab visible to continue.' : 'You can keep working or close Studio. Leave this export window open.'}</span></div>
+        <div class="xp-meta"><span class="xp-status num">Preparing…</span><span class="grow"></span><span class="xp-keep">${inline ? '' : 'You can keep working or close Studio.'}</span></div>
         <div class="xp-foot"><button class="btn" data-cancel>Cancel export</button><button class="btn btn-primary" data-finish>Stop and save</button></div>
       </div>
     </div>`;
@@ -2342,6 +3117,23 @@ function drawOmissionCard(g, fmt, { tab, fromMs, toMs }) {
   g.fillText(`(tab ${tab}, ${clock(fromMs)}–${clock(toMs)})`, 86 * u, fmt.H / 2 - 6 * u, fmt.W - 172 * u);
 }
 
+// The recorded video of the one tab in this file, when it can go in as it is: the file then has the video's own size, and
+// what is drawn beside it is drawn at that size. null: everything is drawn.
+async function realVideoCopy({ state, job, h, run, diag }) {
+  if (!job.clean || !h.background || job.lanes.length !== 1 || job.lanes[0].real == null || !videoEncoderLikely()) return null;
+  const [lane] = job.lanes, { frames } = cleanScenePlan(job.lanes, job.fps).scenes[0];
+  const t0 = performance.now();
+  const copy = await realCopy({ db: await screenDB(), sessionId: state.sessionId ?? state.model.session.id, video: state.model.tabs.find(t => t.tabId === lane.real).screen,
+    from: lane.from, frames, fps: job.fps, check: () => { run.check(); run.progress(); } });
+  diag.copy = { ms: Math.round(performance.now() - t0), frames: copy ? frames - copy.drawn : 0, drawn: copy ? copy.drawn : frames };
+  if (!copy) return null;
+  const wait = async p => await bounded(p.then(() => true), LIMITS.setupMs) !== TIMEOUT;
+  const like = await encoderLike(copy.stream, ['no-preference', 'prefer-software', 'prefer-hardware'].map(hardwareAcceleration => ({ codec: copy.codec, width: copy.width, height: copy.height,
+    bitrate: 4_000_000, bitrateMode: 'variable', framerate: job.fps, latencyMode: 'quality', avc: { format: 'avc' }, hardwareAcceleration })), wait);
+  diag.copy.encoder = !!like;
+  return like && { ...copy, ...like };
+}
+
 async function recordVideo(c) {
   const { run, job, ui, exportStage, fmt, state, diag, scenePlan } = c;
   if (job.voice) {
@@ -2354,8 +3146,10 @@ async function recordVideo(c) {
   const owner = await videoSpoolOwner(state.recordingId, state.model.session);
   const fps = job.fps;
   const { scenes, frames: total, dt, skippedMs } = scenePlan;
-  const separate = job.separate && scenes[0]?.tabId != null;
-  const formatSite = site => job.unblurred ? site : redactPlain(site, c.h.blurOpts());
+  const separate = job.separate && (job.clean || scenes[0]?.tabId != null);
+  // without blur a password, a code, a key or a card number is still taken out of the words that go with a video
+  const bare = job.unblurred && uncovered(c.h.blurOpts());
+  const formatSite = site => redactPlain(hideHome(site), bare || c.h.blurOpts());
   const clips = [], chapters = [];
   const outputs = [];
   let clipBytes = 0;
@@ -2363,12 +3157,30 @@ async function recordVideo(c) {
   const dtOut = 1000 / fps;
   let i = 0, clipFrame = 0, sceneIndex = 0, stop = null;
   let resumed = 0;
+  let started, lastReport = 0;
+  const progress = checkpoint => {
+    run.progress();
+    const now = performance.now();
+    if (!checkpoint && i % 15 && now - lastReport < 1000 && i < total) return;
+    lastReport = now;
+    if (!c.h.background) c.preview();
+    const frac = i / total;
+    const speed = (i - resumed) * 1000 / (now - started);
+    ui.bar.style.width = (frac * 100).toFixed(1) + '%';
+    ui.status.textContent = `${fmtTime(i * dtOut)} / ${fmtTime(total * dtOut)} · frame ${i} of ${total}` +
+      (now - started >= 1000 ? ` · ${speed.toFixed(1)} frames/s` : '');
+    report(ui, { frac, text: ui.status.textContent, frames: i, ...(checkpoint && { checkpoint }) });
+  };
   let previousPage = null, loading = null;
   const unavailablePage = (stage, T) => {
     const atMs = Math.max(0, Math.round(T - state.model.start));
     diag.plainFailure = { stage, atMs };
     throw new Stop('plain-unavailable', `A recorded page is unavailable at ${atMs} ms (${stage}). No plain video was saved.`);
   };
+  const outMs = frame => Math.round(frame * 1000 / fps);
+  // the agent's walkthrough tells its job what it showed (agent/film-facts.mjs)
+  const asShown = job.agentFilm && c.h.background ? filmLog(outMs) : null;
+  let lastGood = false, heldNow = 0, emptyUntil = -Infinity; // the hold of a guided video
   const tm = { stage: 0, ready: 0, scan: 0, capture: 0, encode: 0 };
   const pages = state.model.tabs.filter(t => t.kind !== 'screen' && !t.emptyReplay && !t.errorOnly);
   const unavailable = new Set();
@@ -2379,13 +3191,23 @@ async function recordVideo(c) {
       || pages.find(t => t.tabId === last) || pages[0];
   };
   ui.status.textContent = `0:00 / ${fmtTime(total * dtOut)}`;
+  // Clean: the lane of the tab's own video while it has a picture, unless that picture could not be read.
+  const realAt = T => {
+    const real = job.clean ? job.lanes[sceneIndex]?.real : null;
+    const tab = real != null && !unavailable.has(real) && state.model.tabs.find(t => t.tabId === real);
+    return tab && hasScreenFrame(tab, T) ? real : null;
+  };
   const render = async (T, card, discontinuity) => {
     run.check();
+    c.frame = i;
     await waitForVisiblePaint(c);
-    const laneId = scenes[sceneIndex].tabId;
+    const real = realAt(T), laneId = real ?? scenes[sceneIndex].tabId;
+    if (job.clean && real == null && clipFrame && T > (job.lanes[sceneIndex]?.holdAfter ?? Infinity)) { await holdFrame(laneId, T); return; }
     const tabId = unavailable.has(laneId) ? fallback(T)?.tabId ?? laneId : laneId;
     if (tabId != null && exportStage.pinned !== tabId) exportStage.setPinned(tabId);
-    await ensureExportRange(c, T, tabId);
+    const drawnChat = job.clean && (laneId === CHAT_TAB || isTerminalTab(laneId)), taskLane = !!exportStage.taskLane;
+    if (!drawnChat) await ensureExportRange(c, T, tabId);
+    await exportStage.terminals.ready;
     if (sink.ready) await sink.ready();
     await waitForVisiblePaint(c);
     c.sceneFrame = { sceneIndex, card, discontinuity };
@@ -2397,10 +3219,32 @@ async function recordVideo(c) {
     stepAnimations(ui.comp, i ? dtOut : 0);
     lap('stage');
     await stageReady(c, T, now);
+    run.progress(); // on a busy computer this can have taken most of the time the watchdog gives one picture
     const tile = exportStage.tiles.get(tabId);
-    if (job.presentation === 'plain') {
+    if (real != null && tile?.r?.drawnT == null) {
+      unavailable.add(real);
+      return render(T, card, true);
+    }
+    if (job.clean && !drawnChat && !taskLane && cleanHold(tile, T)) { await holdFrame(tabId, T); return; }
+    // A page that is not there yet: the last checked picture stays when the page comes within three seconds of the video.
+    // A longer wait is said at once.
+    if (!job.clean && job.presentation !== 'plain' && !exportStage.view && !card && lastGood) {
+      const main = exportStage.tiles.get(tabId ?? exportStage.mainId), max = HOLD_MS * dt / dtOut;
+      const wait = main && T >= emptyUntil ? exportStage.emptyFor(main, T, max) : 0;
+      if (wait === Infinity) emptyUntil = T + max;
+      else if (wait > 0 && heldNow < HOLD_MS / dtOut) {
+        asShown?.add('held', i, 1, T - state.model.start);
+        if (!heldNow++) (diag.held ||= []).push({ outFromMs: outMs(i), outToMs: outMs(i), srcMs: Math.round(T - state.model.start) });
+        diag.held.at(-1).outToMs = outMs(i + 1);
+        const checkpoint = await sink.add(separate ? clipFrame : i, true);
+        i++; clipFrame++;
+        progress(checkpoint);
+        return;
+      }
+    }
+    if (job.presentation === 'plain' && !job.clean) {
       if (!tile?.r || tile.r.isScreen || tile.el.classList.contains('is-card')) unavailablePage('replay', T);
-      if (tile.veilKey === 'missing') {
+      if (noPage(tile)) {
         const page = reloadWindow(tile, previousPage, T, state.model, state.settings);
         if (!page || !sink.repeatsVerified || loading && loading.page.ts !== page.ts) unavailablePage('checkpoint', T);
         loading ??= { page, frames: 0 };
@@ -2414,7 +3258,7 @@ async function recordVideo(c) {
         c.verifiedFrame = c.drawnPieces = null;
       }
     }
-    const monitor = !card && automaticScreen(tile?.tab) && tile.r?.isScreen;
+    const monitor = !card && (job.clean || automaticScreen(tile?.tab)) && !!tile?.r?.isScreen;
     if (monitor && tile.r.drawnT == null && hasScreenFrame(tile.tab, T) && !unavailable.has(tabId)) {
       unavailable.add(tabId);
       exportStage.o.monitorTabs = exportStage.o.monitorTabs.filter(t => t.tabId !== tabId);
@@ -2429,24 +3273,37 @@ async function recordVideo(c) {
       if (monitor && tile.r.drawnT != null && hasScreenFrame(tile.tab, T)) {
         const source = tile.r.canvas;
         const rect = containFit(source.width, source.height, fmt.W, fmt.H);
+        if (job.clean) cleanScreen = { tabId, rect };
+        // the same recorded picture under the same masks is still on the canvas
+        const shown = `window ${tabId} ${tile.r.drawnT} ${rect.w}x${rect.h} ${JSON.stringify([...tile.r.paintedBoxes?.values() || []])}`;
+        repeat = !!c.h.background && !!job.clean && c.drawnPieces?.[0] === shown;
+        if (repeat) continue;
         const ctx = c.canvas.getContext('2d');
         ctx.fillStyle = '#1F1D1A';
         ctx.fillRect(0, 0, fmt.W, fmt.H);
         ctx.drawImage(source, rect.x, rect.y, rect.w, rect.h);
-        c.verifiedFrame = c.drawnPieces = null;
-        repeat = false;
+        c.verifiedFrame = c.still = null;
+        c.drawnPieces = [shown];
         continue;
       }
       const identity = frameIdentity(c, T);
-      repeat = sameVerifiedFrame(identity, c.verifiedFrame) && c.verifiedEpoch === c.paintEpoch;
+      const still = stillKey(c, T);
+      repeat = !picturesDue(c, c.laneTime ?? T) && (sameVerifiedFrame(identity, c.verifiedFrame) && c.verifiedEpoch === c.paintEpoch ||
+        still != null && still === c.still && !!c.drawnPieces);
       if (!repeat) {
+        const held = exportStage.view && (c.heldPages ||= new HeldPages(ui.comp, fmt.W));
+        held?.before(c.canvas, exportStage, T);
+        c.filmShown = false;
         await captureFrame(c, T);
+        held?.after(c.canvas, T);
+        c.still = still === stillKey(c, T) ? still : null;
         c.verifiedFrame = sameVerifiedFrame(identity, frameIdentity(c, T)) ? identity : null;
         c.verifiedEpoch = c.paintEpoch;
         repeat = !!c.repeated;
       }
     } while (!studioPaintCurrent(c));
     if (repeat) diag.reused = (diag.reused || 0) + 1;
+    if (job.clean && c.pictureless && tile?.r && !tile.r.isScreen) noteGap('pictures');
     run.check();
     lap('capture');
     if (loading) {
@@ -2458,55 +3315,186 @@ async function recordVideo(c) {
       }
       loading = null;
     }
+    if (asShown && !card) {
+      const page = !c.filmShown && tile?.veil && exportStage.rebuilt(tile, T);
+      if (c.filmShown) asShown.add('filmed', i);
+      else if (page === null) asShown.add('omitted', i);
+      else {
+        if (page === 'held') asShown.add('held', i, 1, T - state.model.start);
+        if (tile && exportStage.filmed(tile.tab, T)) asShown.add('gaveWay', i);
+      }
+    }
+    if (job.clean && !repeat) changed.push(clipFrame);
     const checkpoint = await sink.add(separate ? clipFrame : i, repeat);
-    if (job.presentation === 'plain') previousPage = { tabId, t: T, url: tile.site?.url };
+    if (job.presentation === 'plain' && !job.clean) previousPage = { tabId, t: T, url: tile.site?.url };
     if (checkpoint) diag.checkpointFrame = checkpoint;
+    lastGood = !card;
+    heldNow = 0;
     lap('encode');
     i++;
     clipFrame++;
-    run.progress();
-    if (checkpoint || !(i % 15)) {
-      c.preview();
-      const frac = i / total;
-      ui.bar.style.width = (frac * 100).toFixed(1) + '%';
-      ui.status.textContent = `${fmtTime(i * dtOut)} / ${fmtTime(total * dtOut)} · frame ${i} of ${total}`;
-      report(ui, { frac, text: ui.status.textContent, frames: i, ...(checkpoint && { checkpoint }) });
+    progress(checkpoint);
+  };
+  // Clean: a lane with no picture at this moment (a page loading, a capture gap, a window without a new frame) holds its
+  // last picture instead of cutting; before its first picture it is black.
+  // changed: the frames of this file that brought a new picture.
+  let cleanHeld = 0, cleanScreen = null, changed = [];
+  const cleanFiles = [];
+  // the recording as the index may tell it, and the page a lane ended on
+  let told;
+  const toldModel = () => told ||= exportModel(state, job.showPrivate);
+  const by = globalThis.ABX?.privacy?.excludedBy, leftOut = url => !!url && !!(by?.(url, state.settings) || by?.(url, state.model.session?.settings));
+  const lanePage = lane => {
+    const tab = lane.kind === 'page' || lane.picture === 'page' ? toldModel().tabs.find(t => t.tabId === lane.tabId) : null;
+    if (tab && [tab.url, tab.title && urlAt(tab, tab.end)].some(leftOut)) return {};
+    const path = tab?.url && job.unblurred && safePath(tab.url, formatSite);
+    return { ...(tab?.title && { title: formatSite(tab.title) }), ...(path && { path }) };
+  };
+  const cleanMasks = job.clean ? sanitizeBoxes(state.model.session?.screenBlur) : [];
+  const cleanHold = (tile, T) => !tile?.r || tile.el.classList.contains('is-card') || noPage(tile) ||
+    (tile.veil?.classList.contains('show') && !tile.veil.classList.contains('dim')) ||
+    (tile.r.isScreen && (tile.r.drawnT == null || !hasScreenFrame(tile.tab, T)));
+  // A held window picture also gets every X-box mask active now, so a mask that starts during a gap covers it.
+  let notedPart;
+  const note = async (text) => {
+    const same = !!clipFrame && notedPart === text && c.notedAt === clipFrame - 1;
+    if (!same) drawNote(c.canvas.getContext('2d', { alpha: false }), fmt, text);
+    notedPart = text;
+    c.notedAt = clipFrame;
+    c.verifiedFrame = c.drawnPieces = c.still = null;
+    if (!same) changed.push(clipFrame);
+    const checkpoint = await sink.add(clipFrame, same);
+    i++; clipFrame++;
+    progress(checkpoint);
+  };
+  // What a lane's file could not show, as frames of that file: its pictures, or the whole page for a while.
+  let cleanGaps = [];
+  const noteGap = (missing) => {
+    const last = cleanGaps.at(-1);
+    if (last?.missing === missing && last.to === clipFrame) last.to++;
+    else cleanGaps.push({ missing, from: clipFrame, to: clipFrame + 1 });
+  };
+  // The recorded pictures of the tab's own video, as they are.
+  let copied = null;
+  const copyGroup = async (group) => {
+    run.check();
+    const t = performance.now(), first = clipFrame;
+    await sink.copy(await c.copy.read(group), group.end);
+    changed.push(...group.at);
+    clipFrame = group.end;
+    i += clipFrame - first;
+    const lane = job.lanes[sceneIndex];
+    copied = { frame: clipFrame, T: lane.from + (clipFrame - 1) * dt };
+    tm.copy = (tm.copy || 0) + performance.now() - t;
+    progress();
+  };
+  const holdFrame = async (tabId, T) => {
+    const fresh = !clipFrame;
+    if (copied?.frame === clipFrame) { // the last picture is in the file, not on the canvas
+      const { T: last } = copied;
+      copied = null;
+      if (realAt(last) != null) return render(last, false, true);
     }
+    const masks = !fresh && cleanScreen?.tabId === tabId ? activeBoxes(cleanMasks, tabId, T) : [];
+    if (masks.length) {
+      const g = c.canvas.getContext('2d', { alpha: false }), { rect } = cleanScreen;
+      g.save();
+      g.translate(rect.x, rect.y);
+      drawBoxes(g, masks, rect.w, rect.h);
+      g.restore();
+      c.verifiedFrame = c.drawnPieces = null;
+    }
+    if (fresh) {
+      const g = c.canvas.getContext('2d', { alpha: false });
+      g.fillStyle = '#000';
+      g.fillRect(0, 0, fmt.W, fmt.H);
+      c.verifiedFrame = c.drawnPieces = null;
+    }
+    if (cleanGaps.at(-1)?.to === clipFrame) cleanGaps.at(-1).to++; // the held picture lacks what it lacked before
+    cleanHeld++;
+    if (fresh || masks.length) changed.push(clipFrame);
+    const checkpoint = await sink.add(clipFrame, !fresh && !masks.length);
+    i++; clipFrame++;
+    progress(checkpoint);
   };
   // Background renderer: a frame that cannot be serialised or checked is never shown. The rest of its scene becomes
-  // a labelled card, and an export that is mostly cards is not saved.
+  // a labelled card, and an export that is mostly cards is not saved. What is counted is the recording: the moment its
+  // last picture is held after the end is neither recorded nor omitted.
+  const recorded = total - heldFrames(scenes.at(-1), state.model.recordedTo);
   const omittedScenes = [];
   let omittedFrames = 0, omission = null, sceneEnd = 0;
-  const outMs = frame => Math.round(frame * 1000 / fps);
   const tabOrdinals = new Map((job.tabIds || state.model.tabs.map(t => t.tabId)).map((id, index) => [id, index + 1]));
   const omit = async (cause) => {
     if (!omission) {
       const left = Math.max(1, sceneEnd - i);
       if (omittedScenes.length >= 65536) throw new Stop('privacy-stage', 'Too many scenes could not be rendered safely.');
-      const fromMs = outMs(i), toMs = outMs(i + left);
+      const fromMs = outMs(i), toMs = outMs(i < recorded ? Math.min(i + left, recorded) : i + left);
       const tab = tabOrdinals.get(scenes[sceneIndex].tabId) || 1;
-      omittedScenes.push({ tab, fromMs, toMs, durationMs: toMs - fromMs });
+      if (i < recorded) omittedScenes.push({ tab, fromMs, toMs, durationMs: toMs - fromMs });
+      asShown?.add('omitted', i, left);
       omission = { end: i + left, first: true };
       diag.omitted = { ...(diag.omitted || {}), [cause]: (diag.omitted?.[cause] || 0) + 1 };
       drawOmissionCard(c.canvas.getContext('2d', { alpha: false }), fmt, { tab, fromMs, toMs });
+      lastGood = false;
       c.verifiedFrame = c.drawnPieces = null;
     }
-    if ((omittedFrames + 1) * 2 > total) throw new Stop('omitted-majority', 'More than half of the output timeline could not be rendered safely. No file was saved.');
-    omittedFrames++;
+    if (i < recorded) {
+      if ((omittedFrames + 1) * 2 > recorded) throw new Stop('omitted-majority', 'More than half of the output timeline could not be rendered safely. No file was saved.');
+      omittedFrames++;
+    }
     if (sink.ready) await sink.ready();
     const checkpoint = await sink.add(separate ? clipFrame : i, !omission.first);
     omission.first = false;
     i++; clipFrame++;
-    run.progress();
-    if (checkpoint || !(i % 15)) {
-      const frac = i / total;
-      ui.bar.style.width = (frac * 100).toFixed(1) + '%';
-      ui.status.textContent = `${fmtTime(i * dtOut)} / ${fmtTime(total * dtOut)} · frame ${i} of ${total}`;
-      report(ui, { frac, text: ui.status.textContent, frames: i });
-    }
+    progress(checkpoint);
     if (i >= omission.end) omission = null;
   };
-  const renderFrame = !c.h.background || job.presentation === 'plain' ? render : async (T, card, discontinuity) => {
+  // Task: one scene from start to end, so a picture that cannot be checked is held from the one before, never cut. The
+  // very first has none before it: the film then begins black.
+  // It is tried again after a while, less and less often while that keeps failing.
+  let taskRetryAt = 0, taskWait = 0;
+  const renderTask = async (at, card, discontinuity) => {
+    // after the last picture of the pages only the conversation goes on, to a reply that came after Stop
+    const T = Math.min(at, state.model.end), stop = taskStop(state.model);
+    exportStage.late = Math.min(at, stop) - T;
+    if (clipFrame && c.taskEnded) return holdFrame(null, T);
+    if (!clipFrame) taskRetryAt = taskWait = 0;
+    const held = () => {
+      diag.taskHeld = (diag.taskHeld || 0) + 1;
+      return diag.taskHeld * 2 <= total;
+    };
+    if (clipFrame < taskRetryAt && held()) return holdFrame(null, T);
+    try { await render(T, card, discontinuity); taskWait = 0; c.taskEnded = at >= stop; }
+    catch (e) {
+      if (run.stop || !OMITTABLE.has(asStop(e).kind)) throw e;
+      if (!held()) throw e;
+      taskWait = Math.min(10 * fps, taskWait * 2 || 1);
+      taskRetryAt = clipFrame + taskWait;
+      await holdFrame(null, T);
+    }
+  };
+  const renderFrame = (...frame) => (job.layout === 'task' || exportStage.taskLane ? renderTask : renderOther)(...frame);
+  // Clean: a page that cannot be drawn costs its own moments, never the file. It is tried again after a while, less and
+  // less often while that keeps failing.
+  let retryAt = 0, retryWait = 0;
+  const renderClean = async (T, card, discontinuity) => {
+    if (!clipFrame) retryAt = retryWait = 0;
+    c.laneTime = T;
+    const gap = cleanGaps.at(-1)?.to === clipFrame && cleanGaps.at(-1).missing;
+    if (gap === 'page' && clipFrame < retryAt && realAt(T) == null) { noteGap('page'); return note(NOT_DRAWN); }
+    // the quiet end of a lane holds its last picture, but not a note or a page without its pictures: those are tried again
+    if (gap === 'page' || gap === 'pictures' && picturesDue(c, T)) T = Math.min(T, job.lanes[sceneIndex].holdAfter ?? Infinity);
+    try { await render(T, card, discontinuity); retryWait = 0; }
+    catch (e) {
+      if (run.stop || !OMITTABLE.has(asStop(e).kind)) throw e;
+      retryWait = Math.min(60 * fps, retryWait * 2 || Math.ceil(fps / 2));
+      retryAt = clipFrame + retryWait;
+      diag.notDrawn = (diag.notDrawn || 0) + 1;
+      noteGap('page');
+      await note(NOT_DRAWN);
+    }
+  };
+  const renderOther = job.clean ? renderClean : !c.h.background || job.presentation === 'plain' ? render : async (T, card, discontinuity) => {
     if (omission) return omit();
     try { await render(T, card, discontinuity); }
     catch (e) {
@@ -2515,23 +3503,42 @@ async function recordVideo(c) {
       await omit(stop.kind);
     }
   };
-  const omissionReport = () => (c.h.background ? { omittedScenes, omittedDurationMs: omittedScenes.reduce((sum, o) => sum + o.durationMs, 0), timelineDurationMs: outMs(total) } : {});
+  const omissionReport = () => (c.h.background ? { omittedScenes, omittedDurationMs: omittedScenes.reduce((sum, o) => sum + o.durationMs, 0), timelineDurationMs: outMs(recorded) } : {});
   const finishSink = async () => {
     run.progress();
     let blob;
     try { blob = await sink.finish(); }
-    catch (e) { sink.close(); throw new Stop(e.name === 'QuotaExceededError' ? 'quota' : 'encode', e.message || 'The video could not be written.'); }
+    catch (e) { sink.close(); if (e instanceof EncoderError) diag.encoderFailed = e.message; throw new Stop(e.name === 'QuotaExceededError' ? 'quota' : 'encode', e.message || 'The video could not be written.'); }
     const mime = sink.mime;
     sink = null;
     return { blob, mime, ext: mime.includes('mp4') ? 'mp4' : 'webm' };
   };
   const finishClip = async () => {
+    // A lane alone in its export that could never be drawn has no video. Beside others it stays, and says so.
+    if (job.clean && job.lanes.length === 1 && cleanGaps[0]?.missing === 'page' && cleanGaps[0].to - cleanGaps[0].from === clipFrame) {
+      throw new Stop('source-snapshot', 'This page could not be drawn at any moment. No video was saved.');
+    }
     const { blob, ext } = await finishSink();
     clipBytes += blob.size;
     if (clipBytes + scenes.length * 512 >= 0xffffffff || clips.length >= 65534) {
       throw new Stop('archive', 'The clip ZIP exceeds its size limit. Export a shorter selection or one video.');
     }
-    const name = `scene-${String(sceneIndex + 1).padStart(3, '0')}.${ext}`;
+    let name = `scene-${String(sceneIndex + 1).padStart(3, '0')}.${ext}`;
+    if (job.clean) {
+      const lane = job.lanes[sceneIndex], tab = state.model.tabs.find(t => t.tabId === lane.tabId);
+      const url = tab?.firstUrl || tab?.url || '';
+      if (lane.kind === 'task') Object.assign(lane, { title: laneTitle(lane, formatSite), large: largeSpans(exportStage.view?.large || [], lane.from, Math.min(lane.to, taskStop(state.model))) });
+      const host = laneHost(state, lane, tab, formatSite);
+      const surface = laneSurface(tab);
+      const unblurred = !!job.unblurred || !!job.handOnly || lane.kind === 'window';
+      name = cleanFileName(laneNumber(job.lanes, sceneIndex) - 1, { ...lane, surface, unblurred }, host && host !== hostOf(url) ? '' : host, ext);
+      cleanFiles.push({ ...lane, ...(lane.kind === 'chat' && chatLane(state.model)), surface, unblurred, ...(lane.real != null && { video: state.model.tabs.find(t => t.tabId === lane.real).screen }), ...(c.copy && { width: fmt.W, height: fmt.H }), file: name, lane: laneNumber(job.lanes, sceneIndex), host, ...lanePage(lane), frames: clipFrame, changed, held: Math.round(cleanHeld * dtOut),
+        gaps: cleanGaps.map(g => ({ missing: g.missing, from: laneTime(lane, g.from, dt), to: Math.min(lane.to, laneTime(lane, g.to, dt)) })) });
+      cleanHeld = 0;
+      changed = [];
+      cleanGaps = [];
+      cleanScreen = null;
+    }
     let packaging = true;
     const file = await bounded(blobEntry(name, blob, () => {
       if (!packaging) throw new Stop('archive', 'A scene clip could not be packaged.');
@@ -2570,12 +3577,18 @@ async function recordVideo(c) {
         report(ui, { frac: resumed / total, text: ui.status.textContent, frames: resumed, checkpoint: resumed });
       }
     }
+    started = performance.now();
     let nextT, frameStart = 0;
     for (sceneIndex = 0; sceneIndex < scenes.length; sceneIndex++) {
       const scene = scenes[sceneIndex];
+      const cleanLane = job.clean && job.lanes[sceneIndex];
+      const tabEnd = cleanLane && state.model.tabs.find(t => t.tabId === scene.tabId)?.end;
       const sceneFrames = scene.frames;
       if (frameStart + sceneFrames <= resumed) { frameStart += sceneFrames; continue; }
       if (separate) await open();
+      if (cleanLane) exportStage.showTaskLane(cleanLane.kind === 'task' ? cleanLane : null);
+      c.heldPages?.close(); // the picture of another file is none of this one's
+      c.taskEnded = false;
       await waitForVisiblePaint(c);
       sceneEnd = i + sceneFrames; // a background export never resumes, so the scene starts at this frame
       // the walkthrough's closing cards are a scene with no clip: its page stands where the last clip ended
@@ -2599,8 +3612,8 @@ async function recordVideo(c) {
             // A walkthrough card was written and timed from redacted text. An export without blur draws the
             // person's own words in it for the same frames; a long card is set smaller, as the walkthrough's painter does.
             const own = scenePlan.story && job.unblurred ? ownCard(card, state.model, job.story.start) : null;
-            const title = own ? own.title : scene.notes ? formatSite(card.title) : card.title;
-            const text = own ? own.text : card.text ? formatSite(card.text) : '';
+            const title = own ? formatSite(own.title) : scene.notes ? formatSite(card.title) : card.title;
+            const text = own ? formatSite(own.text) : card.text ? formatSite(card.text) : '';
             ui.title.classList.toggle('is-long', !!scenePlan.story && (title.length > 90 || text.length > 220));
             ui.title.querySelector('b').textContent = title;
             ui.title.querySelector('p').textContent = text;
@@ -2623,6 +3636,7 @@ async function recordVideo(c) {
         // a walkthrough wait (span.rate) steps more recording time per frame
         const step = dt * (span.rate || 1);
         const at = f => {
+          if (cleanLane && !cleanLane.parts) return cleanFrameTime(cleanLane, f, span.frames, dt, tabEnd);
           if (span.samples) return sourceTime(span, f, fps);
           const t = spanTime(span, pictureFrame(span, f) * step);
           return span.settle ? Math.min(span.to, t) : t;
@@ -2630,10 +3644,17 @@ async function recordVideo(c) {
         const from = at(offset);
         const jump = nextT == null || Math.abs(nextT - from) > 1e-5;
         await waitForVisiblePaint(c);
-        if (jump && !(spanIndex === 0 && drawCard)) exportStage.seek(from);
+        if (jump && !(spanIndex === 0 && drawCard) && !c.copy?.starts.has(offset)) exportStage.seek(from);
         if (portrait) exportStage.pageClip = span;
         exportStage.taskTool = span.tool;
-        for (let f = offset; f < span.frames; f++) await renderFrame(at(f), false, f === offset && (jump || spanIndex === 0));
+        exportStage.later = span.later ? { at: span.from, ms: span.later } : null;
+        for (let f = offset, moved = jump || spanIndex === 0; f < span.frames; f++) {
+          const group = c.copy?.starts.get(f);
+          if (group) { await copyGroup(group); f = group.end - 1; moved = true; continue; }
+          if (moved && f > offset) exportStage.seek(at(f));
+          await renderFrame(at(f), false, moved);
+          moved = false;
+        }
         exportStage.taskTool = null;
         nextT = span.leadMs == null ? span.from + pictureFrame(span, span.frames) * step : span.to;
       }
@@ -2641,8 +3662,11 @@ async function recordVideo(c) {
       if (separate) await finishClip();
     }
     run.check();
-  } catch (e) { stop = e.name === 'QuotaExceededError' ? new Stop('quota', e.message) : asStop(e); }
-  finally { c.paintWatch?.close(); }
+  } catch (e) {
+    if (e instanceof EncoderError) diag.encoderFailed = e.message;
+    stop = e.name === 'QuotaExceededError' ? new Stop('quota', e.message) : asStop(e);
+  }
+  finally { c.paintWatch?.close(); c.heldPages?.close(); }
   if (stop?.kind === 'interrupted') {
     await Promise.all(outputs.map((output) => output.interrupt().catch(() => {})));
     return { status: 'cancelled', reason: 'window', frames: i, diag };
@@ -2660,18 +3684,29 @@ async function recordVideo(c) {
     return { status: 'cancelled', reason: stop ? (stop.kind === 'cancel' ? 'user' : stop.kind) : 'empty', frames: i, message: stop && stop.kind !== 'cancel' ? 'Nothing was recorded yet. Nothing was saved.' : undefined };
   }
   ui.status.textContent = 'Finishing the file…';
+  ui.finish.disabled = true;
+  report(ui, { text: ui.status.textContent, frames: i, finalizing: true });
   let blob, mime, name;
   try {
     if (separate) {
       if (sink && clipFrame) await finishClip();
       else if (sink) { sink.close(); await sink.discard(); }
-      blob = makeZipBlob([{ name: 'chapters.txt', data: chapterList(chapters, fps, formatSite) }, ...clips]);
+      const said = job.clean ? chatMessages(state.model, cleanFiles, formatSite, fps) : [], startedAt = state.model.session.startedAt ?? state.model.start;
+      const agents = job.clean && (job.batch || cleanFiles).some(f => f.kind === 'chat' || f.kind === 'task') ? indexAgents(state.model, startedAt, text => redactPlain(hideHome(text), bare || modelOpts(text, c.h.blurOpts()))) : null;
+      const events = job.clean ? indexEvents({ model: toldModel(), files: cleanFiles, messages: said, agents, startedAt, fps, clean: formatSite, paths: !!job.unblurred, excluded: leftOut,
+        first: !job.batch || job.batch[0].tabId === job.lanes[0].tabId && job.batch[0].kind === job.lanes[0].kind }) : [];
+      blob = makeZipBlob([job.clean
+        ? { name: 'index.json', data: cleanIndex({ recording: state.model.session.id, fps, width: FORMATS['16x9'].W, height: FORMATS['16x9'].H, startedAt, endedAt: state.model.session.endedAt ?? state.model.end, events,
+          files: cleanFiles, skipped: job.skippedLanes || [], pageBlur: job.unblurred || job.handOnly ? 'off' : 'on', hiddenByHand: !!job.handOnly, chat: cleanChat(state.model, Date.now()), subtitles: said.length > 0,
+          batch: job.batch, agents,
+          windowMasks: laneId => (state.model.session.screenBlur || []).filter(b => b.laneId === laneId).length }) }
+        : { name: 'chapters.txt', data: chapterList(chapters, fps, formatSite) }, ...(said.length ? [{ name: subtitleName(job.unblurred || job.handOnly), data: chatSubtitles(said) }] : []), ...clips]);
       mime = blob.type;
-      name = `offview-scenes${stop ? '-partial' : ''}.zip`;
+      name = job.clean ? `${fileBase(state)}-clean${stop ? '-partial' : ''}.zip` : `offview-scenes${stop ? '-partial' : ''}.zip`;
     } else {
       const video = await finishSink();
       ({ blob, mime } = video);
-      name = `${fileBase(state)}-${job.format === '9x16' ? '9x16' : '16x9'}.${video.ext}`;
+      name = `${fileBase(state)}-${job.format === '9x16' ? '9x16' : '16x9'}${stop ? '-partial' : ''}.${video.ext}`;
     }
   } catch (e) {
     await discard();
@@ -2681,7 +3716,7 @@ async function recordVideo(c) {
   }
   if (run.stop && run.stop.kind !== 'finish') {
     await discard();
-    if (run.stop.kind === 'window-hidden') return { ...failedExport(run.stop, diag), frames: i };
+    if (!['interrupted', 'cancel'].includes(run.stop.kind)) return { ...failedExport(run.stop, diag), frames: i };
     return { status: 'cancelled', reason: run.stop.kind, frames: i, diag };
   }
   let delivery;
@@ -2691,7 +3726,7 @@ async function recordVideo(c) {
     const t0 = performance.now();
     const transfer = new AbortController();
     const abort = () => { if (run.stop?.kind !== 'finish') transfer.abort(run.stop); };
-    let lastCopy = t0;
+    let lastCopy = t0, copied = 0, shown = t0;
     const timer = setInterval(() => {
       if (performance.now() - lastCopy > LIMITS.finishMs) {
         transfer.abort(new Stop('stalled', 'The local video copy stopped responding.'));
@@ -2703,7 +3738,15 @@ async function recordVideo(c) {
     try {
       detached = await detachVideoOutput(blob, {
         signal: transfer.signal,
-        progress: () => { lastCopy = performance.now(); run.progress(); },
+        progress: bytes => {
+          lastCopy = performance.now();
+          run.progress();
+          copied += bytes;
+          if (lastCopy - shown < 500) return;
+          shown = lastCopy;
+          ui.status.textContent = `Preparing ${fmtBytes(copied)} of ${fmtBytes(blob.size)}…`;
+          report(ui, { text: ui.status.textContent });
+        },
       });
     } catch (e) {
       if (transfer.signal.aborted) throw transfer.signal.reason;
@@ -2718,24 +3761,39 @@ async function recordVideo(c) {
       await checkVideoSpoolOwner(owner);
       await state.rangeSource?.check();
       for (const output of outputs) await output.releaseStaging();
+      if (run.stop && run.stop.kind !== 'finish') throw run.stop;
       await verifyDeliveryVisibility(c);
       if (run.stop && run.stop.kind !== 'finish') throw run.stop;
-      return c.h.save(detached, name);
+      return c.h.save(detached, name, { owner, partial: !!stop, unblurred: job.unblurred, includeScreens: job.includeScreens,
+        showPrivate: job.showPrivate, timing: { format: 'offview-video', fps, frames: i, durationMs: Math.round(i * dtOut) } });
     });
   }
   catch (e) { await discard(); throw e; }
-  const out = { kind: 'video', mime, bytes: blob.size, width: fmt.W, height: fmt.H, frames: i, durationMs: Math.round(i * dtOut), partial: !!stop, delivery, diag, ...(separate ? { clips: clips.length } : {}), ...omissionReport() };
-  return { status: 'done', ...(stop && { reason: stop.kind }), ...out };
+  const out = { kind: 'video', ...(asShown && { film: asShown.log }), mime, bytes: blob.size, width: fmt.W, height: fmt.H, frames: i, durationMs: Math.round(i * dtOut), partial: !!stop, delivery, diag, ...(separate ? { clips: clips.length } : {}), ...(job.clean ? { lanes: cleanFiles.map(({ file, lane, kind, surface, frames, held }) => ({ file, lane, kind, ...(kind === 'window' && { surface }), frames, ...(held ? { heldMs: held } : {}) })) } : {}), ...omissionReport() };
+  return { status: 'done', ...(stop && { reason: stop.kind }), ...(c.h.personVideo && { unconfirmed: true }), ...out };
 }
+
+// An encoder that never finishes is given up before the watchdog ends the whole export.
+const flushMs = () => Math.min(LIMITS.finishMs, LIMITS.watchdogMs * 0.75);
 
 // H.264 through WebCodecs into MP4 when available; MediaRecorder (real-time paced) otherwise.
 async function openVideoSink(c, total, owner) {
   const { run, fmt, job, canvas, state, scenePlan, h } = c;
   const fps = job.fps;
+  if (c.copy) {
+    const { cfg, stream, frameOf } = c.copy, spool = await openVideoSpool(null, total, { owner, progress: () => run.progress() });
+    c.diag.codecPreference = cfg.hardwareAcceleration;
+    try {
+      return { ...openAvcSpool({ spool, cfg, stream, frameOf, canvas, fps, holdSeconds: 2, encodeMs: LIMITS.encodeMs, finishMs: flushMs(),
+        wait: async (p, ms) => await bounded(p.then(() => true), ms) !== TIMEOUT }), repeatsVerified: true, interrupt: spool.discard };
+    } catch (e) { await spool.discard().catch(() => {}); throw e; }
+  }
   if (videoEncoderLikely()) {
     const base = { width: fmt.W, height: fmt.H, bitrate: job.format === '9x16' ? 5_000_000 : 4_000_000, bitrateMode: 'variable', framerate: fps, latencyMode: 'quality', avc: { format: 'avc' } };
-    for (const cfg of ['avc1.640028', 'avc1.4d0028', 'avc1.42e028'].flatMap(codec =>
-      ['prefer-hardware', 'no-preference'].map(hardwareAcceleration => ({ ...base, codec, hardwareAcceleration })))) {
+    const configs = ['avc1.640028', 'avc1.4d0028', 'avc1.42e028'].flatMap(codec =>
+      ['prefer-hardware', 'no-preference'].map(hardwareAcceleration => ({ ...base, codec, hardwareAcceleration })));
+    if (h.software) configs.unshift(...configs.filter(cfg => cfg.hardwareAcceleration === 'no-preference').map(cfg => ({ ...cfg, hardwareAcceleration: 'prefer-software' })));
+    for (const cfg of configs) {
       let ok = false;
       try { const r = await run.wait(VideoEncoder.isConfigSupported(cfg), LIMITS.setupMs); ok = r !== TIMEOUT && r.supported; } catch (e) { if (e instanceof Stop) throw e; }
       if (ok) {
@@ -2753,7 +3811,7 @@ async function openVideoSink(c, total, owner) {
             for (const term of spool.privacy.self) state.selfTerms.add(term);
           }
           return { ...openAvcSpool({
-            spool, cfg, canvas, fps, audio: c.audio, encodeMs: LIMITS.encodeMs, finishMs: LIMITS.finishMs,
+            spool, cfg, canvas, fps, audio: c.audio, ...(h.software && { frameOf: canvasFrame }), holdSeconds: job.clean ? 2 : 0, encodeMs: LIMITS.encodeMs, finishMs: flushMs(),
             wait: async (p, ms) => await bounded(p.then(() => true), ms) !== TIMEOUT,
             privacyState: () => ({ names: [...state.knownNames], self: [...state.selfTerms] }),
           }), repeatsVerified: true, async interrupt() {
@@ -2771,8 +3829,11 @@ async function openVideoSink(c, total, owner) {
 }
 
 // Fallback without WebCodecs: the recorder only runs while a finished frame is on the canvas, 1/30 s each.
+// It films the canvas as it is, and after a failed check the canvas holds the picture that was refused. A repeated frame
+// is therefore the last picture that was added, put back first.
 function recorderSink(run, canvas, job, fps, spool) {
   const mime = pickMime();
+  const shown = document.createElement('canvas');
   let rec, track;
   let writes = Promise.resolve(), queued = 0, failure;
   const start = () => {
@@ -2789,7 +3850,7 @@ function recorderSink(run, canvas, job, fps, spool) {
     rec.start(1000);
     rec.pause();
   };
-  const close = () => { try { if (rec && rec.state !== 'inactive') rec.stop(); } catch (e) { /* */ } track?.stop(); };
+  const close = () => { try { if (rec && rec.state !== 'inactive') rec.stop(); } catch (e) { /* */ } track?.stop(); shown.width = shown.height = 0; };
   return {
     next: 0, label: 'mediarecorder', mime, close, interrupt: spool.discard, releaseStaging: spool.releaseStaging,
     async discard() { await writes; await spool.discard(); },
@@ -2797,7 +3858,12 @@ function recorderSink(run, canvas, job, fps, spool) {
       await writes;
       if (failure) throw failure;
     },
-    async add() {
+    async add(i, repeat = false) {
+      if (repeat && shown.width === canvas.width) canvas.getContext('2d', { alpha: false }).drawImage(shown, 0, 0);
+      else {
+        if (shown.width !== canvas.width || shown.height !== canvas.height) Object.assign(shown, { width: canvas.width, height: canvas.height });
+        shown.getContext('2d', { alpha: false }).drawImage(canvas, 0, 0);
+      }
       if (!rec) start();
       rec.resume();
       track.requestFrame();
@@ -2819,7 +3885,10 @@ async function verifyDeliveryVisibility(c) {
   if (!c.h.visibility) return;
   if (!c.run.stop) await waitForVisiblePaint(c);
   else if (c.run.stop.kind !== 'finish') throw c.run.stop;
-  if (!studioPaintCurrent(c)) throw new Stop('window-hidden');
+  if (!studioPaintCurrent(c)) {
+    if (c.run.stop?.kind === 'finish') throw new Stop('finish-hidden', 'Studio was hidden before the partial video could be verified. No download was requested.');
+    throw new Stop('window-hidden');
+  }
 }
 
 // ---------- SOP ----------
@@ -2884,12 +3953,14 @@ async function captureSop(c) {
         if (T == null) continue;
         const now = k * 2000;
         // Each screenshot shows the step's own tab: the Director's hysteresis would keep the previous step's tab
-        // on screen whenever that tab was still active around T (REVIEW, round 3: SOP images showing other tabs).
+        // on screen whenever that tab was still active around T (SOP images showing other tabs).
         exportStage.setPinned(s.tabId);
         exportStage.seek(T);
         for (let n = 0; n < 3; n++) exportStage.frame(T, now + n * 100);
         exportStage.frame(T, now + 400);
-        await stageReady(c, T, now + 400);
+        // a page that is only beginning to load has nothing to show: this step has no picture, the others keep theirs
+        if (!await stageReady(c, T, now + 400).then(() => true, e => { if (e?.kind !== 'privacy-stage') throw e; return false; })) { run.progress(); continue; }
+        if (h.native) hideTurned(exportStage.tiles.get(s.tabId)?.r?.iframe?.contentDocument);
         stepAnimations(ui.comp, 5000); // a still per step: a cut or caption animation is shown finished, never half way (a cut fades the new tile in)
         await blurDrained(c, T);
         do { await captureFrame(c, T); } while (!studioPaintCurrent(c));
@@ -2918,8 +3989,9 @@ async function captureSop(c) {
   }
   // A partial SOP lists the steps up to the last screenshot taken.
   const mdRange = stop ? { from: range ? range.from : Math.min(m.start, list[0].s.ts), to: lastCaptured } : range;
-  const opts = job.unblurred ? h.blurOpts() : await studioSopOptions(state, h.blurOpts(), globalThis.ABX?.detect);
-  const md = buildSopMarkdown(exportModel(state, job.showPrivate), { blur: !job.unblurred, detect: globalThis.ABX && ABX.detect, opts, range: mdRange, images, capture: job.capture });
+  const opts = job.unblurred ? uncovered(h.blurOpts()) : await studioSopOptions(state, h.blurOpts(), globalThis.ABX?.detect);
+  const seen = exportModel(state, job.showPrivate);
+  const md = buildSopMarkdown(job.unblurred || job.handOnly ? saidModel(seen) : seen, { blur: true, covered: !job.unblurred && !job.handOnly, detect: globalThis.ABX && ABX.detect, opts, range: mdRange, images, capture: job.capture });
   const zip = makeZipBlob([{ name: 'sop.md', data: md }, ...files]);
   await state.rangeSource?.check();
   await verifyDeliveryVisibility(c);

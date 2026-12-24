@@ -87,6 +87,9 @@ test('simultaneous work is shown one after the other behind one Meanwhile card',
   ]);
   assert.deepEqual(codes(s), ['open', 'meanwhile-card', 'meanwhile']);
   assert.equal(s.why[2].text, 'Lane 2 (sheets.example.com) worked from 0:07 to 0:15 while lane 1 (crm.example.com) was on screen (0:01 to 0:31), so it is shown after it.');
+  // two tabs of one site: the card names the other tab, not the site the viewer is already looking at
+  const same = directStory(timeline({ lanes: [lane(1, 'en.wikipedia.org'), lane(2, 'en.wikipedia.org')], steps }));
+  assert.deepEqual(same.edit.segments[1], { card: { title: 'Meanwhile', text: 'in another en.wikipedia.org tab', ms: 1200 } });
   const b = storyboard(tl).board;
   assert.deepEqual(b.beats.map((x) => [x.id, x.parallel]), [['b1', ['b2']], ['b2', ['b1']]]);
 });
@@ -160,7 +163,7 @@ test('ten tabs fanned out at once: every tab is shown whole, in start order, beh
     lanes.push(lane(n, 'site' + n + '.example.com', { fromMs: n * 200, firstPageMs: n * 200 + 300 }));
     for (let k = 0; k < 6; k++) steps.push(step(3000 + n * 400 + k * 1500, n, 'Clicked item ' + k));
   }
-  const tl = timeline({ lanes, steps });
+  const tl = timeline({ durationMs: 120000, lanes, steps });
   const s = directStory(tl);
   sound(s, tl);
   assert.deepEqual(lanesShown(s), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
@@ -254,10 +257,10 @@ test('storyboard: lanes with their role, beats with what happened and the wait a
 test('storyboard of ten tabs and 400 steps fits a model context and pages by time with stable beat ids', () => {
   const lanes = [], steps = [];
   for (let n = 1; n <= 10; n++) {
-    lanes.push(lane(n, 'workspace-' + n + '.example.com', { toMs: 600000 }));
-    for (let k = 0; k < 40; k++) steps.push(step(2000 + k * 14000 + n * 900, n, 'Clicked the long name of button number ' + k + ' in the settings panel of tab ' + n));
+    lanes.push(lane(n, 'workspace-' + n + '.example.com', { toMs: 1200000 }));
+    for (let k = 0; k < 40; k++) steps.push(step(2000 + k * 29000 + n * 2800, n, 'Clicked the long name of button number ' + k + ' in the settings panel of tab ' + n));
   }
-  const tl = timeline({ durationMs: 600000, lanes, steps });
+  const tl = timeline({ durationMs: 1200000, lanes, steps });
   const { board, story } = storyboard(tl);
   assert.equal(story.beats.length, 400);
   assert.ok(JSON.stringify(board).length <= STORY.boardChars, String(JSON.stringify(board).length));
@@ -382,14 +385,14 @@ test('a tab that was opened and read has no event after its page: it is read, no
 });
 
 test('a recording with more beats than one walkthrough holds: every beat has an id and a page, the default cut is the first part and says so', () => {
-  // ten tabs, 41 separate actions each, six seconds apart and staggered: 410 beats
+  // ten tabs, 41 separate actions each, one after the other: 410 beats that are shorter together than the recording
   const lanes = [], steps = [];
   for (let n = 1; n <= 10; n++) {
-    lanes.push(lane(n, 'site' + n + '.example.com', { toMs: 300000 }));
-    for (let k = 0; k < 41; k++) steps.push(step(2000 + k * 6000 + n * 500, n, 'Clicked item ' + k));
+    lanes.push(lane(n, 'site' + n + '.example.com', { toMs: 1500000 }));
+    for (let k = 0; k < 41; k++) steps.push(step(2000 + k * 35000 + n * 3500, n, 'Clicked item ' + k));
   }
-  const notes = [{ t: 500, lane: 1, title: 'Task', text: 'Check every item' }, { t: 20000, lane: 1, title: 'First pass', text: '' }, { t: 250000, lane: 1, title: 'Last pass', text: '' }, { t: 290000, lane: null, title: 'Result', text: 'All 410 checked' }];
-  const tl = timeline({ durationMs: 300000, lanes, steps, notes });
+  const notes = [{ t: 500, lane: 1, title: 'Task', text: 'Check every item' }, { t: 100000, lane: 1, title: 'First pass', text: '' }, { t: 1250000, lane: 1, title: 'Last pass', text: '' }, { t: 1450000, lane: null, title: 'Result', text: 'All 410 checked' }];
+  const tl = timeline({ durationMs: 1500000, lanes, steps, notes });
   const story = directStory(tl);
   assert.equal(story.beats.length, 410);
   const cards = story.edit.segments.filter((x) => x.card).map((x) => x.card.title);
@@ -419,7 +422,7 @@ test('a recording with more beats than one walkthrough holds: every beat has an 
   // clip. Every card is shown once across the two parts.
   const last = story.beats[story.partial.beats - 1], next = story.beats[story.partial.beats];
   const gapAt = Math.max(last.to, next.from - 1);
-  const withGap = timeline({ durationMs: 300000, lanes, steps, notes: [...notes, { t: gapAt, lane: 1, title: 'In the gap', text: '' }] });
+  const withGap = timeline({ durationMs: 1500000, lanes, steps, notes: [...notes, { t: gapAt, lane: 1, title: 'In the gap', text: '' }] });
   const first = directStory(withGap), second = applyDirection({ offviewDirection: 1, range: { from: first.partial.next, to: 'b410' } }, withGap);
   const titles = (x) => x.edit.segments.filter((y) => y.card).map((y) => y.card.title);
   assert.equal(titles(first).filter((t) => t === 'In the gap').length + titles(second).filter((t) => t === 'In the gap').length, 1, 'once across the two parts');
@@ -428,7 +431,7 @@ test('a recording with more beats than one walkthrough holds: every beat has an 
   assert.deepEqual([titles(first).includes('In the gap'), gapIndex >= 0, second.edit.segments.slice(gapIndex + 1).some((x) => !x.card && x.from >= gapAt)], [false, true, true], 'it is in the rest, before the beat it leads into');
   // the same for a card written at the very moment the next beat starts
   const boundary = first.beats.find((b) => b.id === first.partial.next).from;
-  const edge = timeline({ durationMs: 300000, lanes, steps, notes: [...notes, { t: boundary, lane: 1, title: 'At the edge', text: '' }] });
+  const edge = timeline({ durationMs: 1500000, lanes, steps, notes: [...notes, { t: boundary, lane: 1, title: 'At the edge', text: '' }] });
   const e1 = directStory(edge);
   assert.equal(e1.beats.find((b) => b.id === e1.partial.next).from, boundary);
   const e2 = applyDirection({ offviewDirection: 1, range: { from: e1.partial.next, to: 'b410' } }, edge);
@@ -436,7 +439,10 @@ test('a recording with more beats than one walkthrough holds: every beat has an 
   // the part, kept as its range, is the same cut again with these cards in the recording (and so stays changeable)
   for (const [part, of] of [[first, withGap], [e1, edge]]) assert.deepEqual(applyDirection(directionOf(part), of).edit, part.edit);
   // a card written while the part's last beat was running leads into the next beat too; one written before it is in the part
-  const during = timeline({ durationMs: 300000, lanes, steps, notes: [...notes, { t: last.from + 1, lane: 1, title: 'During the last', text: '' }, { t: last.from, lane: 1, title: 'Before the last', text: '' }] });
+  // (two more cards take the room of two clips, so the part ends a little earlier)
+  const roomy = directStory(timeline({ durationMs: 1500000, lanes, steps, notes: [...notes, ...[600, 700].map((t) => ({ t, lane: 1, title: 'A card', text: '' }))] }));
+  const end = story.beats[roomy.partial.beats - 1];
+  const during = timeline({ durationMs: 1500000, lanes, steps, notes: [...notes, { t: end.from + 1, lane: 1, title: 'During the last', text: '' }, { t: end.from, lane: 1, title: 'Before the last', text: '' }] });
   const d1 = directStory(during), d2 = applyDirection({ offviewDirection: 1, range: { from: d1.partial.next, to: 'b410' } }, during);
   assert.deepEqual([titles(d1).includes('Before the last'), titles(d1).includes('During the last'), titles(d2).includes('During the last'), titles(d2).includes('Before the last')], [true, false, true, false]);
   assert.deepEqual(applyDirection(directionOf(d1), during).edit, d1.edit);
@@ -581,7 +587,7 @@ test('a long request: the card ends where a sentence ends, the panel has the con
   assert.ok(text.length <= EDIT_LIMITS.maxCardText && /[a-z]…$/.test(text) && run.startsWith(text.slice(0, -1) + ' '), text);
 });
 
-test('waits: auto before a cut to another tab: the page on screen that changes plays fast, or else the page the cut goes to; a still wait is cut', () => {
+test('waits: auto before a cut to another tab: the stretch in which a page changes plays fast, on the tab that changes; a still wait is cut', () => {
   // the shop works at 2 s, the supplier at 14 s, the shop at 34 s, the supplier at 50 s: every wait ends in a cut
   const at = (changing) => {
     const tl = timeline({ durationMs: 60000, lanes: [lane(1, 'shop.example'), lane(2, 'supplier.example')],
@@ -595,16 +601,18 @@ test('waits: auto before a cut to another tab: the page on screen that changes p
   const still = at([]);
   assert.deepEqual(cut(still), [[1, 1300, 3500, 1], [2, 13300, 15500, 1], [1, 33300, 35500, 1], [2, 49300, 51500, 1]], 'nothing changes: every wait is cut');
   assert.deepEqual(codes(still), ['open', 'cutaway', 'return', 'return']);
-  // the shop's page fills in after its work: that wait plays fast on the shop, then the cut to the supplier
+  // the shop's page fills in after its work: the 5 to 9 s it changes in (with half a second before and a second after)
+  // plays fast on the shop, the still seconds around it are cut, then the cut to the supplier
   const filling = at([{ lane: 1, fromMs: 5000, toMs: 9000 }]);
-  assert.deepEqual(cut(filling), [[1, 1300, 3500, 1], [1, 3500, 13300, 4.9], [2, 13300, 15500, 1], [1, 33300, 35500, 1], [2, 49300, 51500, 1]]);
+  assert.deepEqual(cut(filling), [[1, 1300, 3500, 1], [1, 4500, 10000, 2.75], [2, 13300, 15500, 1], [1, 33300, 35500, 1], [2, 49300, 51500, 1]]);
   assert.deepEqual(codes(filling), ['open', 'wait', 'cutaway', 'return', 'return']);
-  assert.equal(filling.why[1].text, 'Lane 1 (shop.example) waits with nothing happening from 0:03 to 0:13 while its page changes, played at 4.9×.');
+  assert.equal(filling.why[1].text, 'Lane 1 (shop.example) waits with nothing happening from 0:04 to 0:10 while its page changes, played at 2.75×.');
   assert.equal(filling.why[2].text, still.why[1].text, 'the cut-away keeps its own reason');
   // the supplier is on screen and still; the shop, where the cut goes back to, is loading: its load plays fast
   const loading = at([{ lane: 1, fromMs: 20000, toMs: 30000 }]);
-  assert.deepEqual(cut(loading), [[1, 1300, 3500, 1], [2, 13300, 15500, 1], [1, 15500, 33300, 8], [1, 33300, 35500, 1], [2, 49300, 51500, 1]]);
+  assert.deepEqual(cut(loading), [[1, 1300, 3500, 1], [2, 13300, 15500, 1], [1, 19500, 31000, 5.75], [1, 33300, 35500, 1], [2, 49300, 51500, 1]]);
   assert.deepEqual(codes(loading), ['open', 'cutaway', 'wait', 'return', 'return']);
+  assert.equal(loading.why[2].text, 'Lane 1 (shop.example) changes while no tab is worked on from 0:19 to 0:31, played at 5.75×.');
   assert.deepEqual(loading.shots.map((x) => x.beat || null), ['b1', 'b2', null, 'b3', 'b4']);
   // with waits: 'cut' none of them plays
   const tl = timeline({ durationMs: 60000, lanes: [lane(1, 'shop.example'), lane(2, 'supplier.example')], steps: [step(2000, 1, 'Clicked Search'), step(14000, 2, 'Clicked Quote')], changing: [{ lane: 1, fromMs: 5000, toMs: 9000 }] });
@@ -612,17 +620,17 @@ test('waits: auto before a cut to another tab: the page on screen that changes p
   assert.deepEqual(codes(directStory(tl)), ['open', 'wait', 'handoff']);
 });
 
-test('waits: auto is the walkthrough rule: a wait where the page changes plays fast-forward, a wait where nothing changes is cut', () => {
+test('waits: auto is the walkthrough rule: the stretch of a wait where a page changes plays fast-forward, still time is cut', () => {
   // one tab: work at 2 s, a slow page that fills from 5 to 25 s, work at 30 s, 60 s of nothing, work at 92 s
   const base = { lanes: [lane(1, 'app.example.com')], steps: [step(2000, 1, 'Clicked Search'), step(30000, 1, 'Clicked Open'), step(92000, 1, 'Clicked Save')], durationMs: 100000 };
   const tl = timeline({ ...base, changing: [{ lane: 1, fromMs: 5000, toMs: 25000 }] });
   tl.lanes[0].toMs = 100000;
   const s = directStory(tl);
   sound(s, tl);
-  assert.deepEqual(s.edit.segments.map((x) => [x.from, x.to, x.speed || 1]), [[1300, 3500, 1], [3500, 29300, 8], [29300, 31500, 1], [91300, 93500, 1]],
-    'the 25.8 s wait with a changing page plays 8x (3.2 s of video); the 59.8 s wait where nothing changes is cut');
+  assert.deepEqual(s.edit.segments.map((x) => [x.from, x.to, x.speed || 1]), [[1300, 3500, 1], [4500, 26000, 8], [29300, 31500, 1], [91300, 93500, 1]],
+    'the 21.5 s in which the page changes plays 8x (2.7 s of video), the still seconds around it are cut; the 59.8 s wait where nothing changes is cut');
   assert.deepEqual(codes(s), ['open', 'wait', 'continue', 'continue']);
-  assert.equal(s.why[1].text, 'Lane 1 (app.example.com) waits with nothing happening from 0:03 to 0:29 while its page changes, played at 8×.');
+  assert.equal(s.why[1].text, 'Lane 1 (app.example.com) waits with nothing happening from 0:04 to 0:26 while its page changes, played at 8×.');
   assert.match(s.why[2].text, /The 25\.8 s before it \(with nothing happening\) play fast: the page changes\.$/);
   assert.match(s.why[3].text, /The 59\.8 s before it \(with nothing happening\) are cut: nothing on the page changes\.$/);
   assert.equal(s.shots.length, s.edit.segments.length);
@@ -630,7 +638,7 @@ test('waits: auto is the walkthrough rule: a wait where the page changes plays f
   // a beat left out by a direction is work, not waiting: the time that holds it is cut, never played fast
   const moving = timeline({ ...base, changing: [{ lane: 1, fromMs: 5000, toMs: 80000 }] });
   moving.lanes[0].toMs = 100000;
-  assert.deepEqual(directStory(moving).edit.segments.map((x) => [x.from, x.to, x.speed || 1]), [[1300, 3500, 1], [3500, 29300, 8], [29300, 31500, 1], [31500, 91300, 9.97], [91300, 93500, 1]]);
+  assert.deepEqual(directStory(moving).edit.segments.map((x) => [x.from, x.to, x.speed || 1]), [[1300, 3500, 1], [4500, 29300, 8], [29300, 31500, 1], [31500, 81000, 8.25], [91300, 93500, 1]]);
   const without = applyDirection({ offviewDirection: 1, drop: ['b2'] }, moving);
   assert.equal(without.ok, true, without.errors.join('; '));
   assert.deepEqual(without.edit.segments.map((x) => [x.from, x.to, x.speed || 1]), [[1300, 3500, 1], [91300, 93500, 1]], 'nothing of 0:03 to 1:31, where the dropped click is, is shown');
@@ -640,22 +648,24 @@ test('waits: auto is the walkthrough rule: a wait where the page changes plays f
   tl2.lanes[0].toMs = 100000;
   const noted = directStory(tl2);
   assert.equal(noted.ok, true, noted.errors.join('; '));
-  assert.deepEqual(noted.edit.segments.map((x) => (x.card ? x.card.title : [x.from, x.to, x.speed || 1])), [[1300, 3500, 1], [3500, 29300, 8], 'Results', [29300, 31500, 1], 'Saving', [91300, 93500, 1]]);
+  assert.deepEqual(noted.edit.segments.map((x) => (x.card ? x.card.title : [x.from, x.to, x.speed || 1])), [[1300, 3500, 1], [4500, 26000, 8], 'Results', [29300, 31500, 1], 'Saving', [91300, 93500, 1]]);
   assert.deepEqual(codes(noted), ['open', 'wait', 'chapter', 'continue', 'chapter', 'continue']);
   assert.match(noted.why[3].text, /play fast: the page changes\.$/);
   assert.match(noted.why[5].text, /are cut: nothing on the page changes\.$/);
   assert.deepEqual(noted.shots.map((x) => x.beat || (x.note != null ? 'note' : null)), ['b1', null, 'note', 'b2', 'note', 'b3']);
-  // the rule's own numbers: a short wait takes 2 s, a long one at most 6 s, and past two minutes the last two at 20x
+  // the rule's own numbers, over the stretch that changes: a short one takes 2 s (or as long as it is), a long one at
+  // most 6 s, and past two minutes the last two at 20x; a single change is shown as it happens, the still rest is cut
   const waitOf = (ms, changing) => {
     const t = timeline({ lanes: [lane(1, 'a.example')], steps: [step(2000, 1, 'Clicked A'), step(4500 + ms, 1, 'Clicked B')], durationMs: ms + 10000, changing });
     t.lanes[0].toMs = ms + 10000;
     const seg = directStory(t).edit.segments;
     return seg.length === 3 ? [seg[1].from, seg[1].to, seg[1].speed || 1] : null;
   };
-  assert.deepEqual(waitOf(6000, [{ lane: 1, fromMs: 5000, toMs: 6000 }]), [3500, 9800, 3.15], 'a 6.3 s wait: 2 s of video');
-  assert.deepEqual(waitOf(100000, [{ lane: 1, fromMs: 50000, toMs: 50000 }]), [3500, 103800, 16.72], 'a 100 s wait: 6 s of video');
-  assert.deepEqual(waitOf(400000, [{ lane: 1, fromMs: 5000, toMs: 6000 }]), [283800, 403800, 20], 'a 400 s wait: its last two minutes at 20x');
-  assert.equal(waitOf(100000, [{ lane: 2, fromMs: 50000, toMs: 50000 }]), null, 'a change in another tab is not a change of the page on screen');
+  assert.deepEqual(waitOf(6000, [{ lane: 1, fromMs: 5000, toMs: 6000 }]), [4500, 7000, 1.25], 'a 6.3 s wait that changes for 2.5 s: 2 s of video');
+  assert.deepEqual(waitOf(100000, [{ lane: 1, fromMs: 50000, toMs: 50000 }]), [49500, 51000, 1], 'one change in a 100 s wait: 1.5 s around it, not 6 s of a still page');
+  assert.deepEqual(waitOf(400000, [{ lane: 1, fromMs: 5000, toMs: 6000 }]), [4500, 7000, 1.25], 'a 400 s wait that changes once near its start');
+  assert.deepEqual(waitOf(400000, [{ lane: 1, fromMs: 5000, toMs: 395000 }]), [276000, 396000, 20], 'a 400 s wait that keeps changing: its last two minutes at 20x');
+  assert.equal(waitOf(100000, [{ lane: 2, fromMs: 50000, toMs: 50000 }]), null, 'a change in a tab the recording does not have');
   assert.equal(waitOf(100000, [{ lane: 1, fromMs: 2500, toMs: 3500 }]), null, 'a change that ended before the wait');
   assert.equal(waitOf(100000, undefined), null, 'a timeline that was not scanned for changes cuts every wait');
   // the other words still do what they say
@@ -680,4 +690,57 @@ test('waits: auto shares one budget of 1:30 of fast-forward across the whole wal
   assert.equal(waits.length, 40);
   const video = waits.reduce((sum, x) => sum + (x.to - x.from) / x.speed, 0);
   assert.ok(video > 89000 && video < 91000, 'all waits together: ' + Math.round(video) + ' ms');
+});
+
+test('a card made from an answer shows its words without Markdown marks; the person\'s request stays as typed', () => {
+  const steps = [step(2000, 1, 'Clicked New'), step(20000, 1, 'Clicked Save')];
+  const tl = timeline({ lanes: [lane(1, 'app.example.com')], steps });
+  tl.conversation = [{ t: 200, role: 'person', intent: 'instruction', text: 'Which is **highest**?' },
+    { t: 25000, role: 'agent', intent: 'result', text: '**Ben Nevis is the highest**, at 1,345 m. `Snowdon` is 1,085 m.' }];
+  const cards = directStory(tl).edit.segments.filter(x => x.card).map(x => x.card.title + ': ' + x.card.text);
+  assert.deepEqual(cards, ['The request: Which is **highest**?', 'Result: Ben Nevis is the highest, at 1,345 m. Snowdon is 1,085 m.']);
+  // a list in the answer: each item starts with a bullet, not with a hyphen in the middle of the line
+  tl.conversation[1].text = '**Python 3.15.3** is the newest.\n\n- Python: python.org/downloads\n* Go: go.dev/dl\n- **Not found:** the Node.js version, 3 - 1 tries';
+  const [, result] = directStory(tl).edit.segments.filter(x => x.card).map(x => x.card.text);
+  assert.equal(result.replace(/\s+/g, ' '), 'Python 3.15.3 is the newest. • Python: python.org/downloads • Go: go.dev/dl • Not found: the Node.js version, 3 - 1 tries');
+  tl.conversation[0].text = '- keep my dash';
+  assert.equal(directStory(tl).edit.segments.filter(x => x.card)[0].card.text, '- keep my dash', 'what the person wrote stays as typed');
+});
+
+test('a recording with a name opens on it: the name with the request under it, one card for three seconds', () => {
+  const steps = [step(2000, 1, 'Clicked New'), step(20000, 1, 'Clicked Save')];
+  const tl = timeline({ lanes: [lane(1, 'app.example.com')], steps });
+  tl.conversation = [{ t: 200, role: 'person', intent: 'instruction', text: 'Which are the newest versions? Look on each site.' }, { t: 25000, role: 'agent', intent: 'result', text: 'Python 3.15.3.' }];
+  const plain = directStory(tl), named = directStory(tl, { name: '  Compare three language releases ' });
+  assert.equal(plain.edit.title, undefined);
+  assert.deepEqual(plain.edit.segments.filter(x => x.card).map(x => x.card.title), ['The request', 'Result'], 'without a name the request is a card of its own, as before');
+  assert.deepEqual(named.edit.title, { text: 'Compare three language releases', subtitle: 'Which are the newest versions? Look on each site.', ms: 3000 });
+  assert.deepEqual(named.edit.segments.filter(x => x.card).map(x => x.card.title), ['Result'], 'the request is not shown twice');
+  assert.equal(named.titleMessage, 'm1');
+  assert.equal(named.titleNote, null);
+  sound(named, tl);
+  assert.ok(named.durationMs < plain.durationMs, 'the film is shorter by the difference of the two cards');
+  // a long request is cut to a title card's subtitle at a word
+  tl.conversation[0].text = 'Compare the releases. ' + 'Then read every download page and write down the version, the date and the size. '.repeat(4);
+  const long = directStory(tl, { name: 'Compare releases' }).edit.title.subtitle;
+  assert.ok(long.length <= 200 && /[.…]$/.test(long), long);
+  // a Task note keeps the title, and the request keeps its own card
+  const noted = timeline({ lanes: [lane(1, 'app.example.com')], steps });
+  noted.notes = [{ t: 500, lane: 1, title: 'Task', text: 'File the report' }];
+  noted.conversation = tl.conversation;
+  const withNote = directStory(noted, { name: 'Compare releases' });
+  assert.deepEqual(withNote.edit.title, { text: 'File the report' });
+  assert.equal(withNote.titleMessage, null);
+});
+
+test('a card names no folder of the person, whether it comes from a message or a note', () => {
+  const steps = [step(2000, 1, 'Clicked New'), step(20000, 1, 'Clicked Save')], where = 'The report is in /home/jordan-examplesson/project/report.md. The total is 412.';
+  const said = timeline({ lanes: [lane(1, 'app.example.com')], steps });
+  said.conversation = [{ t: 25000, role: 'agent', intent: 'result', text: where }];
+  const noted = timeline({ lanes: [lane(1, 'app.example.com')], steps });
+  noted.notes = [{ t: 25000, lane: 1, title: 'Result', text: where }];
+  for (const tl of [said, noted]) {
+    const [card] = directStory(tl).edit.segments.filter(x => x.card);
+    assert.deepEqual([card.card.title, card.card.text], ['Result', 'The report is in [local file]. The total is 412.']);
+  }
 });

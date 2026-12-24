@@ -87,7 +87,7 @@ export function planCleanup(sessions, policy, opts = {}) {
   return { ids, freedBytes, totalBefore, totalAfter: totalBefore - freedBytes };
 }
 
-// Trim by range (REVIEW 8.3.6), per page: keep from the last chunk with a full snapshot at or before
+// Trim by range, per page: keep from the last chunk with a full snapshot at or before
 // 'from' through the last chunk that starts at or before 'to'. Returns the keys to delete.
 export function planRangeTrim(chunks, from, to) {
   const byPage = new Map();

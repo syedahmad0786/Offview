@@ -67,9 +67,9 @@ test('router: start with scopes, startedBy, marker; idempotent per caller; confl
   assert.match(res.error.hint, /sessionKey/);
   assert.equal((await r.handle(req('start', { follow: ['mail.google.com'] }, { agent: 'claude-code' }), { via: 'native' })).error.code, 'bad_request');
   assert.equal(db.started.length, 0);
-  res = await r.handle(req('start', { scope: 'tabs', tabIds: [11], quality: 'lite', strict: true, label: 'agent: invoices' }, { agent: 'claude-code' }), { via: 'native' });
+  res = await r.handle(req('start', { scope: 'all', quality: 'lite', strict: true, label: 'agent: invoices' }, { agent: 'claude-code' }), { via: 'native' });
   assert.equal(res.ok, true, JSON.stringify(res));
-  assert.deepEqual(db.started[0], { quality: 'lite', strict: true, startedBy: { agent: 'claude-code', via: 'native', keyed: false }, scope: 'tabs', tabIds: [11] });
+  assert.deepEqual(db.started[0], { quality: 'lite', strict: true, startedBy: { agent: 'claude-code', via: 'native', keyed: false }, scope: 'all' });
   assert.equal(res.result.sessionId, 's5000');
   assert.equal(res.result.reused, false);
   assert.equal(db.steps.get('s5000').at(-1).label, 'agent: invoices');
@@ -105,8 +105,6 @@ test('router: start scope variants and their errors', async () => {
     [{ scope: 'all' }, { scope: 'all', claimOnly: undefined }],
     [{ scope: 'window', windowId: 2 }, { scope: 'window', windowId: 2 }],
     [{ scope: 'window' }, { scope: 'window', windowId: null }],
-    [{ tabIds: [12, 11, 12] }, { scope: 'tabs', tabIds: [12, 11], claimOnly: undefined }],
-    [{ scope: 'tab', tabIds: [12, 11] }, { scope: 'tab', tabIds: [12] }],
     // URL patterns (keyed only) are a rule for tabs opened later: no open tab is handed to the recorder
     [{ sessionKey: 'k-urls', scope: 'urls', urls: ['nowhere.example'], follow: ['mail.google.com'] }, { scope: 'tabs', tabIds: [], claimOnly: true, follow: ['mail.google.com', 'nowhere.example'] }],
     [{ sessionKey: 'k-urls', urls: ['mail.google.com'] }, { scope: 'tabs', tabIds: [], claimOnly: true, follow: ['mail.google.com'] }],
@@ -123,7 +121,18 @@ test('router: start scope variants and their errors', async () => {
   const r = createRouter(deps);
   assert.equal((await r.handle(req('start', { tabIds: [404] }))).error.code, 'not_found');
   assert.equal((await r.handle(req('start', { scope: 'tabs' }))).error.code, 'bad_request');
-  // "the active tab" is whatever the person is looking at: an agent recording takes an open tab only by its id
+  // a tab that is open at the start is somebody's own: naming its number is refused, and the answer does not describe it
+  for (const args of [{ tabIds: [12, 11, 12] }, { scope: 'tabs', tabIds: [11] }, { scope: 'tab', tabIds: [12] }, { sessionKey: 'k', tabIds: [11] }]) {
+    const { deps, db } = fakeDeps();
+    for (const ctx of [{ via: 'native' }, { via: 'page', callerTab: { id: 20 } }, { via: 'message' }]) {
+      const res = await createRouter(deps).handle(req('start', args), ctx);
+      assert.deepEqual([res.error.code, res.error.message], ['not_yours', 'This tab was open before the recording started, so it is not recorded.']);
+      assert.match(res.error.hint, /new tab of your own/);
+      assert.doesNotMatch(JSON.stringify(res), /https?:|google|highlevel/i);
+    }
+    assert.equal(db.started.length, 0, 'nothing starts');
+  }
+  // "the active tab" is whatever the person is looking at
   const active = await r.handle(req('start', { scope: 'tab' }));
   assert.equal(active.error.code, 'bad_request');
   assert.match(active.error.message, /tab id/);
@@ -148,7 +157,7 @@ test('router: list, get and status redact emails, phones and blur terms; raw nee
   res = await r.handle(req('recording.get', { id: 's1000' }));
   assert.equal(res.ok, true);
   const text = JSON.stringify(res.result);
-  assert.doesNotMatch(text, /sara\.ahmed@northwind\.test/);
+  assert.doesNotMatch(text, /sara\.ahmed@northwind\.io/);
   assert.doesNotMatch(text, /300 1234567/);
   assert.match(text, /\[email\]/);
   assert.equal(res.result.steps.length, 2);
@@ -161,7 +170,7 @@ test('router: list, get and status redact emails, phones and blur terms; raw nee
   res = await r.handle(req('recording.get', { id: 's1000' }));
   assert.doesNotMatch(JSON.stringify(res.result), /sara\.ahmed@/, 'setting alone does not unredact');
   res = await r.handle(req('recording.get', { id: 's1000', raw: true }));
-  assert.match(JSON.stringify(res.result), /sara\.ahmed@northwind\.test/);
+  assert.match(JSON.stringify(res.result), /sara\.ahmed@northwind\.io/);
   assert.equal(res.result.redacted, false);
   res = await r.handle(req('recording.get', { id: 'nope' }));
   assert.equal(res.error.code, 'not_found');
@@ -173,7 +182,19 @@ test('router: list, get and status redact emails, phones and blur terms; raw nee
   assert.deepEqual(res.result.tabs.map((t) => [t.tabId, t.recordable]), [[11, true], [12, true], [13, false]]);
 });
 
-test('router: SOP and export are redacted by default; export masks every page text and attribute value', async () => {
+test('router: only the agents\' own library makes files without blur, as the stored setting says or as the call asks', async () => {
+  for (const [managed, on, args, covered] of [
+    [true, false, { blurred: false }, false], [true, true, { blurred: false }, true], [true, false, {}, true], [true, false, { blurred: true }, true],
+    [true, true, { unblurred: true }, false], [true, true, { blurred: false, unblurred: true }, false], [false, false, { blurred: false }, true], [false, false, { unblurred: true }, true]]) {
+    const { deps, db } = fakeDeps({ managed: () => managed });
+    db.settings = { ...db.settings, blur: { ...db.settings.blur, enabled: on } };
+    const { ok, result } = await createRouter(deps).handle(req('recording.sop', { id: 's1000', ...args }));
+    assert.deepEqual([ok, result?.redacted, /sara\.ahmed/.test(result?.markdown)], [true, covered, !covered], JSON.stringify([managed, on, args]));
+  }
+});
+
+test('router: SOP and export are redacted by default; export masks every page text and attribute value', async (t) => {
+  t.mock.method(Math, 'random', () => 0.5); // the export's salt: a random one can spell "msg" in a hashed name by chance
   const { deps, db } = fakeDeps();
   const r = createRouter(deps);
   let res = await r.handle(req('recording.sop', { id: 's1000' }));
@@ -254,6 +275,7 @@ test('router: delete respects Keep and the running recording; keep, open, video,
   assert.deepEqual(res.result.changed, ['quality', 'exclusions', 'blur']);
   assert.equal(db.settings.quality, 'lite');
   assert.equal(db.settings.blur.amounts, true);
+  assert.equal(db.settings.studioAmounts, true, 'the same switch Studio and agent exports read');
   assert.deepEqual(db.settings.blur.terms, ['Northwind'], 'terms survive a blur patch');
   res = await r.handle(req('settings.set', {}));
   assert.equal(res.error.code, 'bad_request');
@@ -291,15 +313,97 @@ test('missing or overflowed typed protection refuses protected output without bl
   const router = createRouter(deps);
   for (const typed of [{ h: ['tag'] }, { h: [], overflow: true }]) {
     Object.assign(db.sessions.get('s1000'), { typed, name: 'Fixture Title' });
-    for (const cmd of ['recording.get', 'recording.sop', 'recording.export']) {
+    // a recording whose list of typed words is full can still be read back, without anything that can hold a word
+    for (const cmd of typed.overflow ? ['recording.sop', 'recording.export'] : ['recording.get', 'recording.sop', 'recording.export']) {
       const res = await router.handle(req(cmd, { id: 's1000' }));
       assert.equal(res.error?.code, 'forbidden', cmd);
       assert.doesNotMatch(JSON.stringify(res), /Fixture Title/);
+      // after overflow the next step is not the person's settings: the answer says what still works
+      if (typed.overflow) assert.equal(res.error.hint, 'More different words were typed than Offview can cover for sure, so this is not given out. The recording is complete; the person can open it with offview studio s1000. Exports without blur work.', cmd);
+      else assert.equal(res.error.hint, undefined, cmd);
     }
     const list = await router.handle(req('recordings.list', {}));
     assert.ok(list.ok);
     assert.equal(list.result.recordings.find(s => s.id === 's1000').name, '[hidden]');
   }
+});
+
+test('show answers for a recording that says overflow, with times, counts and sites and nothing that can hold a typed word', async () => {
+  const { deps, db } = fakeDeps();
+  const router = createRouter(deps);
+  const s = db.sessions.get('s1000');
+  Object.assign(s, { typed: { h: ['tag'], overflow: true }, name: 'Fixture Title', asideReport: { chat: { reply: 'Fixture Reply' } } });
+  db.steps.get('s1000').push({ sessionId: 's1000', tabId: 11, ts: 4000, kind: 'chat', role: 'agent', text: 'Fixture Message' }, { sessionId: 's1000', tabId: 11, ts: 5000, kind: 'gap', reason: 'paused', from: 5000, to: 9000 });
+  for (const args of [{ id: 's1000' }, { id: 's1000', steps: false }]) {
+    const res = await router.handle(req('recording.get', args));
+    assert.ok(res.ok, JSON.stringify(res));
+    const { recording, notice, typedOverflow, steps } = res.result;
+    assert.equal(notice, 'More different words were typed than Offview can cover for sure, so titles, steps and text are left out here. The recording is complete; the person can open it with offview studio s1000. Exports without blur work.');
+    assert.equal(typedOverflow, true);
+    assert.equal(steps, undefined, 'no steps are listed');
+    assert.deepEqual([recording.id, recording.name, recording.startedAt, recording.endedAt, recording.tabs, recording.capturedTabs, recording.clicks, recording.messages, recording.gaps],
+      ['s1000', '', 1000, 61000, 2, 2, 1, 1, 1]);
+    assert.ok(recording.steps >= 1 && Number.isFinite(recording.durationMs));
+    assert.deepEqual(recording.sites.map(x => Object.keys(x).sort().join()), recording.sites.map(() => 'host,interactions,tabs'), 'a site is its host name and two counts');
+    assert.ok(recording.sites.some(x => x.host === 'mail.google.com'));
+    // nothing a person typed, read or was sent: no title, address, step, message or name of a site
+    assert.doesNotMatch(JSON.stringify(res), /Fixture|sara|northwind|Reply|Phone|Inbox|https?:|#inbox|Gmail/i);
+  }
+  // with the person's leave for raw output it is the whole recording as before
+  db.agent.allowRaw = true;
+  const raw = await router.handle(req('recording.get', { id: 's1000', raw: true }));
+  assert.equal(raw.result.recording.name, 'Fixture Title');
+  assert.equal(raw.result.notice, undefined);
+});
+
+// "The recording is complete; the person can open it ... Exports without blur work." is said only where it is true.
+const LEFT_OUT = 'More different words were typed than Offview can cover for sure, so titles, steps and text are left out here.';
+const COMPLETE = / The recording is complete; the person can open it with offview studio s1000\. Exports without blur work\.$/;
+const overflowed = (more = {}) => {
+  const { deps, db } = fakeDeps();
+  Object.assign(db.sessions.get('s1000'), { typed: { h: ['tag'], overflow: true }, name: 'Fixture Title', ...more });
+  return { router: createRouter(deps), db };
+};
+
+test('show after overflow, while it still records: it does not say complete, nor that Studio opens it', async () => {
+  const { router, db } = overflowed({ endedAt: null });
+  db.state = { recording: true, sessionId: 's1000' };
+  const res = await router.handle(req('recording.get', { id: 's1000' }));
+  assert.ok(res.ok, JSON.stringify(res));
+  assert.equal(res.result.notice, LEFT_OUT);
+  assert.equal(res.result.recording.endedAt ?? null, null);
+  const ended = await overflowed().router.handle(req('recording.get', { id: 's1000' }));
+  assert.match(ended.result.notice, COMPLETE, 'an ended, whole one says it');
+});
+
+test('show after overflow, of a damaged recording: it does not say complete', async () => {
+  const res = await overflowed({ damaged: { chunks: 3, all: false } }).router.handle(req('recording.get', { id: 's1000' }));
+  assert.equal(res.result.notice, LEFT_OUT);
+  assert.deepEqual(res.result.recording.damaged, { chunks: 3, all: false }, 'the damage is still said');
+  // the refusal of a covered export of it does not say so either
+  const sop = await overflowed({ damaged: { chunks: 3, all: false } }).router.handle(req('recording.sop', { id: 's1000' }));
+  assert.equal(sop.error.hint, 'More different words were typed than Offview can cover for sure, so this is not given out.');
+});
+
+test('show after overflow, of a recording a crash ended: it does not say complete', async () => {
+  const res = await overflowed({ stopReason: 'interrupted', interrupted: { at: 70000, keptUntil: 60000 } }).router.handle(req('recording.get', { id: 's1000' }));
+  assert.equal(res.result.notice, LEFT_OUT);
+  assert.deepEqual(res.result.recording.interrupted, { at: 70000, keptUntil: 60000 }, 'the interruption is still said');
+});
+
+test('show after overflow, with a typed password that was not cleaned out: that is said first, and nothing promises an export', async () => {
+  const res = await overflowed({ cleaning: 'run:1', sourceRevision: 'r1' }).router.handle(req('recording.get', { id: 's1000' }));
+  assert.ok(res.ok, JSON.stringify(res));
+  assert.equal(res.result.notice, 'A password was typed in this recording and its clean-up has not finished, so the recording may still show that password. Only the person can export it, from Studio or the Library, after reading this. ' + LEFT_OUT);
+  assert.doesNotMatch(res.result.notice, /Exports without blur work|is complete/);
+});
+
+test('show after overflow leaves out what an automatic export said', async () => {
+  const res = await overflowed({ autoExport: { video: { status: 'failed', reason: 'Fixture Reason from an error', delivery: 'Fixture Delivery' } } }).router.handle(req('recording.get', { id: 's1000' }));
+  assert.ok(res.ok, JSON.stringify(res));
+  assert.equal(res.result.recording.autoExport, undefined);
+  assert.equal(res.result.autoExport, undefined);
+  assert.doesNotMatch(JSON.stringify(res), /Fixture/);
 });
 
 test('raw agent export does not remove the canvas capture warning from a portable file', async () => {
@@ -316,4 +420,29 @@ test('router: a failing dependency becomes an internal error, not a throw', asyn
   const res = await createRouter(deps).handle(req('recordings.list', {}));
   assert.deepEqual(res.error, { code: 'internal', message: 'IDB gone' });
   assert.equal(res.id, 'r1');
+});
+
+test('router: status of a caller without a live recording reads no icons of the stored recordings, and its last recording by id', async () => {
+  const asked = [], byId = [];
+  const { deps, db, addSession } = fakeDeps();
+  const key = 'k'.repeat(32);
+  addSession('s2000', { startedAt: 2000, endedAt: 3000, startedBy: { agent: 'aside', via: 'native', callerKey: key } });
+  addSession('s3000', { startedAt: 4000, endedAt: 5000, startedBy: { agent: 'aside', via: 'native', callerKey: key } });
+  // as the worker gives them: a listing without icons has no favicon in its sites
+  deps.listSessions = async (options) => { asked.push(options); return [...db.sessions.values()].map((s) => (options?.icons === false ? { ...s, hosts: (s.hosts || []).map(({ favicon, ...h }) => h) } : s)); };
+  const getSession = deps.getSession;
+  deps.getSession = async (id) => { byId.push(id); return getSession(id); };
+  const r = createRouter(deps);
+  // a helper of a task: its key has no recording at all
+  const helper = await r.handle(req('status', { sessionKey: 'h'.repeat(32) }), { via: 'native' });
+  assert.equal(helper.ok, true, JSON.stringify(helper));
+  assert.equal(helper.result.recording, false);
+  assert.equal(helper.result.last, null);
+  // the task itself after Stop: its newest recording is answered with, read whole by its id
+  const task = await r.handle(req('status', { sessionKey: key }), { via: 'native' });
+  assert.equal(task.ok, true, JSON.stringify(task));
+  assert.equal(task.result.last?.id, 's3000');
+  assert.ok(asked.length >= 2 && asked.every((o) => o?.icons === false), 'every listing was asked without icons: ' + JSON.stringify(asked));
+  assert.deepEqual(byId.filter((id) => id === 's3000').length >= 1, true, 'the recording answered with was read by its id');
+  assert.ok(!byId.includes('s2000') && !byId.includes('s1000'), 'no other recording was read: ' + byId);
 });

@@ -28,6 +28,7 @@ function png(w, h, [r, g, b]) {
 }
 // name -> [width, height]: each picture has its own size, so a reader can tell which one is shown
 const SIZES = { pic: [31, 11], bg: [32, 12], cors: [33, 13], inline: [34, 14], late: [35, 15], small: [36, 16], large: [72, 32], wide: [37, 17], narrow: [38, 18], secret: [39, 19], own: [40, 20], shadow: [41, 21],
+  tile: [48, 28], refusal: [49, 29],
   adopted: [42, 22], shadowbg: [43, 23], ruled: [44, 24], lateadopted: [45, 25], poster: [46, 26], vector: [47, 27] };
 const PNGS = Object.fromEntries(Object.entries(SIZES).map(([name, [w, h]], i) => [name, png(w, h, [40 + i * 15, 120, 200 - i * 10])]));
 
@@ -56,6 +57,11 @@ const assets = http.createServer((req, res) => {
   if (p === '/img/secret.png') { if (req.headers['sec-fetch-dest'] !== 'image') { res.writeHead(403); return res.end('sign in'); } return send(res, 'image/png', PNGS.secret, { 'Cache-Control': 'no-store' }); }
   // a page served under a picture's name and type
   if (p === '/img/fake.png') return send(res, 'image/png', '<!doctype html><html><body>not a picture</body></html>');
+  // a map host: a request without the page's referrer gets a picture that says so, as a good answer. varied.png is kept
+  // by the browser only for requests that name no origin, so a second read of it goes out
+  if (p.startsWith('/tile/')) return req.headers.referer
+    ? send(res, 'image/png', PNGS.tile, { 'Access-Control-Allow-Origin': '*', ...(p.endsWith('varied.png') && { Vary: 'Origin' }) })
+    : send(res, 'image/png', PNGS.refusal, { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-cache', 'X-Blocked': 'Access denied' });
   if (p === '/img/cors.png') return send(res, 'image/png', PNGS.cors, { 'Access-Control-Allow-Origin': '*' });
   const m = /^\/img\/(\w+)\.png$/.exec(p);
   if (m && PNGS[m[1]]) return send(res, 'image/png', PNGS[m[1]]);
@@ -72,6 +78,12 @@ const evidence = `<!doctype html><style>
   @font-face { font-family:Subset; src:url(${B}/unused/subset.woff2); unicode-range:U+4E00-9FFF }
   #target { font:20px Subset; }
 </style>
+<script>
+  // before the element is there: otherwise the browser itself may load the picture this sheet replaces
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync('#target{background-image:url(${B}/one)}');
+  document.adoptedStyleSheets = [sheet];
+</script>
 <link rel="stylesheet" href="${B}/layer.css"><div id="layer"></div>
 <div id="target">ABC</div><div id="holder"></div>
 <img id="current" src="${B}/chart"><img src="${B}/redirect.png">
@@ -79,9 +91,6 @@ const evidence = `<!doctype html><style>
 <div class="rr-block"><img src="${B}/img/large.png"><div style="background:url(${B}/img/narrow.png)">Hidden</div></div>
 <input id="typed"><div id="result"></div>
 <script>
-  const sheet = new CSSStyleSheet();
-  sheet.replaceSync('#target{background-image:url(${B}/one)}');
-  document.adoptedStyleSheets = [sheet];
   const shadow = document.getElementById('holder').attachShadow({mode:'open'});
   shadow.innerHTML = '<p>Inside</p>';
   const child = new CSSStyleSheet();
@@ -138,6 +147,7 @@ const fixture = `<!doctype html><html><head><meta charset="utf-8"><title>Picture
     for (let n = 0; n < ${CHUNKS}; n++) { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '${B}/chunk/' + n + '.css'; document.head.append(l); }
   };
 </script></body></html>`;
+const map = (...head) => `<!doctype html>${head.join('')}<title>Map</title><img id="tile" src="${B}/tile/kept.png"><img id="varied" src="${B}/tile/varied.png">`;
 const site = http.createServer((req, res) => {
   log('site', req);
   const p = new URL(req.url, 'http://x').pathname;
@@ -145,6 +155,8 @@ const site = http.createServer((req, res) => {
   if (own) return send(res, 'image/png', PNGS[own[1]]);
   if (p === '/favicon.ico') { res.writeHead(404); return res.end(); }
   res.writeHead(200, { 'Content-Type': 'text/html' });
+  if (p.endsWith('/map')) return res.end(map());
+  if (p.endsWith('/map-silent')) return res.end(map('<meta name="referrer" content="no-referrer">'));
   res.end(p.startsWith('/proof') ? evidence : fixture);
 });
 await new Promise((resolve) => site.listen(0, '127.0.0.1', resolve));
@@ -331,8 +343,8 @@ try {
     const requests = hits.slice(before);
     const extras = requests.filter(h => h.path.startsWith('/unused/'));
     check('zero requests for overridden, print, inactive, inserted, shadow, font-subset, unchosen or redirect-only addresses', !extras.length, names(extras));
-    check('blocked subtrees: no worker requests and no stored pictures',
-      !asked(captureAt).some(h => /\/(large|narrow)\.png$/.test(h.path)) && !got.urls.some(u => /\/(large|narrow)\.png$/.test(u)), got.urls);
+    check('a part the page marks to be left out keeps its pictures',
+      ['large', 'narrow'].every(n => got.urls.some(u => u.endsWith('/img/' + n + '.png'))), got.urls);
     check('a loaded image survives cleared timings and a later checkpoint, and a new document gets its own no-store bytes',
       got.snapshots >= 2 && got.chart === 'data:image/png;base64,' + PNGS[current].toString('base64'), got.snapshots);
     check('a same-count replacement saves the new extensionless background', got.urls.some(u => u.endsWith('/two')), got.urls);
@@ -341,6 +353,33 @@ try {
     check('a redirected picture and an unconfirmed CSS layer both count on Stop, with no speculative download',
       missing === 2 && !asked(captureAt).some(h => h.path === '/layer.png'), { missing, requests: names(asked(captureAt)) });
     await proof.close();
+  }
+
+  // ---------- a host that answers the worker with a picture of a refusal ----------
+  for (const [route, stored] of [['/map', true], ['/map-silent', false]]) {
+    await save();
+    const p = await browser.newPage();
+    await p.goto(A + route + '?q=PrivateProbe0926');
+    await p.waitForLoadState('load');
+    const width = await p.evaluate(() => document.getElementById('tile').naturalWidth);
+    mark = hits.length;
+    const recording = await start(await tabOf(p));
+    await sleep(3000);
+    await stop();
+    await sleep(1500);
+    const got = await look(recording.sessionId), tiles = got.stored.filter(s => /\/tile\//.test(s.url));
+    const all = asked(mark), own = all.filter(h => h.referer || h.origin);
+    const refusal = 'data:image/png;base64,' + PNGS.refusal.toString('base64'), tile = 'data:image/png;base64,' + PNGS.tile.toString('base64');
+    if (stored) {
+      check('a refusal that looks like a picture is not stored: the pictures the page showed are', width === SIZES.tile[0] && tiles.length === 2 && tile.length !== refusal.length && tiles.every(s => s.length === tile.length) && got.tab.assetsMissing === 0, { width, tiles, missing: got.tab.assetsMissing });
+      check('the kept one is read with no request; the other goes out as the page sent it: its site only, no cookie',
+        own.length === 1 && own[0].path === '/tile/varied.png' && own[0].referer === A + '/' && own[0].origin === A && all.every(h => !h.cookie), all);
+    } else {
+      check('a page that asks for no referrer: nothing names its site, and the refusal is counted as missing, not stored',
+        !tiles.length && !own.length && got.tab.assetsMissing === 2, { tiles, missing: got.tab.assetsMissing, own });
+    }
+    check('no request holds the page\'s full address', !hits.slice(mark).some(h => h.server === 'assets' && /PrivateProbe/.test(h.referer)), hits.slice(mark));
+    await p.close();
   }
 
   // ---------- 3. the setting off: nothing is asked for, nothing is stored ----------
@@ -363,14 +402,14 @@ try {
 
   // ---------- 4. excluded and blur-all-text pages: never fetched for ----------
   await save({ exclusions: ['localhost/excluded'], privateSites: ['localhost/private'] });
-  for (const [kind, route] of [['blur-all-text', '/private/page'], ['excluded', '/excluded/page']]) {
+  for (const [kind, route] of [['blur-all-text', '/private/page'], ['excluded', '/excluded/page'], ['blur-all-text map', '/private/map'], ['excluded map', '/excluded/map']]) {
     const p = await browser.newPage();
     await p.goto(A + route);
     await p.waitForLoadState('load');
     mark = hits.length;
     const R = await start(await tabOf(p));
     await sleep(3000);
-    await p.click('#late');
+    if (route.endsWith('/page')) await p.click('#late');
     await sleep(2500);
     await stop();
     await sleep(1200);

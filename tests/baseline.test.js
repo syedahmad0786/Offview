@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { normalizeMembership, owns, admitsTab, followOpener, pinMember, forgetMember, replaceMember, preexisting, inBaseline, withBaseline } from '../extension/core/session-membership.js';
 import { normalizeScope, inScope, withTab, withoutTab, registersForAllPages, preexistingTab } from '../extension/core/scope.js';
 import { normalizeAutopilot, stopDeadline, withFirstTab, idleDeadline, MAX_MINUTES_DEFAULT, afterRestart, withOccupancy } from '../extension/core/active-sessions.js';
+import { worksWithoutTab } from '../extension/core/task-end.js';
 import { sessionHealth } from '../extension/core/health.js';
 
 const normalize = (s) => normalizeMembership(s, (v) => (typeof v === 'string' && v ? v : null));
@@ -165,4 +166,18 @@ test('health says which of a recording\'s tabs were open before it started, by t
   assert.equal('preexisting' in h.tabs.find((t) => t.tabId === 50), false);
   assert.equal(h.state, 'ok');
   assert.doesNotMatch(JSON.stringify(h), /https?:|title/);
+});
+
+test('an Aside task that works without a tab is recorded on; one that cannot be asked about ends after a second try', () => {
+  const state = { startedAt: 1000, hadTab: false };
+  assert.deepEqual(stopDeadline({ ...state, workingAt: 121000 }), { at: 241000, reason: 'no_tabs' }, 'asked again two minutes later');
+  assert.equal(worksWithoutTab({ state: 'running', at: 500 }, state), 'working');
+  assert.equal(worksWithoutTab({ state: 'running', at: 500, unsure: true }, { ...state, workUnsure: true }), 'working', 'its own turn runs; only its helpers are not known');
+  assert.equal(worksWithoutTab({ state: 'ended', at: 90000 }, state), 'working', 'ended just now: taskEnded ends it and says why');
+  assert.equal(worksWithoutTab({ state: 'ended', at: 900 }, state), null, 'a turn that ended before the recording');
+  assert.equal(worksWithoutTab({ state: 'none', at: null }, state), null);
+  assert.equal(worksWithoutTab(null, state), null, 'the task log cannot be read');
+  const silent = { state: 'unknown', at: null, unsure: true };
+  assert.equal(worksWithoutTab(silent, state), 'unsure');
+  assert.equal(worksWithoutTab(silent, { ...state, workUnsure: true }), null);
 });

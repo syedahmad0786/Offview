@@ -1,7 +1,7 @@
 import { LANE } from './screen-lane.js';
 
 // Steps that put nothing new on the page: a still picture beside them proves nothing.
-const QUIET = new Set(['focus', 'open', 'close', 'frozen', 'resumed', 'discarded', 'restored', 'excluded', 'gap', 'scope',
+const QUIET = new Set(['term', 'focus', 'open', 'close', 'frozen', 'resumed', 'discarded', 'restored', 'excluded', 'gap', 'scope',
   'screen', 'screen-end', 'away', 'back', 'loaderror', 'uncaptured', 'note', 'marker']);
 const SAVE_LAG_MS = 4000; // a live lane's last picture change reaches its record with its next save, up to 3 s later
 
@@ -46,7 +46,8 @@ export const workspaceNotice = 'Partial workspace coverage: no browser or app wi
 const missed = {
   off: ['Window video is off in Settings.', 'Turn on Record real window video in Offview Settings before the next recording.'],
   helper: ['The Windows helper was not connected.', 'Check the Windows helper in Offview Settings before the next recording.'],
-  window: ['The task’s browser window could not be identified at Start.', 'Start with the task’s window open, not minimized and not at the exact position of another Aside window.'],
+  minimized: ['The task’s browser window stayed minimized, so its video never started.', 'Keep the task’s window restored; it can be behind other windows or on another monitor.'],
+  window: ['The task’s browser window could not be identified at Start.', 'Keep the approved window open, restored and separate from other Aside windows. For CLI, use offview tabs, then start a new recording with --screen window --window ID.'],
 };
 const seconds = ms => `${Math.round(Math.max(0, ms) / 100) / 10} s`;
 
@@ -59,16 +60,14 @@ function losses(lane, session, explained, frozen = []) {
   const open = gaps.at(-1)?.to === null && end == null;
   const lost = gaps.reduce((sum, g) => sum + ((g.to ?? end ?? g.from) - g.from), 0);
   const early = !explained && lane.endedAt && session.endedAt && lane.endedAt < session.endedAt ? session.endedAt - lane.endedAt : 0;
-  return (gaps.length ? ` ${gaps.length} minimized gap${gaps.length === 1 ? '' : 's'}, ${open ? 'one still open' : seconds(lost) + ' without video'}.` : '') +
+  return (gaps.length ? ` ${gaps.length} ${gaps.some(g => g.reason === 'identity') ? 'window video' : 'minimized'} gap${gaps.length === 1 ? '' : 's'}, ${open ? 'one still open' : seconds(lost) + ' without video'}.` : '') +
     (early ? ` Browser video ended ${seconds(early)} before the recording stopped${lane.endReason === 'closed' ? ' when its window closed' : ''}.` : '') + stuck;
 }
 
 // rows: the recording's steps and chat rows, for the frozen-picture check; frozen: the spans, when already known.
-export function windowReceipt(session, lanes, { browserPending, appPending, rows, frozen } = {}) {
+// browserWaiting: the targeting code while the task's window lane waits for that window to be restored.
+export function windowReceipt(session, lanes, { browserPending, browserWaiting, choice, appPending, rows, frozen } = {}) {
   const screen = session?.startedBy?.screen;
-  if (screen === 'off' && session.startedBy.workspace === true) {
-    return { state: 'off', coverage: 'missing', frames: 0, apps: [], message: workspaceNotice, action: 'Check which pages and task logs were saved in Studio.' };
-  }
   if (!['window', 'app'].includes(screen)) return null;
   if (!lanes) return { state: 'unknown', coverage: 'unknown', message: 'Window footage could not be verified.', action: 'Check the saved window lanes in Studio.' };
   const browser = screen === 'window' && lanes.find(l => l.source === 'session-share' && l.surface === 'window' && l.native);
@@ -84,6 +83,16 @@ export function windowReceipt(session, lanes, { browserPending, appPending, rows
   const sources = [result, ...apps];
   const gap = sources.some(r => r.state === 'gap');
   const scopeLost = screen === 'window' && (browser?.endReason === 'scope lost' || session.windowScopeLost);
+  const target = session.windowMissCode ? { targetCode: session.windowMissCode } : {};
+  if (missedBrowser && browserWaiting && !session.endedAt) {
+    if (browserWaiting === 'identity') return { ...result, state: 'waiting', coverage: 'partial', reason: 'identity', targetCode: browserWaiting,
+      message: 'Window video is waiting because Offview could not verify the task window. Page recording continues.',
+      action: choice ? `Ask the owner to open Offview in the task window and choose “Record window for task ${choice}”.`
+        : 'Continue with pages only. Do not ask for another choice or move the window.' };
+    return { ...result, ...target, state: 'waiting', coverage: 'partial', reason: 'minimized', targetCode: browserWaiting,
+      message: 'Window video starts when the Aside window is restored (it can stay behind other windows, but not minimized). Until then only pages and task logs are recorded.',
+      action: 'Continue covered work. Do not restore the window for the person.' };
+  }
   const cut = scopeLost || sources.some(r => r.gaps || r.partial) ||
     (browser?.endedAt && (!session.endedAt || browser.endedAt < session.endedAt));
   const interrupted = cut || stuck.length > 0;
@@ -100,17 +109,17 @@ export function windowReceipt(session, lanes, { browserPending, appPending, rows
     : missedApp ? (savedApps ? 'An app request saved no frames.' : 'No app window frames saved.')
     : ((cut ? 'Window footage has gaps or ended early.' : '') + losses(browser, session, scopeLost, stuck)).trim();
   if (scopeLost) {
-    return { ...result, coverage, message: `${message} Browser video stopped when a tab outside the named set was selected.`,
+    return { ...result, ...target, coverage, message: `${message} Browser video stopped when a tab outside the named set was selected.`,
       action: 'Review the saved pages. Re-record missing video in a dedicated window with all work tabs named at Start.' };
   }
   if (missedBrowser && session.windowTargetMismatch) {
-    return { ...result, coverage, message: `${message} The work tabs did not match one eligible window.`,
+    return { ...result, ...target, coverage, message: `${message} The work tabs did not match one eligible window.`,
       action: 'Start a new recording from the approved window with all named tabs there and one of them selected.' };
   }
   const reason = missedBrowser && !waiting && missed[session.windowMissed];
   if (reason) {
     const whole = session.startedBy.workspace === true && !savedApps;
-    return { ...result, coverage, reason: session.windowMissed, message: `${whole ? workspaceNotice : message} ${reason[0]}`,
+    return { ...result, ...target, coverage, reason: session.windowMissed, message: `${whole ? workspaceNotice : message} ${reason[0]}`,
       action: `${reason[1]} Check which pages and task logs were saved in Studio.` };
   }
   const action = gap ? 'Keep the approved window visible to the system, not minimized. Re-record any missing work.'
@@ -119,7 +128,7 @@ export function windowReceipt(session, lanes, { browserPending, appPending, rows
     : missedApp ? 'Use takeover with the exact approved app in one visible window. Verify frames before acting.'
     : stuck.length ? COVERED_ACTION
     : 'Review the gaps in Studio and re-record missing work.';
-  return { ...result, coverage, message, action };
+  return { ...result, ...target, coverage, message, action };
 }
 
 export function modelWindowReceipt(model) {

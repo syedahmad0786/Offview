@@ -1,7 +1,9 @@
 // DOM snapshot for the background renderer: one rendered subtree as a standalone SVG <foreignObject> document.
 // Every style comes from getComputedStyle of the live node (no stylesheet, selector or script is copied), elements
-// that are not rendered are left out, the only URLs kept are data: images, and masked text is replaced by bars before
-// serialisation, so the SVG source never holds text the privacy scanner marked.
+// that are not rendered are left out, the only URLs kept are data: images and the fonts recorded with the page, and masked text is replaced by bars
+// before serialisation, so the SVG source never holds text the privacy scanner marked.
+import { FRAME_CHARS } from './film-video.js';
+
 const XHTML = 'http://www.w3.org/1999/xhtml';
 const SVG = 'http://www.w3.org/2000/svg';
 const MATHML = 'http://www.w3.org/1998/Math/MathML';
@@ -42,11 +44,14 @@ const PROPS = [...INHERITED, ...BOX];
 const NI = INHERITED.length;
 const WIDTH = PROPS.indexOf('width'), HEIGHT = PROPS.indexOf('height'), DISPLAY = PROPS.indexOf('display');
 const GRID_TRACKS = ['grid-template-columns', 'grid-template-rows'].map(p => PROPS.indexOf(p));
+const FONT_FAMILY = PROPS.indexOf('font-family');
 const POSITION = PROPS.indexOf('position'), VISIBILITY = PROPS.indexOf('visibility');
 const OVERFLOW_X = PROPS.indexOf('overflow-x'), OVERFLOW_Y = PROPS.indexOf('overflow-y');
 const BG_IMAGE = PROPS.indexOf('background-image'), MASK_IMAGE = PROPS.indexOf('mask-image');
 const LINE_HEIGHT = PROPS.indexOf('line-height'), FONT_SIZE = PROPS.indexOf('font-size');
 const ZOOM = PROPS.indexOf('zoom'), BG_COLOR = PROPS.indexOf('background-color');
+const FLEX_BASIS = PROPS.indexOf('flex-basis'), FLEX_DIRECTION = PROPS.indexOf('flex-direction');
+const COLUMN_COUNT = PROPS.indexOf('column-count'), COLUMN_WIDTH = PROPS.indexOf('column-width'), WRITING_MODE = PROPS.indexOf('writing-mode');
 const BOX_SIZING = PROPS.indexOf('box-sizing'), MIN_W = PROPS.indexOf('min-width'), MIN_H = PROPS.indexOf('min-height');
 const [BORDER_T, BORDER_R, BORDER_B, BORDER_L] = ['top', 'right', 'bottom', 'left'].map(side => PROPS.indexOf('border-' + side + '-width'));
 // A line's width computes to 0 while its style is none, so the baseline's width is 0. A page that sets a style and a
@@ -169,14 +174,100 @@ const CLEAR = /^rgba\(0, 0, 0, 0\)$|^transparent$/;
 const marker = (x, y, height = '1px') => (x || y ? '<i style="position:absolute;left:' + px(x) + ';top:' + px(y) +
   ';width:1px;height:' + height + ';visibility:hidden;scroll-initial-target:nearest;scroll-snap-align:start"></i>' : '');
 
+// Reading the ~150 properties of every element is most of the work of a picture. A page that changes a little at a
+// time keeps the ones it read: a change in the page drops the elements whose style it can alter, and values that
+// follow the layout are read again every time.
+const LAID_OUT = ['width', 'height', 'top', 'right', 'bottom', 'left', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
+  'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'transform', 'transform-origin'].map(p => PROPS.indexOf(p));
+const SHAPE = new Set(['cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'width', 'height', 'd', 'points', 'transform']);
+const SHAPE_RULE = /\[(?:cx|cy|r|rx|ry|x|y|x1|y1|x2|y2|width|height|d|points|transform)\b/i;
+class StyleKeeper {
+  constructor(doc) {
+    this.doc = doc;
+    this.kept = null;
+    this.flow = null; // elements that stand where their row does, good for as long as their kept styles
+    this.moving = [];
+    this.records = [];
+    this.observer = new doc.defaultView.MutationObserver(list => this.records.push(...list));
+    this.observer.observe(doc, { subtree: true, childList: true, characterData: true, characterDataOldValue: true, attributes: true, attributeOldValue: true });
+  }
+  close() { this.observer.disconnect(); }
+  drop(el, inside = true) {
+    if (!el) return;
+    for (const x of inside ? [el, ...el.querySelectorAll('*')] : [el]) { this.kept.delete(x); this.flow.delete(x); }
+  }
+  // What the page's rules look at, beyond an element, those above it and those before it. inside: the classes and
+  // attributes named by rules that look at what an element holds, or null without such rules.
+  readRules() {
+    this.never = !!this.doc.querySelector('[dir="auto"]');
+    this.inside = null;
+    this.shapes = this.styled = this.states = false;
+    try {
+      for (const sheet of [...this.doc.styleSheets, ...this.doc.adoptedStyleSheets]) for (const { cssText } of sheet.cssRules) {
+        if (cssText.includes('.rr-block')) continue; // the replay's own rule for a part left out, which holds nothing
+        if (/@container/i.test(cssText)) this.never = true;
+        if (/:has\(|:empty|:dir\(/i.test(cssText)) for (const [name] of cssText.matchAll(/[.[](?:[\w-]|[^\x00-\x7f]|\\.)+/g)) (this.inside ||= new Set()).add(name.replace(/\\/g, ''));
+        if (/:has\(|:empty|:dir\(/i.test(cssText)) this.inside ||= new Set();
+        // an id, or a state such as :disabled or :lang(), stands for an attribute the rule does not name
+        if (/:has\(/i.test(cssText) && /#[\w-]|:(?!has\(|is\(|where\(|not\(|:|empty|before|after|root|host|first-|last-|only-|nth-|hover|focus|active)[a-z]/i.test(cssText)) this.states = true;
+        this.shapes ||= SHAPE_RULE.test(cssText);
+        this.styled ||= /\[style\b/i.test(cssText);
+      }
+    } catch { this.never = true; }
+  }
+  // Whether a change can reach further than drop() goes.
+  reaches(m) {
+    const { inside } = this, el = m.target;
+    if (!inside) return false;
+    if (m.type === 'childList') return true;
+    if (m.type === 'characterData') return !el.data || !m.oldValue;
+    if (m.attributeName !== 'class') return this.states || inside.has('[' + m.attributeName);
+    const names = v => new Set((v || '').split(/\s+/)), was = names(m.oldValue), now = names(el.getAttribute('class'));
+    return [...was, ...now].some(c => was.has(c) !== now.has(c) && inside.has('.' + c));
+  }
+  // The styles still good for this picture (a WeakMap by element), or null. stamp: differs once the page's state
+  // changed in a way its nodes do not show (a rule added by script, a tick, a focus).
+  open(stamp) {
+    const { doc } = this, win = doc.defaultView, records = this.records.splice(0).concat(this.observer.takeRecords());
+    const key = [stamp, win.innerWidth, win.innerHeight, win.devicePixelRatio].join();
+    const bare = v => (v || '').replace(/(?:^|\s)rrweb-paused(?=\s|$)/g, ' ').trim();
+    const sheet = n => n && (n.nodeType === 3 ? n.parentNode : n)?.closest?.('style,link');
+    let fresh = !this.kept || key !== this.key || records.length > 4000;
+    this.key = key;
+    if (!fresh) for (const m of records) {
+      const el = m.target;
+      if (sheet(el) || el === doc || el.getRootNode() !== doc && el.isConnected || [...m.addedNodes, ...m.removedNodes].some(n => n.nodeType === 1 && (n.matches('style,link') || n.querySelector('style,link')))) { fresh = true; break; }
+      if (this.reaches(m)) { fresh = true; break; }
+      if (m.type === 'characterData') continue;
+      if (m.type === 'childList' || (m.attributeName === 'style' && !this.styled)) this.drop(el);
+      else if (el.namespaceURI === SVG && SHAPE.has(m.attributeName) && !this.shapes) this.drop(el, false);
+      else if (el === doc.documentElement) { if (m.attributeName !== 'class' || bare(m.oldValue) !== bare(el.getAttribute('class'))) { fresh = true; break; } }
+      else this.drop(el.parentElement);
+    }
+    if (fresh) {
+      this.kept = new WeakMap();
+      this.flow = new WeakSet();
+      this.readRules();
+    }
+    if (this.never) return null;
+    const moving = doc.getAnimations().map(a => a.effect?.target).filter(Boolean);
+    for (const el of [...this.moving, ...moving]) this.drop(el);
+    this.moving = moving;
+    return this.kept;
+  }
+}
+
 // One snapshotter serves one export. It keeps the user-agent baseline, the generated class names, and the last
 // serialisation of each nested document, so a frame in which a page only scrolled reuses that page's markup.
 //
 // render(root, opts): root is an element or a document element. opts: width, height (CSS px of the output),
 // privacy ({ full, ranges(textNode), check(string), verify(textNode, data), masked(el) }), frame(iframe) ->
-// { privacy, key, scroll } for a same-origin frame that should be drawn (anything else is an empty box),
+// { privacy, key, scroll, styles } for a same-origin frame that should be drawn (anything else is an empty box; styles:
+// a StyleKeeper stamp, to keep what was read of its elements from picture to picture),
 // key (reuse the root document while it is unchanged), scroll ({ x, y } of the root document), canvas(element)
-// (read its recorded PNG, if any), trace (array that receives each serialised element).
+// (read its recorded PNG, if any), trace (array that receives each serialised element), skip(element) (leave it and
+// what it holds out), strip (CSS px left empty under the picture), pictures (false: a picture leaves only its box), bar (the colour of a hidden word outside a frame), cull (true: rows of a long table far from the part of
+// the page in view leave only their height).
 //
 // The result is { pieces, units, width, height, stats }. pieces is the SVG markup in order: strings, and numbers
 // that stand for a large string that seldom changes: FONTS for the caller's font rules, and for each kept document
@@ -184,6 +275,40 @@ const marker = (x, y, height = '1px') => (x || y ? '<i style="position:absolute;
 // pieces are the same picture, so a caller compares them without building the whole markup, and sends a document's
 // markup to its decoder once. assemble(result, fontCss) gives the SVG as one string.
 export const FONTS = 0;
+
+// The fonts of one page, as the recording holds them (data URLs): the picture is drawn by a document of its own that
+// loads nothing, and in another font the words would be wider or narrower and the lines would break elsewhere. Pages, and
+// Offview itself, can use one name for different fonts, so a page's fonts go by names of their own in the picture.
+const FONT_LIMIT = 6_000_000;
+const familyName = s => s.trim().replace(/^(["'])([\s\S]*)\1$/, '$2').toLowerCase();
+function pageFaces(doc, id) {
+  const faces = [];
+  const collect = (list, win) => {
+    for (const rule of list) {
+      if (rule.type === 5) { faces.push(rule); continue; }
+      if (rule.selectorText || rule.media?.mediaText && !win.matchMedia(rule.media.mediaText).matches) continue;
+      try { collect(rule.styleSheet?.cssRules || rule.cssRules || [], win); } catch { /* not readable */ }
+    }
+  };
+  for (const sheet of [...doc.styleSheets, ...(doc.adoptedStyleSheets || [])]) {
+    if (sheet.disabled || sheet.media?.mediaText && !doc.defaultView.matchMedia(sheet.media.mediaText).matches) continue;
+    try { collect(sheet.cssRules, doc.defaultView); } catch { /* not readable */ }
+  }
+  const loaded = new Set([...doc.fonts].filter(f => f.status === 'loaded').map(f => familyName(f.family)));
+  const names = new Map();
+  let css = '';
+  for (const { style } of faces) {
+    const src = style.getPropertyValue('src').split(/,(?=\s*(?:url|local)\()/).filter(s => /^\s*url\(\s*["']?data:(?:font|application)\//.test(s)).join(',');
+    const family = familyName(style.getPropertyValue('font-family'));
+    if (!src || !loaded.has(family) || css.length + src.length > FONT_LIMIT) continue;
+    if (!names.has(family)) names.set(family, 'page' + id + '-' + names.size);
+    css += '@font-face{font-family:' + names.get(family) + ';src:' + src + ';';
+    for (let i = 0; i < style.length; i++) if (!['src', 'font-family', 'font-display'].includes(style[i])) css += style[i] + ':' + style.getPropertyValue(style[i]) + ';';
+    css += '}\n';
+  }
+  return { names, css: xmlText(css) };
+}
+const withNames = (value, names) => value.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^,]+/g, part => names.get(familyName(part)) || part);
 export function assemble(shot, fontCss = '') {
   return shot.pieces.map(p => (typeof p === 'string' ? p : p === FONTS ? text(fontCss) : p % 2 ? shot.units.get((p - 1) / 2).css : shot.units.get(p / 2).body)).join('');
 }
@@ -191,6 +316,8 @@ export function assemble(shot, fontCss = '') {
 export function createSnapshotter({ host, fontCss = '' } = {}) {
   let baseline = null;
   let classes = new Map(), rules = new Map(), units = new WeakMap(), epoch = 0, unitIds = 0;
+  const fonts = new WeakMap(); // document -> { key, named, names, unit }
+  const keepers = new Map();
   const base = (doc) => {
     if (!baseline || !baseline.frame.isConnected) baseline = createBaseline(host || doc);
     return baseline;
@@ -201,10 +328,22 @@ export function createSnapshotter({ host, fontCss = '' } = {}) {
     if (classes.size > 60_000) { classes = new Map(); rules = new Map(); units = new WeakMap(); epoch++; }
     const stats = { nodes: 0, elements: 0, texts: 0, masked: 0, late: 0, joined: 0, droppedUrls: 0, holes: 0, frames: 0, reused: 0, bytes: 0 };
     let dataBytes = 0;
-    const state = { stats, data(n) { if (n > LIMITS.dataUrl || dataBytes + n > LIMITS.dataTotal) return false; dataBytes += n; return true; } };
+    const state = { stats, data(n) { if (opts.pictures === false || n > LIMITS.dataUrl || dataBytes + n > LIMITS.dataTotal) return false; dataBytes += n; return true; } };
     let out = '', used = new Set();
     const shown = new Map(); // id -> { body, css } of each kept document in this picture
     let unitDepth = 0;
+    let names = null, faces = new Set(); // the page being read: its fonts' names here, and the fonts that travel with it
+    const fontsOf = (doc) => {
+      if (!doc.fonts?.size) return null;
+      const key = doc.styleSheets.length + '|' + [...doc.fonts].map(f => f.status[0]).join('');
+      let own = fonts.get(doc);
+      if (own?.key !== key) {
+        const named = own?.named ?? ++unitIds, { names, css } = pageFaces(doc, named);
+        if (own && (own.unit?.css || '') === css) own.key = key;
+        else fonts.set(doc, own = { key, named, names, unit: css ? { id: ++unitIds, css, body: '' } : null });
+      }
+      return own.unit && own;
+    };
     const PIECE = /\u0001U(\d+)\u0002/;
     const classFor = (body, name = '') => {
       const key = name + '{' + body;
@@ -228,9 +367,11 @@ export function createSnapshotter({ host, fontCss = '' } = {}) {
         let v = values[i];
         // A flex or grid item computes an automatic minimum as "auto", every other box as zero.
         const style = LINE_STYLE.get(i);
-        if (!ua[i] && v === (i < NI ? parent[i] : initial[i]) && !((i === MIN_W || i === MIN_H) && item) && !(style !== undefined && values[style] !== initial[style])) continue;
+        const named = i === FONT_FAMILY && names && v ? withNames(v, names) : v;
+        if (named === v && !ua[i] && v === (i < NI ? parent[i] : initial[i]) && !((i === MIN_W || i === MIN_H) && item) && !(style !== undefined && values[style] !== initial[style])) continue;
         // A mask image that cannot load hides the box on the live page too.
         if (URL_PROPS.has(i)) v = safeUrls(v, state, i === MASK_IMAGE ? 'linear-gradient(transparent,transparent)' : 'none');
+        if (i === FONT_FAMILY) v = named;
         if (v === '') continue;
         s += PROPS[i] + ':' + v + ';';
       }
@@ -250,7 +391,7 @@ export function createSnapshotter({ host, fontCss = '' } = {}) {
       if (name === '::marker') {
         for (const p of ['color', 'font-family', 'font-size', 'font-weight', 'font-style', 'font-variant-numeric']) {
           const v = cs.getPropertyValue(p), i = PROPS.indexOf(p);
-          if (v !== values[i]) body += p + ':' + v + ';';
+          if (v !== values[i]) body += p + ':' + (i === FONT_FAMILY && names ? withNames(v, names) : v) + ';';
         }
         if (!drawn) return body && classFor(body, name);
       } else {
@@ -259,6 +400,7 @@ export function createSnapshotter({ host, fontCss = '' } = {}) {
           const style = LINE_STYLE.get(i);
           if ((i < NI ? v === values[i] : v === baselineNow.initial[i]) && !(style !== undefined && cs.getPropertyValue(PROPS[style]) !== baselineNow.initial[style])) continue;
           if (URL_PROPS.has(i)) v = safeUrls(v, state, i === MASK_IMAGE ? 'linear-gradient(transparent,transparent)' : 'none');
+          if (i === FONT_FAMILY && names) v = withNames(v, names);
           if (v !== '') body += PROPS[i] + ':' + v + ';';
         }
       }
@@ -518,7 +660,7 @@ export function createSnapshotter({ host, fontCss = '' } = {}) {
       } catch { /* no boxes */ }
       const k = ctx.zoom || 1;
       for (let i = 0; i < rects.length && i < 64; i++) {
-        out += '<i style="display:inline-block;width:' + px(rects[i].width / k) + ';height:0.82em;vertical-align:baseline;background:' + BAR + ';border-radius:3px"></i>';
+        out += '<i style="display:inline-block;width:' + px(rects[i].width / k) + ';height:0.82em;vertical-align:baseline;background:' + (ctx.frame ? BAR : opts.bar || BAR) + ';border-radius:3px"></i>';
       }
       return out;
     };
@@ -541,7 +683,7 @@ export function createSnapshotter({ host, fontCss = '' } = {}) {
       const data = node.data;
       if (!data) return;
       stats.texts++;
-      if (ctx.editable) { out += text(data.replace(/\S/gu, '*')); return; }
+      if (ctx.editable && !ctx.privacy?.originalFields) { out += text(data.replace(/\S/gu, '*')); return; }
       const privacy = ctx.privacy;
       if (ctx.masked || privacy?.full) {
         if (/\S/u.test(data)) out += bars(node, 0, data.length, ctx);
@@ -564,12 +706,157 @@ export function createSnapshotter({ host, fontCss = '' } = {}) {
       texts.push('');
     }
 
+    // Where the rows of a long table can be left out: far above and below the view, by the page heights it has been
+    // scrolled, so that a scroll within one height needs no new markup. The columns keep the widths they have now.
+    // Returns { columns, runs: Map(first row -> { last, html }) }, or null for a table whose rows depend on each other.
+    const zone = win => { const h = win.innerHeight, at = Math.floor(win.scrollY / h); return { from: (at - .5) * h - win.scrollY, to: (at + 2.5) * h - win.scrollY, at }; };
+    // Whether something in a far row stands in the view all the same, such as a panel that is fixed to the window.
+    const inFlow = cs => (cs.position === 'static' || cs.position === 'relative' && cs.top === '0px') && cs.transform === 'none' && cs.translate === 'none' && cs.rotate === 'none' && cs.scale === 'none' &&
+      cs.offsetPath === 'none' && parseFloat(cs.marginTop) > -100 && parseFloat(cs.marginBottom) > -100;
+    const pinned = (win, el) => ['::before', '::after'].some(name => { const p = win.getComputedStyle(el, name); return p.position === 'fixed' && p.content !== 'none' && p.display !== 'none'; });
+    const strays = (win, far, from, to, flow) => {
+      for (let el = far, i = 0, all = far.getElementsByTagName('*'); el; el = all[i++]) {
+        if (flow?.has(el)) continue;
+        if (el.shadowRoot) return true;
+        const b = el.getBoundingClientRect();
+        if (b.bottom >= from && b.top <= to && (b.width || b.height) || pinned(win, el)) return true;
+        if (flow && (el === far || flow.has(el.parentElement)) && inFlow(win.getComputedStyle(el))) flow.add(el);
+      }
+      return false;
+    };
+    const onlyFixed = (win, far, from, to) => [far, ...far.getElementsByTagName('*')].every(el => {
+      const b = el.getBoundingClientRect();
+      if (!el.shadowRoot && !(b.bottom >= from && b.top <= to && (b.width || b.height))) return true;
+      for (let up = el; up !== far.parentElement; up = up.parentElement) if (!up.offsetParent && win.getComputedStyle(up).position === 'fixed') return true;
+      return false;
+    });
+    // Whether a drawing holds something that others refer to by name. One too small to be seen is there for nothing else.
+    const defines = (svg, frame) => {
+      const own = [svg, ...svg.querySelectorAll('[id]')].filter(x => x.id), b = svg.getBoundingClientRect();
+      // a style sheet can name these, and that is not looked up
+      if (own.some(x => /^(?:linearGradient|radialGradient|pattern|clipPath|mask|filter|marker)$/.test(x.localName))) return true;
+      if (!own.length || b.width < 3 || b.height < 3) return !!own.length;
+      if (!frame.names) {
+        frame.names = new Map();
+        const add = (name, el) => { if (!frame.names.has(name)) frame.names.set(name, []); frame.names.get(name).push(el); };
+        for (const u of svg.ownerDocument.querySelectorAll('use')) { const h = u.getAttribute('href') ?? u.getAttribute('xlink:href'); if (h?.startsWith('#')) add(h.slice(1), u); }
+      }
+      return own.some(x => frame.names.get(x.id)?.some(el => !svg.contains(el)));
+    };
+    // The end of a page far below the view, where it can be left out: from the first child of a block that starts there.
+    // Returns { from, keep: the later children that hold something standing in the view all the same, html: an empty box
+    // of the same size, so that everything around it keeps its place }, or null.
+    function farEnd(el, ctx) {
+      const { values } = ctx, win = el.ownerDocument.defaultView;
+      if (!/^(?:block|flow-root|list-item)$/.test(values[DISPLAY]) || values[WRITING_MODE] !== 'horizontal-tb' || el.reversed) return null;
+      const { from, to } = zone(win), box = el.getBoundingClientRect();
+      if (box.bottom <= to || Math.abs(box.height - el.offsetHeight) > 1) return null;
+      const side = i => parseFloat(values[i]) || 0, cs = win.getComputedStyle(el), pad = name => parseFloat(cs[name]) || 0;
+      let first = null, look = null;
+      for (const n of el.children) {
+        const b = n.getBoundingClientRect();
+        if (b.top <= to || !b.height) continue;
+        look = win.getComputedStyle(n);
+        if (look.float === 'none' && inFlow(look) && !/^(?:inline|contents|ruby)/.test(look.display)) { first = n; break; }
+      }
+      if (!first) return null;
+      const keep = [], shapes = [];
+      for (let n = first; n; n = n.nextElementSibling) {
+        // What icons in the view refer to: a sheet of them, or a drawing that holds one. It is written where the blocks
+        // around it still say how it looks and whether it is hidden, so inside another block all of that is drawn.
+        for (const s of n.localName === 'svg' ? [n] : n.getElementsByTagName('svg')) if (!s.ownerSVGElement && s.parentElement.checkVisibility() && defines(s, ctx.frame)) { if (s !== n) return null; shapes.push(s); }
+        if (strays(win, n, from, to, ctx.flow)) {
+          // It is written after the empty box, so only what does not depend on its place may stay: a box placed by the page,
+          // or one that takes up no room and shows nothing but boxes fixed to the window. Else all of the block is drawn.
+          if (n === first || !/^(?:absolute|fixed)$/.test(win.getComputedStyle(n).position) && (n.offsetHeight || !onlyFixed(win, n, from, to))) return null;
+          keep.push(n);
+        }
+      }
+      // The empty box stands where that child stood and has its margin, and ends where the block's content ends. The margin
+      // of the last child is either part of the block or goes on outside of it.
+      const top = first.getBoundingClientRect().top, bottom = box.bottom - side(BORDER_B) - pad('paddingBottom');
+      let last = el.lastElementChild, margin = 0;
+      for (; last && last !== first; last = last.previousElementSibling) if (last.offsetHeight && win.getComputedStyle(last).float === 'none' && inFlow(win.getComputedStyle(last))) break;
+      if (last) { const m = parseFloat(win.getComputedStyle(last).marginBottom) || 0; if (last.getBoundingClientRect().bottom + m > bottom + .5) margin = m; }
+      const width = box.width - side(BORDER_L) - side(BORDER_R) - pad('paddingLeft') - pad('paddingRight');
+      return { from: first, keep, shapes: shapes.filter(s => !keep.includes(s)), html: '<div xmlns="' + XHTML + '" style="display:block;box-sizing:border-box;clear:' + look.clear + ';margin:' + look.marginTop + ' 0 ' + px(margin) + ' 0;width:' + px(Math.max(0, width)) + ';height:' + px(Math.max(0, bottom - top)) + '"></div>' };
+    }
+    // Quirks mode: a margin the browser itself gives a heading, a paragraph or a list has no effect at the start of the page
+    // and at the edges of a table cell. An SVG document is never in quirks mode, so it is taken away here. Whether it had
+    // no effect is measured, because one that the page set does have one.
+    function quirkMargins(el, win, cs) {
+      const number = v => parseFloat(v) || 0;
+      if (cs.float !== 'none' || !/^(?:static|relative)$/.test(cs.position)) return '';
+      const free = side => {
+        const margin = number(cs['margin' + side]), next = side === 'Top' ? 'previousSibling' : 'nextSibling';
+        if (margin <= 0) return false;
+        for (let at = el, up = el.parentElement; up; at = up, up = up.parentElement) {
+          for (let n = at[next]; n; n = n[next]) if (n.nodeType === 3 ? /\S/.test(n.data) : n.nodeType === 1 && n.getClientRects().length && !/^(?:absolute|fixed)$/.test(win.getComputedStyle(n).position)) return false;
+          const box = win.getComputedStyle(up), edge = number(box['border' + side + 'Width']) + number(box['padding' + side]), cell = /^t[dh]$/.test(up.localName);
+          if (cell || up.localName === 'body') {
+            if (!cell && side === 'Bottom') return false;
+            const own = el.getBoundingClientRect(), outer = up.getBoundingClientRect(), root = up.parentElement;
+            if (cell || edge) return Math.abs(outer[side.toLowerCase()] - own[side.toLowerCase()]) - edge < margin - .5;
+            const page = win.getComputedStyle(root);
+            return outer.top - root.getBoundingClientRect().top - number(page.borderTopWidth) - number(page.paddingTop) < margin - .5;
+          }
+          if (edge || box.display !== 'block' || box.float !== 'none' || box.overflowY !== 'visible' || !/^(?:static|relative)$/.test(box.position)) return false;
+        }
+        return false;
+      };
+      return (free('Top') ? 'margin-top:0;' : '') + (free('Bottom') ? 'margin-bottom:0;' : '');
+    }
+    function farRows(table, ctx) {
+      if (table.rows.length < 120 || table.querySelector('[colspan],[rowspan],col,table')) return null;
+      const win = table.ownerDocument.defaultView, cs = win.getComputedStyle(table), box = table.getBoundingClientRect();
+      if (cs.display !== 'table' || cs.writingMode !== 'horizontal-tb' || Math.abs(box.width - table.offsetWidth) > .6 || Math.abs(box.height - table.offsetHeight) > .6 || ctx.zoom !== 1) return null;
+      const { from, to } = zone(win), joined = cs.borderCollapse === 'collapse', gap = joined ? 0 : parseFloat(cs.borderSpacing.split(' ').at(-1)) || 0;
+      const runs = new Map();
+      let model = null, end = -Infinity;
+      for (const group of table.tBodies) {
+        if (win.getComputedStyle(group).display !== 'table-row-group') return null;
+        let run = [];
+        const leave = (next) => {
+          if (run.length >= 16) {
+            const first = run[0], last = run.at(-1), height = (next ? next.top - gap : last.box.bottom) - first.box.top;
+            const edge = (row, side) => { const c = win.getComputedStyle(row.cells[0] || row); return joined ? c['border' + side + 'Width'] + ' solid transparent' : '0'; };
+            runs.set(first.row, { last: last.row, html: '<tr xmlns="' + XHTML + '" style="height:' + height + 'px"><td style="box-sizing:border-box;height:' + height + 'px;padding:0;border:0;border-top:' +
+              edge(first.row, 'Top') + ';border-bottom:' + edge(last.row, 'Bottom') + '" colspan="COLS"></td></tr>' });
+          }
+          run = [];
+        };
+        for (const row of group.rows) {
+          const b = row.getBoundingClientRect();
+          if (!b.height) continue;
+          if (b.top < end - 1) return null;
+          end = b.bottom;
+          if ((b.bottom < from || b.top > to) && !strays(win, row, from, to, ctx.flow)) run.push({ row, box: b });
+          else { leave(b); if (!model || row.cells.length > model.cells.length) model = row; }
+        }
+        leave(null);
+      }
+      model ||= table.tBodies[0]?.rows[0];
+      if (!runs.size || !model?.cells.length || [...table.rows].some(row => row.cells.length > model.cells.length)) return null;
+      if ([model, ...model.cells].some(el => win.getComputedStyle(el).counterIncrement !== 'none')) return null;
+      const columns = '<colgroup xmlns="' + XHTML + '">' + [...model.cells].map(c => '<col style="width:' + c.getBoundingClientRect().width + 'px"/>').join('') + '</colgroup>';
+      for (const run of runs.values()) run.html = run.html.replace('COLS', model.cells.length);
+      return { columns, runs };
+    }
+
     function children(el, ctx, depth) {
       const sr = el.shadowRoot;
+      if (sr && ctx.kept) ctx = { ...ctx, kept: null };
       const list = sr ? sr.childNodes : el.localName === 'slot' && el.assignedNodes ? (el.assignedNodes().length ? el.assignedNodes() : el.childNodes) : el.childNodes;
+      const end = opts.cull && ctx.frame && ctx.ns === XHTML && !ctx.loose && !sr && ctx.zoom === 1 && el.lastElementChild ? farEnd(el, ctx) : null;
       for (let i = 0; i < list.length; i++) {
-        const n = list[i];
-        if (n.nodeType === 3) textNode(n, ctx);
+        const n = list[i], far = ctx.far?.get(n);
+        if (n === end?.from) {
+          breakRun(); out += end.html; for (const k of end.keep) element(k, ctx, depth + 1);
+          for (const s of end.shapes) { out += '<div xmlns="' + XHTML + '" style="display:block;position:absolute;width:0;height:0;overflow:hidden">'; element(s, ctx, depth + 1); out += '</div>'; }
+          breakRun(); return;
+        }
+        if (far) { breakRun(); out += far.html; while (list[i] !== far.last) i++; }
+        else if (n.nodeType === 3) textNode(n, ctx);
         else if (n.nodeType === 1) element(n, ctx, depth + 1);
       }
     }
@@ -605,6 +892,7 @@ export function createSnapshotter({ host, fontCss = '' } = {}) {
 
     function element(el, ctx, depth, rootStyle) {
       if (++stats.nodes > LIMITS.nodes || depth > LIMITS.depth) throw new SnapshotError('size');
+      if (opts.skip?.(el)) return;
       const ns = el.namespaceURI;
       if (ns !== XHTML && ns !== SVG && ns !== MATHML) return;
       const tag = ns === XHTML ? el.localName.toLowerCase() : el.localName;
@@ -612,8 +900,8 @@ export function createSnapshotter({ host, fontCss = '' } = {}) {
       if (ns === SVG && (tag === 'script' || tag === 'style' || tag === 'title' || tag === 'desc' || tag === 'metadata')) return;
       if (ns === MATHML) { stats.holes++; return; }
       const doc = el.ownerDocument, win = doc.defaultView;
-      const cs = win.getComputedStyle(el);
-      const display = cs.getPropertyValue('display');
+      const cs = win.getComputedStyle(el), had = ctx.kept?.get(el);
+      const display = had ? had.values[DISPLAY] : cs.getPropertyValue('display');
       if (display === 'none') {
         if (ns === SVG && tag === 'svg' && !ctx.svg && el.querySelector('[id]')) {
           out += '<svg xmlns="' + SVG + '" style="display:none">';
@@ -636,15 +924,27 @@ export function createSnapshotter({ host, fontCss = '' } = {}) {
         else if (tag === 'details' || tag === 'dialog') variant = el.hasAttribute('open') ? 'open' : '';
       }
       const ua = baselineNow.of(ns, tag, variant);
-      const values = new Array(PROPS.length);
-      for (let i = 0; i < PROPS.length; i++) values[i] = !svgEl && SVG_ONLY.has(i) ? ctx.values[i] : cs.getPropertyValue(PROPS[i]);
+      let values = had?.values, keep = had;
+      if (had) {
+        for (const i of LAID_OUT) {
+          const v = cs.getPropertyValue(PROPS[i]);
+          if (v !== values[i]) { if (values === had.values) values = values.slice(); values[i] = v; }
+        }
+        // what a property passes on from the box above is kept with the element, unless that box now has another value
+        for (const i of SVG_ONLY) if (!svgEl && values[i] !== ctx.values[i]) { if (values === had.values) values = values.slice(); values[i] = ctx.values[i]; }
+        had.values = values;
+      } else {
+        values = new Array(PROPS.length);
+        for (let i = 0; i < PROPS.length; i++) values[i] = !svgEl && SVG_ONLY.has(i) ? ctx.values[i] : cs.getPropertyValue(PROPS[i]);
+        if (ctx.kept && !display.includes('grid') && el !== ctx.frame?.root && el !== ctx.frame?.body) ctx.kept.set(el, keep = { values, bare: new Set() });
+      }
       if (display.includes('grid') && el.computedStyleMap) {
         const map = el.computedStyleMap();
         for (const i of GRID_TRACKS) if (map.get(PROPS[i])?.toString() === 'none') values[i] = 'none';
       }
       let extra = '', inline = '', attrs = '';
       const privacy = ctx.privacy;
-      const nested = ns === XHTML && (tag === 'iframe' || tag === 'frame') ? nestedFrame(el) : null;
+      const nested = ns === XHTML && (tag === 'iframe' || tag === 'frame') && values[VISIBILITY] === 'visible' ? nestedFrame(el) : null;
       const hole = ns === XHTML && HOLE.has(tag);
       const masked = ctx.masked || !!privacy?.masked?.(el);
       if (rootStyle) extra += rootStyle;
@@ -671,6 +971,10 @@ export function createSnapshotter({ host, fontCss = '' } = {}) {
           }
         }
       }
+      // A placed box has a used value for its top and its bottom, so a block that is a little higher would stretch it.
+      if (opts.cull && ctx.frame && values[POSITION] === 'absolute' && !svgEl && !/table/.test(display) && h && h !== 'auto') pinH = true;
+      const far = opts.cull && ctx.frame && tag === 'table' && ns === XHTML ? farRows(el, ctx) : null;
+      if (far) { pinW = true; w = el.getBoundingClientRect().width + 'px'; extra += 'table-layout:fixed;'; }
       if (pinW) inline += 'width:' + w + ';';
       if (pinH) inline += 'height:' + h + ';';
       let outTag = tag, scrolled = '';
@@ -690,8 +994,10 @@ export function createSnapshotter({ host, fontCss = '' } = {}) {
           if (/^data:image\//i.test(src) && state.data(src.length)) attrs += ' src="' + attr(src) + '"';
           else { outTag = 'div'; if (display === 'inline') extra += 'display:inline-block;'; }
         } else if (tag === 'canvas') {
-          const src = opts.canvas?.(el);
-          outTag = src && state.data(src.length) ? 'img' : 'div';
+          const windowFrame = !frame && !masked && !privacy?.full && opts.windowFrame?.(el);
+          const src = windowFrame || opts.canvas?.(el);
+          outTag = src && (windowFrame ? src.length <= FRAME_CHARS : state.data(src.length)) ? 'img' : 'div';
+          if (windowFrame && outTag !== 'img') throw new SnapshotError('window-size');
           if (outTag === 'img') attrs += ' src="' + attr(src) + '"';
           else if (display === 'inline') extra += 'display:inline-block;';
         } else if (tag === 'input') {
@@ -704,9 +1010,9 @@ export function createSnapshotter({ host, fontCss = '' } = {}) {
           } else if (type === 'range') { for (const k of ['min', 'max', 'step']) if (el.hasAttribute(k)) attrs += ' ' + k + '="' + attr(el.getAttribute(k)) + '"'; attrs += ' value="' + attr(el.value) + '"'; }
           else if (type === 'color') attrs += ' value="' + attr(el.value) + '"';
           else if (type !== 'file' && type !== 'image' && type !== 'hidden') {
-            // A typed value is never drawn: one star for each character, whatever the field holds.
-            const n = Math.min(64, (el.value || '').length);
-            if (n) attrs += ' value="' + '*'.repeat(n) + '"';
+            const value = el.value || '';
+            const show = privacy?.originalFields && !masked && !privacy.full && type !== 'password' && !privacy.check?.(value)?.length;
+            if (value) attrs += ' value="' + (show ? attr(value) : '*'.repeat(Math.min(64, value.length))) + '"';
             else if (!masked && !privacy?.full) {
               const hint = el.getAttribute('placeholder') || '';
               if (hint && !(privacy?.check && hint.length >= 3 && privacy.check(hint)?.length)) attrs += ' placeholder="' + attr(hint) + '"';
@@ -733,6 +1039,7 @@ export function createSnapshotter({ host, fontCss = '' } = {}) {
         values[OVERFLOW_X] = values[OVERFLOW_Y] = 'visible';
       }
       let childValues = values;
+      if (ns === XHTML && doc.compatMode === 'BackCompat' && ctx.frame && block) extra += quirkMargins(el, win, cs);
       if (!svgEl && !hole && tag !== 'html' && doc.compatMode === 'BackCompat' && !QUIRK_SKIP.has(tag)) {
         // Quirks mode: an inline box with no text of its own adds no height to its lines. An SVG document is never
         // in quirks mode, so the box gets a zero line height here and its children state their own.
@@ -747,27 +1054,43 @@ export function createSnapshotter({ host, fontCss = '' } = {}) {
           childValues[LINE_HEIGHT] = childValues[FONT_SIZE] = null;
         }
       }
-      let cls = classFor(declarations(values, ua, ctx.values, svgEl, extra));
+      let cls;
+      const drawn = keep?.drawn;
+      if (drawn && drawn.epoch === epoch && drawn.values === values && drawn.parent === ctx.values && drawn.extra === extra && drawn.names === names) used.add(cls = drawn.cls);
+      else {
+        const body = declarations(values, ua, ctx.values, svgEl, extra);
+        cls = classFor(body);
+        if (keep) keep.drawn = body.includes('url(') ? null : { epoch, values, parent: ctx.values, extra, names, cls };
+      }
       const after = [];
       if (!svgEl && !hole) {
         // Generated text takes its place in the document's text: a marker and ::before ahead of the children.
         const own = masked === ctx.masked ? ctx : { ...ctx, masked }, before = [];
         for (const name of display === 'list-item' ? ['::marker', '::before'] : ['::before']) {
+          if (keep?.bare.has(name)) continue;
           const c = pseudo(el, win, name, values, own, before);
           if (c) cls += ' ' + c;
+          else if (name !== '::marker') keep?.bare.add(name);
         }
         for (const piece of before) join(piece, ctx);
-        const c = pseudo(el, win, '::after', values, own, after);
+        const c = keep?.bare.has('::after') ? '' : pseudo(el, win, '::after', values, own, after);
         if (c) cls += ' ' + c;
+        else keep?.bare.add('::after');
       }
       const nsAttr = ns !== ctx.ns ? ' xmlns="' + ns + '"' : '';
       out += '<' + outTag + nsAttr + ' class="' + cls + '"' + (inline ? ' style="' + inline + '"' : '') + attrs + '>';
       if (nested) out += frameHtml(nested.doc, nested.opts, el.clientWidth, el.clientHeight, values, depth + 1);
       else if (!hole && outTag === tag) {
+        if (far) out += far.columns;
         const zoom = ctx.zoom * (parseFloat(values[ZOOM]) || 1) / (parseFloat(ctx.values[ZOOM]) || 1);
-        const next = { ...ctx, values: childValues, ns, svg: svgEl || ctx.svg, masked, zoom,
+        // loose: what a box holds decides how wide it is, or how wide the boxes beside it are, or it runs in columns
+        const parent = ctx.values[DISPLAY] || '', loose = ctx.loose === 'columns' || values[COLUMN_COUNT] !== 'auto' || values[COLUMN_WIDTH] !== 'auto' ? 'columns' : /table/.test(display) || (!pinW && (ctx.loose || /flex/.test(parent) && !/column/.test(ctx.values[FLEX_DIRECTION]) && /^(?:auto|content)/.test(values[FLEX_BASIS])));
+        const next = { ...ctx, loose, values: childValues, ns, svg: svgEl || ctx.svg, masked, zoom, far: far ? far.runs : tag === 'tbody' ? ctx.far : null,
           editable: ctx.editable || (ns === XHTML && el.isContentEditable && tag !== 'html' && tag !== 'body') };
-        if (tag === 'textarea') out += text((el.value || '').replace(/[^\n]/g, '*').slice(0, 4000));
+        if (tag === 'textarea') {
+          const value = el.value || '';
+          out += text(privacy?.originalFields && !masked && !privacy.full && !privacy.check?.(value)?.length ? value : value.replace(/[^\n]/g, '*').slice(0, 4000));
+        }
         else if (tag === 'select' || tag === 'option' || tag === 'optgroup') {
           if (tag === 'option') {
             const label = el.textContent || '';
@@ -796,6 +1119,7 @@ export function createSnapshotter({ host, fontCss = '' } = {}) {
       const kept = units.get(doc);
       // A kept document directly under the picture is written as a reference; one inside another is part of it.
       const place = (unit) => {
+        for (const u of unit.faces) if (unitDepth) faces.add(u); else shown.set(u.id, u);
         if (unitDepth) { for (const c of unit.used) used.add(c); return unit.body; }
         unit.css ??= text([...unit.used].map(c => rules.get(c) + '\n').join(''));
         shown.set(unit.id, unit);
@@ -807,13 +1131,20 @@ export function createSnapshotter({ host, fontCss = '' } = {}) {
         if (stats.nodes > LIMITS.nodes) throw new SnapshotError('size');
         return place(kept);
       }
-      const outer = { out, used, texts, run, counts: { ...stats } };
+      const outer = { out, used, texts, run, names, faces, counts: { ...stats } }, own = fontsOf(doc);
+      names = own?.names || null; faces = new Set(own ? [own.unit] : []);
       out = ''; used = new Set(); texts = []; run = null; // another document is not part of the text around its frame
       unitDepth++;
       let unit = null;
       const range = doc.createRange();
       const ctx = { values: parent, ns: XHTML, svg: false, masked: false, editable: false, zoom: 1, privacy: f.privacy || null, range,
         frame: { root, body: doc.body, overflowVisible: false } };
+      if (f.styles != null) {
+        let keeper = keepers.get(doc);
+        if (!keeper) { for (const [d, k] of keepers) if (!d.defaultView) { k.close(); keepers.delete(d); } keepers.set(doc, keeper = new StyleKeeper(doc)); }
+        ctx.kept = keeper.open(f.styles);
+        ctx.flow = ctx.kept && keeper.flow;
+      }
       let body;
       try {
         element(root, ctx, depth, doc.defaultView.getComputedStyle(root).display === 'block' ? 'display:flow-root;' : '');
@@ -821,17 +1152,21 @@ export function createSnapshotter({ host, fontCss = '' } = {}) {
         body = resolve(out);
       } finally {
         range.detach?.();
-        const inner = used;
+        const inner = used, innerFaces = faces;
         unitDepth--;
+        names = outer.names; faces = outer.faces;
         out = outer.out; used = outer.used; texts = outer.texts; run = outer.run;
         if (body != null && f.key != null) {
           const own = {};
           for (const k of Object.keys(stats)) own[k] = stats[k] - outer.counts[k];
-          unit = { id: ++unitIds, key: f.key, epoch, inherited, body, css: null, used: inner, stats: own };
+          // read again to the same markup: the same unit, so the picture is known to be the same
+          if (kept && kept.epoch === epoch && kept.body === body && kept.used.size === inner.size && [...inner].every(c => kept.used.has(c))) unit = Object.assign(kept, { key: f.key, inherited, stats: own, faces: innerFaces });
+          else unit = { id: ++unitIds, key: f.key, epoch, inherited, body, css: null, used: inner, stats: own, faces: innerFaces };
           units.set(doc, unit);
         } else {
           units.delete(doc);
           for (const c of inner) used.add(c);
+          for (const u of innerFaces) if (unitDepth) faces.add(u); else shown.set(u.id, u);
         }
       }
       return unit ? place(unit) : body;
@@ -842,8 +1177,12 @@ export function createSnapshotter({ host, fontCss = '' } = {}) {
       const win = doc.defaultView, root = doc.documentElement;
       const hs = win.getComputedStyle(root);
       const pick = (!CLEAR.test(hs.backgroundColor) || hs.backgroundImage !== 'none' || !doc.body) ? hs : win.getComputedStyle(doc.body);
-      const background = 'background-color:' + (CLEAR.test(pick.backgroundColor) ? '#fff' : pick.backgroundColor) + ';' +
-        (pick.backgroundImage !== 'none' ? 'background-image:' + safeUrls(pick.backgroundImage, state) + ';background-size:' + pick.backgroundSize +
+      // A page that paints no ground shows the browser's own: white, or the dark one when the page allows the dark
+      // scheme and is shown in it (the replay frame is given the scheme the page was recorded in).
+      const allows = hs.colorScheme !== 'normal' ? hs.colorScheme : doc.querySelector('meta[name="color-scheme" i]')?.content || '';
+      const canvas = /\bdark\b/.test(allows) && (!/\blight\b/.test(allows) || win.matchMedia('(prefers-color-scheme: dark)').matches) ? '#121212' : '#fff';
+      const background = 'background-color:' + (CLEAR.test(pick.backgroundColor) ? canvas : pick.backgroundColor) + ';' +
+        (pick.backgroundImage !== 'none' ? 'background-image:' + attr(safeUrls(pick.backgroundImage, state)) + ';background-size:' + pick.backgroundSize +
           ';background-repeat:' + pick.backgroundRepeat + ';background-position:' + pick.backgroundPosition + ';' : '');
       // A decoded image draws no scrollbars. The page was laid out beside them, so the scrolling box leaves the same
       // room and the track is drawn as a plain strip.
@@ -855,6 +1194,10 @@ export function createSnapshotter({ host, fontCss = '' } = {}) {
         const gutter = win.innerWidth - root.offsetWidth - (parseFloat(hs.marginLeft) || 0) - (parseFloat(hs.marginRight) || 0);
         if (gutter > 1 && gutter < 40) barW = gutter;
       }
+      if (opts.pictures === false && f.key != null) f = { ...f, key: f.key + '|no pictures' };
+      if (opts.cull && f.key != null) f = { ...f, key: f.key + '@' + zone(win).at };
+      const own = f.key != null && fontsOf(doc);
+      if (own) f = { ...f, key: f.key + '|' + own.unit.id };
       const x = f.scroll?.x ?? win.scrollX, y = f.scroll?.y ?? win.scrollY;
       // The outer box holds fixed boxes in place, the inner one scrolls and holds the absolutely positioned ones.
       const bars = barW || barH;
@@ -881,7 +1224,7 @@ export function createSnapshotter({ host, fontCss = '' } = {}) {
     }
     let css = '';
     for (const c of used) css += rules.get(c) + '\n';
-    const pieces = ['<svg xmlns="' + SVG + '" width="' + W + '" height="' + H + '">' +
+    const pieces = ['<svg xmlns="' + SVG + '" width="' + W + '" height="' + (H + (opts.strip || 0)) + '">' +
       '<foreignObject x="0" y="0" width="' + W + '" height="' + H + '"><div xmlns="' + XHTML + '"><style>', FONTS, text(css)];
     for (const id of shown.keys()) pieces.push(2 * id + 1);
     const parts = ('</style>' + body + '</div></foreignObject></svg>').split(PIECE);
@@ -893,7 +1236,7 @@ export function createSnapshotter({ host, fontCss = '' } = {}) {
     return { pieces, units: shown, width: W, height: H, stats, get svg() { return assemble(this, fontCss); } };
   }
 
-  return { render, close() { baseline?.close(); baseline = null; classes = new Map(); rules = new Map(); units = new WeakMap(); } };
+  return { render, close() { for (const k of keepers.values()) k.close(); keepers.clear(); baseline?.close(); baseline = null; classes = new Map(); rules = new Map(); units = new WeakMap(); } };
 }
 
 // The extension's own fonts as data URLs. A decoded SVG image loads nothing, so the faces the composition uses

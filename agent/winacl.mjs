@@ -11,7 +11,7 @@
 import { execFile, execFileSync } from 'node:child_process';
 import path from 'node:path';
 
-const run = (exec, cmd, args) => String(exec(cmd, args, { encoding: 'utf8', windowsHide: true, timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] }));
+const run = (exec, cmd, args, timeout = 10000) => String(exec(cmd, args, { encoding: 'utf8', windowsHide: true, timeout, stdio: ['ignore', 'pipe', 'pipe'] }));
 // Windows' own tools by absolute path: in Git Bash (Claude Code's shell on Windows) PATH finds Git's coreutils
 // whoami first, which does not understand /user.
 const sys32 = (env = process.env) => path.join(env.SystemRoot || env.windir || 'C:\\Windows', 'System32');
@@ -20,7 +20,10 @@ export const regPath = (env) => path.join(sys32(env), 'reg.exe');
 export const registry = (args, exec = execFileSync) => run(exec, regPath(), args);
 export const powershellPath = (env) => path.join(sys32(env), 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 const psArgs = (script) => ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script];
-const ps = (exec, script) => run(exec, powershellPath(), psArgs(script));
+// A busy computer can take many seconds to start PowerShell. One failed run says nothing about the folder: try again.
+const ps = (exec, script) => run(exec, powershellPath(), psArgs(script), 20000);
+const twice = work => { try { return work(); } catch { return work(); } };
+const failure = e => e?.code === 'ETIMEDOUT' ? 'Windows took too long to answer' : String(e?.stderr || e?.message || e).trim().replace(/\s+/g, ' ').slice(0, 200);
 const q = (s) => "'" + String(s).replace(/'/g, "''") + "'";
 const SYSTEM_SIDS = new Set(['S-1-5-18', 'S-1-5-32-544']); // LocalSystem, BUILTIN\Administrators
 
@@ -41,8 +44,10 @@ export const currentUserSid = (exec = execFileSync) => currentUser(exec).sid;
 // Get-Acl reads files and folders. A named pipe's descriptor cannot be read by name (Get-Acl and GetAccessControl
 // fail with error 87 on a real host): the pipe is opened as a client for reading (.NET needs a direction) and for
 // its descriptor; nothing is read or written, the descriptor is read from that handle, and the handle is closed.
-export function dumpScript(target) {
-  return "$ErrorActionPreference = 'Stop'; $p=" + q(target) + '; $c = $null; ' +
+export const dumpScript = (target) => "$ErrorActionPreference = 'Stop'; $p=" + q(target) + '; ' + dump();
+// the part that reads $p
+function dump() {
+  return '$c = $null; ' +
     "if ($p.StartsWith('\\\\.\\pipe\\')) { " +
     '$c = New-Object System.IO.Pipes.NamedPipeClientStream(\'.\', $p.Substring(9), [System.IO.Pipes.PipeAccessRights]\'ReadData, ReadPermissions\', ' +
     '[System.IO.Pipes.PipeOptions]::None, [System.Security.Principal.TokenImpersonationLevel]::Identification, [System.IO.HandleInheritability]::None); ' +
@@ -87,15 +92,21 @@ export function parseAcl(out) {
   const sid = /^S-1-\d+(?:-\d+)+$/;
   const bool = /^(?:true|false)$/i;
   const entries = [];
-  for (const line of String(out).trim().split(/\r?\n/)) {
+  const lines = String(out).trim().split(/\r?\n/);
+  let whole = true; // every line but the last can be understood
+  for (const [i, line] of lines.entries()) {
     const f = line.trim().split('|');
     if (f.length === 2 && f[0] === 'PROTECTED' && prot === null && bool.test(f[1])) prot = /^true$/i.test(f[1]);
     else if (f.length === 2 && f[0] === 'OWNER' && owner === null && sid.test(f[1])) owner = f[1];
     else if (f.length === 2 && f[0] === 'COUNT' && count === null && /^\d+$/.test(f[1])) count = Number(f[1]);
     else if (f[0] === 'ACE' && f.length === 5 && sid.test(f[1]) && /^(Allow|Deny)$/.test(f[2]) && f[3] && bool.test(f[4])) entries.push({ sid: f[1], type: f[2], rights: f[3], inherited: /^true$/i.test(f[4]) });
-    else valid = false;
+    else {
+      valid = false;
+      if (i < lines.length - 1) whole = false;
+    }
   }
-  return { protected: prot, owner, entries, read: !!(valid && owner && prot !== null && entries.length && entries.length === count) };
+  // fewer entries than the list says it has, the last perhaps half written: the output was cut off
+  return { protected: prot, owner, entries, cut: whole && count !== null && entries.length < count, read: !!(valid && owner && prot !== null && entries.length && entries.length === count) };
 }
 
 // Require the current owner and exactly the protected full-control grant the installer creates.
@@ -214,23 +225,50 @@ export async function hardenPipe(target, { exec = execFileText, sid } = {}) {
 
 // Replace target's DACL with owner-only, verify it, and throw unless verified.
 export function restrictToUser(target, { folder = false, exec = execFileSync } = {}) {
-  const { sid } = currentUser(exec);
+  const { sid } = twice(() => currentUser(exec));
   let acl;
-  try { acl = parseAcl(ps(exec, ownerOnlyScript(target, sid, { folder }))); } catch (e) {
-    throw new Error('Could not limit access to ' + target + ' to the current user: ' + String((e.stderr || e.message || e)).trim().slice(0, 200));
+  try { acl = parseAcl(twice(() => ps(exec, ownerOnlyScript(target, sid, { folder })))); } catch (e) {
+    throw new Error('Could not limit access to ' + target + ' to the current user: ' + failure(e));
   }
   if (!ownerOnly(acl, sid)) throw new Error('Access to ' + target + ' could not be verified as owner-only: ' + describeAcl(acl));
   return acl;
 }
 
-// Is target owner-only now? { ok, acl, detail } with ok false when the read was inconclusive.
+// Is target owner-only now? { ok, acl, detail } with ok false when the read was inconclusive, and unchecked when
+// Windows' tools failed twice: then nothing is known, and it is neither used nor called open to others.
 export function checkOwnerOnly(target, exec = execFileSync) {
-  const { sid } = currentUser(exec);
-  let acl;
-  try { acl = readAcl(target, exec); } catch (e) { return { ok: false, acl: null, detail: 'unverified: ' + String(e.message || e).slice(0, 160) }; }
+  let sid, acl;
+  try {
+    ({ sid } = twice(() => currentUser(exec)));
+    acl = twice(() => {
+      const read = readAcl(target, exec);
+      if (read.cut) throw new Error('the answer of Windows was incomplete');
+      return read;
+    });
+  } catch (e) { return { ok: false, unchecked: true, acl: null, detail: 'unverified: ' + failure(e) }; }
   if (!acl.read) return { ok: false, acl, detail: 'unverified: the access list could not be read' };
   return { ok: ownerOnly(acl, sid), owned: acl.owner === sid, acl, detail: describeAcl(acl, sid) };
 }
+
+// The same question for several folders, answered by one PowerShell: starting it costs far more than the reading.
+// -> what checkOwnerOnly gives, for each target. A folder whose answer is missing, cut off or unclear, and every
+// folder when that PowerShell failed, is asked about again by itself.
+export function checkOwnerOnlyAll(targets, exec = execFileSync) {
+  if (targets.length < 2) return targets.map((target) => checkOwnerOnly(target, exec));
+  const script = "$ErrorActionPreference = 'Stop'; function Read-List($p) { " + dump() + ' }; ' +
+    targets.map((target, i) => "'TARGET|" + i + "'; Read-List " + q(target)).join('; ');
+  let sid, parts = [];
+  try {
+    ({ sid } = currentUser(exec));
+    parts = ps(exec, script).split(/^TARGET\|\d+\r?$/m).slice(1);
+  } catch {}
+  return targets.map((target, i) => {
+    const acl = parts[i] === undefined ? null : parseAcl(parts[i]);
+    return acl?.read ? { ok: ownerOnly(acl, sid), owned: acl.owner === sid, acl, detail: describeAcl(acl, sid) } : checkOwnerOnly(target, exec);
+  });
+}
+
+export const uncheckedError = (target, detail) => Object.assign(new Error(`Offview could not check who can open ${target} (${detail.replace(/^unverified: /, '')}). So it was not used. Try again.`), { code: 'unavailable' });
 
 const SID_NAMES = { 'S-1-5-18': 'SYSTEM', 'S-1-5-32-544': 'Administrators', 'S-1-1-0': 'Everyone', 'S-1-5-7': 'Anonymous', 'S-1-5-2': 'NETWORK', 'S-1-5-11': 'Authenticated Users', 'S-1-5-32-545': 'Users' };
 const sidName = (s, sid) => (s === sid ? 'you' : SID_NAMES[s] || s);

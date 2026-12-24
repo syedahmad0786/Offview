@@ -1,16 +1,22 @@
 // Export surface: a popup, an embedded Studio renderer, or a background frame. Each steps an isolated replay stage
 // and hands the output back to the viewer. The embedded surface only supports native DOM paint; the background
-// surface is never painted and serialises its composition instead, so it runs while Studio is hidden.
+// surface is never painted and serialises its composition instead, so it runs while Studio is hidden. The offscreen
+// surface is the background renderer in the worker's offscreen document (core/export-offscreen.js): it needs no
+// Studio at all and hands the file to the worker.
 import './shared/words.js';
+import './shared/given-names.js';
+import './shared/place-names.js';
 import { runExport, LIMITS, makeRun, captureIdentity, requestStream, exportWindowSize } from './viewer-export.js';
 import { Stage, defaultCreateReplayer } from './stage/stage.js';
 import { withScreenLanes } from './screen/replayer.js';
 import { probeDomPaint } from './core/dom-paint.js';
+import { offerVideoSave } from './core/video-delivery.js';
 
 const params = new URLSearchParams(location.search);
 const id = params.get('id');
 const ownerId = params.get('owner');
-const background = params.get('surface') === 'background';
+const offscreen = params.get('surface') === 'offscreen';
+const background = offscreen || params.get('surface') === 'background';
 const inline = background || params.get('surface') === 'studio';
 const msg = document.getElementById('xwStatus');
 const retry = document.getElementById('xwRetry');
@@ -27,6 +33,11 @@ function findHost(owner) {
 }
 
 async function connect() {
+  if (offscreen) {
+    if (location.protocol !== 'chrome-extension:') return {};
+    const { offscreenHost } = await import('./core/export-offscreen.js');
+    return { owner: null, host: await offscreenHost(params.get('job')) };
+  }
   if (inline) {
     if (location.protocol !== 'chrome-extension:' || parent === window) return {};
     return { owner: parent, host: findHost(parent) };
@@ -151,11 +162,18 @@ async function waitForPaint(run, ms) {
 async function main() {
   const { owner, host: initialHost } = await connect();
   let host = initialHost;
-  if (!host) { msg.textContent = 'This export is no longer running. You can close this window.'; return; }
+  if (!host) {
+    if (offscreen) chrome.runtime.sendMessage({ exportJob: 'done', id: params.get('job'), result: { status: 'failed', reason: 'package',
+      message: 'This export’s data is no longer available. Start it again from Studio.' } }).catch(() => {});
+    msg.textContent = 'This export is no longer running. You can close this window.';
+    return;
+  }
   const surface = background ? 'background renderer' : inline ? 'Studio tab' : 'export window';
   if (inline) document.body.classList.add('xw-studio');
   if (!host.startup(background ? 'export-setup-timeout' : 'window-paint-timeout', `Preparing the ${surface}…`)) return;
   const job = host.job;
+  const personVideo = host.personVideo;
+  const destination = host.destination && structuredClone(host.destination);
   let replay = { model: host.model, knownNames: host.knownNames, selfTerms: host.selfTerms, settings: host.settings,
     indexed: host.indexed, recordingRevision: host.recordingRevision, recordingId: host.recordingId };
   let opts = structuredClone(host.blurOpts());
@@ -164,7 +182,7 @@ async function main() {
   const screenBoxes = JSON.parse(JSON.stringify(sess.screenBlur || []));
   const createReplayer = withScreenLanes(defaultCreateReplayer, { sessionId: sess.id, boxes: () => screenBoxes });
   Object.assign(LIMITS, host.limits);
-  const connected = () => !!host && findHost(owner) === host;
+  const connected = () => !!host && (offscreen ? !host.ended : findHost(owner) === host);
   let active = null, useSharing = false;
   addEventListener('pagehide', () => {
     if (connected()) host.windowClosed = true;
@@ -292,7 +310,7 @@ async function main() {
       streamP.catch(() => {});
       const state = { ...replay, blurMod, rangeSource, stage: null, exporting: false };
       result = await runExport(state, {
-        Stage, createReplayer, testFault, captureHandle, native, inline, background, recoversHidden: !!host?.recoversHidden,
+        Stage, createReplayer, testFault, captureHandle, native, inline, background, personVideo, recoversHidden: !!host?.recoversHidden,
         ...(inline && !background && { visibility: {
           hidden: windowHidden, epoch: () => visibilityEpoch, verifiedEpoch, recover,
           paint: run => waitForPaint(run, LIMITS.setupMs),
@@ -300,10 +318,17 @@ async function main() {
         blurOpts: () => opts,
         toast: (t, ic) => { if (connected() && !host.noRefocus) host.toast(t, ic); },
         setPlaying() {},
-        save(blob, name) {
-          try { if (connected() && host.save(blob, name) === true) return 'viewer-requested'; } catch (e) { /* use the popup */ }
-          if (inline) throw new Error('Studio is no longer available to save the export.');
-          saveHere(blob, name);
+        save(blob, name, video) {
+          if (connected()) {
+            if (host.deliver) return host.deliver(blob, name, video);
+            if (host.save(blob, name, video) === true) return destination ? 'file-pending' : 'viewer-requested';
+            throw new Error('Studio cancelled this export before the download.');
+          }
+          if (inline || host?.published || host?.ended) throw new Error('Studio is no longer available to save the export.');
+          if (personVideo && video) {
+            offerVideoSave({ blob, name, ...video, destination, download: saveHere });
+            if (destination) return 'file-pending';
+          } else saveHere(blob, name);
           return 'popup-requested';
         },
         progress: (p) => { if (connected()) host.progress(p); },
@@ -347,7 +372,8 @@ async function main() {
     if (connected()) { host.abort = null; host.done(result); }
     if (inline) return;
     host = null;
-    msg.textContent = result.delivery ? 'Export finished. The download was requested.' : `${result.message || 'Export ended.'} No download was requested.`;
+    msg.textContent = result.delivery === 'file-pending' ? 'Video rendered. Check the save status below.' :
+      result.delivery ? `${result.unconfirmed ? 'Video rendered. Check Downloads.' : 'Export finished.'} The download was requested.` : `${result.message || 'Export ended.'} No download was requested.`;
     retry.hidden = !result.retry;
     if (result.retry) {
       if (native && ['source-paint', 'source-marker', 'restriction-rejected'].includes(result.reason)) useSharing = true;

@@ -17,6 +17,7 @@ import { chromium } from 'playwright';
 import { poll } from './agent-video-browser.mjs';
 import { mediaBrowser, fixture, walkFixture, pageUrl, PRIVATE_EMAIL } from './agent-media-lib.mjs';
 import { backgroundSites, PROBES, COLUMNS } from '../fixtures/background-sites.mjs';
+import { holdTabs } from './held-tabs.mjs';
 
 if (process.platform === 'win32') {
   console.log('Skipped: this suite uses a disposable native host profile without Windows registry changes.');
@@ -179,7 +180,11 @@ async function main() {
     // ---------- the person's switches ----------
     const flip = async (id, want) => {
       await b.settings.evaluate((id) => document.querySelector('label[for="' + id + '"]').click(), id);
-      await poll(() => b.settings.evaluate(({ id, want }) => document.getElementById(id).checked === want && !document.getElementById(id).disabled, { id, want }), id + ' ' + want);
+      await poll(() => b.settings.evaluate(async ({ id, want }) => {
+        const consent = await chrome.runtime.sendMessage({ cmd: 'agent.consent' });
+        const input = document.getElementById(id);
+        return consent[id === 'agent-edit' ? 'allowEdit' : 'allowFrames'] === want && input.checked === want && !input.disabled;
+      }, { id, want }), id + ' ' + want);
     };
     assert.ok(await b.settings.evaluate(() => document.getElementById('agent-frames').checked && document.getElementById('agent-edit').checked), 'both switches are on by default');
     assert.ok(await b.settings.evaluate(() => document.body.textContent.includes('Frames an agent views are sent to that agent\'s model provider')));
@@ -230,7 +235,7 @@ async function main() {
     assert.equal(sha(job.video.path), job.video.sha256);
     assert.equal(statSync(job.video.path).size, job.video.bytes);
     const v = probe(job.video.path);
-    assert.deepEqual([v.codec_name, v.width, v.height, v.r_frame_rate], ['h264', 1280, 720, '15/1']);
+    assert.deepEqual([v.codec_name, v.width, v.height, v.r_frame_rate], ['h264', 1920, 1080, '15/1']);
     assert.equal(Number(v.nb_read_frames), job.video.frames);
     assert.ok(Math.abs(Number(v.duration) * 1000 - job.video.durationMs) < 100 && job.video.durationMs === saved.output.durationMs);
     const side = JSON.parse(readFileSync(job.sidecar.path, 'utf8'));
@@ -497,7 +502,8 @@ async function live() {
     const url = 'http://localhost:' + server.address().port + '/orders';
     await page.goto(url);
     const tab = await settings.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url === u).id, url);
-    const started = await good('start', { scope: 'tabs', tabIds: [tab] });
+    const started = await good('start');
+    await holdTabs(worker, 'task-live', tab);
     await page.waitForTimeout(1500);
     await page.click('#go');
     await good('note', { text: 'Approved the order on the live page' });
@@ -521,7 +527,7 @@ async function live() {
     assert.equal(saved.version, 1);
     const none = await call('media.render', { id, edit: 1 });
     refused(none, 'unavailable', 'render without the bridge');
-    assert.ok(/install\.mjs/.test(none.error.hint));
+    assert.match(none.error.hint, /node agent\/offview\.mjs install/);
     ok('live: timeline works while the agent records; after stop the real page is drawn and returned inline without the bridge; render asks for the bridge');
   } finally {
     await browser.close();

@@ -1,6 +1,6 @@
 import '../shared/detect.js';
 import '../shared/privacy.js';
-import { EV, MI, SRC, urlAt } from './session.js';
+import { EV, MI, SRC, frameScan, hasPlace, urlAt } from './session.js';
 
 const STATIC = new Set(['script', 'style', 'link', 'meta', 'head', 'base', 'template', 'noscript', 'title']);
 const OMIT = new Set(['iframe', 'frame', 'object', 'embed', 'img', 'picture', 'source', 'video', 'audio', 'canvas', 'svg', 'math', 'slot', 'area']);
@@ -8,7 +8,7 @@ const CONTROLS = new Set(['input', 'textarea', 'select', 'option', 'datalist', '
 const BLOCK = new Set(['address', 'article', 'aside', 'blockquote', 'caption', 'dd', 'div', 'dl', 'dt', 'fieldset', 'figcaption', 'figure',
   'footer', 'form', 'header', 'hgroup', 'legend', 'li', 'main', 'nav', 'p', 'pre', 'section', 'summary', 'table', 'tr']);
 const HEAD = /^h[1-6]$/;
-const HIDDEN_CLASSES = /(?:^|\s)(?:hidden|invisible|sr-only|visually-hidden|d-none|abx-mask|rr-block|rr-mask)(?=\s|$)/i;
+const HIDDEN_CLASSES = /(?:^|\s)(?:hidden|invisible|sr-only|visually-hidden|d-none)(?=\s|$)/i;
 const HIDDEN_STYLE = /(?:^|;)\s*(?:(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)|opacity\s*:\s*0(?:\.0+)?|content-visibility\s*:\s*hidden)(?=\s|!|;|$))/i;
 const SAFE_ATTR = /^(?:id|class|style|hidden|inert|open|dir|lang|role|title|alt|name|align|width|height|colspan|rowspan|start|reversed|type|disabled|checked|selected|aria-[a-z-]+|data-[a-z0-9-]+)$/i;
 const FLAG_KEYS = ['style', 'class', 'hidden', 'inert', 'aria-hidden', 'type', 'contenteditable', 'role', 'open', 'href', 'data-private',
@@ -166,6 +166,7 @@ function mutate(page, data) {
 
 function applyEvent(page, e) {
   const data = e.data;
+  (page.frames ??= frameScan()).see(e);
   if (e.type === EV.Meta) {
     const url = typeof data?.href === 'string' ? data.href : '';
     if (page.metaURL !== url) page.root = null;
@@ -200,12 +201,12 @@ function applyEvent(page, e) {
     } else if (target) page.scrollById.set(target.id, [x, data.y]);
     page.scrolledAt = e.timestamp;
     page.version++;
-  } else if (data.source === SRC.MouseInteraction && finite(data.x) && finite(data.y)) {
-    page.point = { x: data.x, y: data.y };
-    if ([MI.Click, MI.DblClick, MI.TouchEnd].includes(data.type)) page.click = { ...page.point, ts: e.timestamp };
+  } else if (data.source === SRC.MouseInteraction && finite(data.x) && finite(data.y) && hasPlace(data)) {
+    page.point = page.frames.of(data.id) ? null : { x: data.x, y: data.y }; // a place inside a frame is not one on the page
+    if (page.point && [MI.Click, MI.DblClick, MI.TouchEnd].includes(data.type)) page.click = { ...page.point, ts: e.timestamp };
   } else if ((data.source === SRC.MouseMove || data.source === SRC.TouchMove) && Array.isArray(data.positions)) {
     const point = data.positions.at(-1);
-    if (finite(point?.x) && finite(point?.y)) page.point = { x: point.x, y: point.y };
+    if (finite(point?.x) && finite(point?.y)) page.point = page.frames.of(point.id) ? null : { x: point.x, y: point.y };
   }
 }
 
@@ -313,7 +314,7 @@ export function createProtectedSceneWindow(chunks, tab, settings, blur, captureS
     masks.add(mask.nodeId);
     if (!picked) requireExisting.add(mask.nodeId);
   }
-  const opts = { ...blur, terms, names: true, amounts: !!blur.amounts, typedStrict: true };
+  const opts = { ...blur, terms, names: true, companies: true, amounts: !!blur.amounts, typedStrict: true };
   const pages = new Map();
   let count = 0;
   for (const chunk of chunks) {

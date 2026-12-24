@@ -65,7 +65,7 @@ test('SOP: an agent note is a section of its own, redacted, never a numbered ste
   const start = sample.session.startedAt;
   const withNotes = { ...sample, steps: sample.steps.concat([
     // a note for the recording as a whole (tab 0) and one naming a tab that has nothing to replay
-    { tabId: 0, ts: start + 10, kind: 'note', verb: 'Note', target: 'Task', label: 'Task', text: 'Fill the form for sara.ahmed@northwind.test.\n# stays text\n- stays text\n1. stays text\n<b>stays text</b>', url: '', title: '' },
+    { tabId: 0, ts: start + 10, kind: 'note', verb: 'Note', target: 'Task', label: 'Task', text: 'Fill the form for sara.ahmed@northwind.io.\n# stays text\n- stays text\n1. stays text\n<b>stays text</b>', url: '', title: '' },
     { tabId: 987654, ts: sample.session.endedAt - 10, kind: 'note', verb: 'Note', target: 'Result', label: 'Result', text: 'Submitted. Nothing left to do.', url: '', title: '' },
   ]) };
   const m = buildSession(withNotes);
@@ -117,4 +117,16 @@ test('SOP: a run of scroll steps on one tab is one line; other steps and other t
   const nums = md.split('\n').filter((l) => /^\d+\. /.test(l)).map((l) => parseInt(l, 10));
   assert.deepEqual(nums, nums.map((_, i) => i + 1), 'numbering stays continuous');
   assert.equal(m.steps.filter((s) => s.kind === 'scroll').length, 7, 'every scroll step stays in the recording');
+});
+
+test('SOP: a folder of the person is in no step, note or title', () => {
+  const where = '/home/jordan-examplesson/project/report.md', at = sample.steps.find((s) => s.kind === 'click');
+  const m = buildSession({ ...sample, session: { ...sample.session, name: 'Work in ' + where }, steps: sample.steps.concat([
+    { ...at, ts: at.ts + 1, verb: 'Clicked', target: where, label: 'Clicked "' + where + '"' },
+    { tabId: 0, ts: at.ts + 2, kind: 'note', verb: 'Note', target: 'Saved to ' + where, label: 'Saved to ' + where, text: 'A copy is in ' + where, url: '', title: '' },
+  ]) });
+  const md = buildSopMarkdown(m);
+  assert.ok(!md.includes('jordan-examplesson'), md);
+  assert.match(md, /Clicked \*\*\\\[local file\\\]\*\*/);
+  assert.match(md, /^### Saved to \\\[local file\\\]\n\nA copy is in \\\[local file\\\]$/m);
 });

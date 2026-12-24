@@ -1,19 +1,25 @@
 // Agent text output policy (status, tabs, list, get, SOP). The same detectors and options Studio uses for Blur and
 // Copy SOP: placeholders such as [email] (ABX.detect.placeholderText) with the person's blur terms, the session's
-// self identifiers and site words, and its typed-echo tags (REVIEW 8.9), so text the person sees hidden in Studio is
+// self identifiers and site words, and its typed-echo tags, so text the person sees hidden in Studio is
 // hidden from agents too. Addresses are reduced to their origin structurally. Steps on "Blur all text" (private)
 // sites say only what kind of action happened. Session files use the closed projection in export.js instead.
 // Pure: takes the detector and privacy modules as arguments.
+import { leftUnfinished } from '../core/password-cleaning.js';
 import { originOf } from './export.js';
 import { autoExportSummary } from './auto-export.js';
-import { CHAT_HIDDEN } from '../core/conversation.js';
+import { asideSummary } from './aside-tabs.js';
+import { CHAT_HIDDEN, protectedStep } from '../core/conversation.js';
+import { chatReport } from '../core/chat-lane.js';
+import { interactionTime, recordingTime } from '../core/summary.js';
+import { countSteps } from '../core/session.js';
+import { agentAmounts, handWords, settingsAmounts, uncovered } from '../core/studio-page.js';
 
-export function detectorOptions(settings, { texts = [], urls = [], typed = null, knownNames = null, self: selfExtra = null } = {}, detect) {
+export function detectorOptions(settings, { texts = [], urls = [], typed = null, knownNames = null, self: selfExtra = null, session = null } = {}, detect) {
   const b = (settings && settings.blur) || {};
   const self = (detect && detect.selfIdentifiers ? detect.selfIdentifiers(texts.concat(urls)) : []).concat(selfExtra || []);
   const site = detect && detect.siteWords ? detect.siteWords(urls.filter(Boolean)) : new Set();
-  const opts = { amounts: !!b.amounts, names: b.names !== false, terms: Array.isArray(b.terms) ? b.terms : [], self, site };
-  if (typed && typed.key && Array.isArray(typed.h) && typed.h.length) opts.typed = { key: typed.key, h: new Set(typed.h) };
+  const opts = { amounts: session ? agentAmounts(settings, session) : settingsAmounts(settings), names: b.names !== false, companies: b.names !== false, terms: [...(Array.isArray(b.terms) ? b.terms : []), ...handWords(session)], self, site };
+  if (typed && typed.key && Array.isArray(typed.h) && typed.h.length) opts.typed = { key: typed.key, h: new Set(typed.h), agents: true };
   if (knownNames && knownNames.length && opts.names) opts.knownNames = knownNames.slice();
   return opts;
 }
@@ -26,7 +32,8 @@ export function textRedactor(detect, settings, ctx = {}, raw = false) {
     // Without detectors nothing can be told apart: hide all text rather than leak it.
     return { on: true, opts: null, text: (s) => (s == null || s === '' ? s : '[hidden]'), url: (u) => (u ? origin(u) && '[hidden]' : u) };
   }
-  const opts = detectorOptions(settings, ctx, detect);
+  // bare: the recording leaves without blur, only with what the person hid by hand (ctx.bare: the single items)
+  const opts = ctx.bare ? uncovered(detectorOptions(settings, ctx, detect), ctx.bare) : detectorOptions(settings, ctx, detect);
   const cache = new Map();
   return {
     on: true, opts,
@@ -36,7 +43,7 @@ export function textRedactor(detect, settings, ctx = {}, raw = false) {
       if (s == null || s === '') return s;
       s = String(s);
       if (cache.has(s)) return cache.get(s);
-      const r = detect.placeholderText(s, opts);
+      const r = detect.placeholderText(opts.typed && detect.redactLongTyped ? detect.redactLongTyped(s, opts.typed) : s, opts);
       if (cache.size < 5000) cache.set(s, r);
       return r;
     },
@@ -48,31 +55,35 @@ export function sessionContext(session, tabs, steps = []) {
   for (const t of tabs || []) { if (t.title) texts.push(t.title); if (t.url) urls.push(t.url); }
   for (const s of steps || []) { if (s.title) texts.push(s.title); if (s.url) urls.push(s.url); }
   if (session && session.name) texts.push(session.name);
-  return { texts, urls, typed: session && session.typed };
+  return { texts, urls, typed: session && session.typed, session: session || null };
 }
 
 const n = (x) => (Number.isFinite(x) ? x : 0);
 
-export function sessionSummary(s, R, { activeId = null, now = Date.now() } = {}) {
-  const end = s.endedAt || (s.id === activeId ? now : s.summarizedAt || s.startedAt);
+export function sessionSummary(s, R, { activeId = null, now = Date.now(), steps } = {}) {
+  const recording = activeId != null && s.id === activeId && s.endedAt == null;
+  const time = recordingTime(s, recording, now);
   return {
     id: s.id,
-    name: R.text(s.name || ''),
-    startedAt: s.startedAt || null,
-    endedAt: s.endedAt || null,
-    recording: s.id === activeId,
-    durationMs: Math.max(0, n(end) - n(s.startedAt)),
+    name: leftUnfinished(s) ? '' : R.text(s.name || ''), // named after its pages
+    ...time, recording,
+    ...(steps && { interactionTime: interactionTime(steps, time) }),
     keep: !!s.keep,
     quality: s.quality || (s.settings && s.settings.quality) || null,
     strict: !!(s.settings && s.settings.strictPrivacy),
     scope: s.scope ? s.scope.mode || null : null,
     startedBy: s.startedBy ? { agent: s.startedBy.agent || null, via: s.startedBy.via || null } : null,
     imported: !!s.imported,
-    tabs: n(s.tabCount), capturedTabs: n(s.capturedTabs), steps: n(s.stepCount), interactions: n(s.interactions),
+    ...(s.chatTruncated && { chatTruncated: true }),
+    ...(s.chatSource && { chat: chatReport(s, { now }) }),
+    // steps: the number Studio and the Library show (core/session.js countSteps), counted from the rows when the
+    // caller has them; a recording saved before that number was kept says how many rows it has
+    tabs: n(s.tabCount), capturedTabs: n(s.capturedTabs), steps: n(steps?.length ? countSteps(steps, s) : s.stepsShown ?? s.stepCount), interactions: n(s.interactions),
     ...(s.helperCompletion && { helperCompletion: {
       issued: n(s.helperCompletion.issued), finished: n(s.helperCompletion.finished), unfinished: n(s.helperCompletion.unfinished),
       partial: s.helperCompletion.unfinished > 0,
     } }),
+    ...(s.asideReport && { aside: asideSummary(s, (x) => R.text(x)) }),
     bytesStored: n(s.bytesStored),
     sites: (s.hosts || []).slice(0, 12).map((h) => ({ host: R.text(h.host || ''), name: R.text(h.name || ''), interactions: n(h.interactions), tabs: n(h.tabs) })),
     ...(s.autoExport ? { autoExport: autoExportSummary(s.autoExport) } : {}),
@@ -91,7 +102,7 @@ export function interruption(s) {
 
 export function tabSummary(t, R, isPrivate = () => false) {
   const priv = isPrivate(t.url);
-  return { tabId: t.tabId, windowId: t.windowId == null ? null : t.windowId, status: t.status || null, title: priv ? '' : R.text(t.title || ''), url: R.url(t.url || ''), private: priv, firstSeen: t.firstSeen || null, lastSeen: t.lastSeen || null, ...(t.stylesMissing > 0 ? { stylesMissing: n(t.stylesMissing) } : {}) };
+  return { tabId: t.tabId, windowId: t.windowId == null ? null : t.windowId, status: t.status || null, title: priv ? '' : R.text(t.title || ''), url: R.url(t.url || ''), private: priv, firstSeen: t.firstSeen || null, lastSeen: t.lastSeen || null, ...(t.stylesMissing > 0 ? { stylesMissing: n(t.stylesMissing) } : {}), ...(t.chat && { chat: true }) };
 }
 
 const GENERIC = { click: ['Clicked', 'an item'], type: ['Typed in', 'a field'], select: ['Chose', 'an option'], toggle: ['Changed', 'a setting'], key: ['Pressed', 'a key'] };
@@ -100,6 +111,7 @@ function hostOf(u) { try { return new URL(u).hostname; } catch (e) { return ''; 
 // A step on a private site (by its own URL, else its tab's) keeps only its kind, like Studio's exports. chatHidden:
 // the person hid this recording's conversation text (core/conversation.js maskChat): a message says only who and when.
 export function stepSummary(st, R, start, textOf, { isPrivate = () => false, tabUrl = '', chatHidden = false } = {}) {
+  st = protectedStep(st);
   if (st.kind === 'note') {
     const note = { ts: st.ts, t: Math.max(0, n(st.ts) - n(start)), tabId: Number.isInteger(st.tabId) ? st.tabId : null, kind: 'note', text: R.text(String(st.text || '')) };
     const title = st.target || st.label;
@@ -140,6 +152,6 @@ export function publicSettings(s) {
     exclusions: (s.exclusions || []).slice(), presets: (s.presets || []).slice(), privateSites: (s.privateSites || []).slice(),
     recordCanvas: !!s.recordCanvas, recordIframes: s.recordIframes !== false, recordScope: s.recordScope || 'all',
     openViewerOnStop: s.openViewerOnStop !== false, cleanup: Object.assign({}, s.cleanup),
-    blur: { enabled: b.enabled !== false, amounts: !!b.amounts, names: b.names !== false, termsCount: (b.terms || []).length },
+    blur: { enabled: b.enabled !== false, amounts: settingsAmounts(s), names: b.names !== false, termsCount: (b.terms || []).length },
   };
 }

@@ -1,4 +1,4 @@
-// regression, from a real browser quit (regression, 11 Dec): two things a restart showed.
+// Two things a restart showed.
 // 1. A quiet background tab lost its last changes. A hidden page runs its own timers about once a minute, so a
 //    change it made just after a batch waited in the page for that long, and a quit lost it. The worker now asks
 //    every recorder every 8 s to hand over what it holds. Measured here in a real hidden, throttled tab: how long a
@@ -12,6 +12,7 @@
 // Usage: node tests/e2e/restart-quiet-tab.mjs   (ABX_ROUNDS=n rounds, default 6; ABX_MEASURE=s: only measure the
 // write cost of a hidden tab for s seconds and print it, ABX_MEASURE_MODE=busy for a busy one; ABX_EXT: another
 // extension folder)
+import { workerURL } from './worker-url.mjs';
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -20,7 +21,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
-const NO_TABS_MS = 15000;
+const NO_TABS_MS = 25000;   // longer than the first seconds after a restart, in which every tab counts as an old one
 const WINDOW_MS = 10000;
 const ROUNDS = Number(process.env.ABX_ROUNDS) || 6;
 const MEASURE_S = Number(process.env.ABX_MEASURE) || 0;
@@ -119,7 +120,7 @@ async function boot() {
   launch();
   cdp = await connect();
   let sw = null;
-  for (let i = 0; i < 150 && !sw; i++) { sw = (await cdp.send('Target.getTargets')).targetInfos.find((t) => t.type === 'service_worker' && t.url.endsWith('/sw.js')); if (!sw) await sleep(100); }
+  for (let i = 0; i < 150 && !sw; i++) { sw = (await cdp.send('Target.getTargets')).targetInfos.find((t) => t.type === 'service_worker' && t.url === workerURL); if (!sw) await sleep(100); }
   if (!sw) throw new Error('no service worker');
   E = (p) => new URL('/' + p, sw.url).href;
   settings = await tab(E('settings.html#agent'));
@@ -275,10 +276,14 @@ try {
     const reg = await registry(sid);
     check('it holds no tab and its restart clock runs', reg?.restartedAt >= quitAt && !!reg.emptySince && !(reg.scope?.tabIds?.length), reg);
 
-    // the second agent claims a tab again with its key, within the period
+    // the second agent takes a new tab with its key, within the period; one from the first seconds is an old one
+    await tab(base + '/restored', true);
+    const early = await agent('cmd=tabs.add&sessionKey=quiet-2&agent=test&tabIds=' + await until(() => tabIdOf(base + '/restored'), 'the restored tab'));
+    check('a tab from the first seconds after the restart is refused', early.result?.tabs?.[0]?.outcome === 'not_yours', early);
+    await sleep(Math.max(0, 16000 - (Date.now() - quitAt)));
     const fresh = await tab(base + '/again', true);
     await until(() => run(fresh, () => document.readyState === 'complete'), 'the fresh tab');
-    const freshId = await tabIdOf(base + '/again');
+    const freshId = await until(() => tabIdOf(base + '/again'), 'the fresh tab’s number');
     const claimed = await agent('cmd=tabs.add&sessionKey=quiet-2&agent=test&tabIds=' + freshId);
     check('the second agent claims a tab again with its key', claimed.ok && claimed.result.tabs?.[0]?.outcome === 'added', claimed);
     const reg2 = await until(async () => { const r = await registry(sid2); return r && !r.restartedAt ? r : null; }, 'the claim to stop the restart clock', 8000).catch(() => null);

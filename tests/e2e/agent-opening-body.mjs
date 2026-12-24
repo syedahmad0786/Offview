@@ -60,7 +60,7 @@ try {
     try {
       const { chunks, steps } = await loadSession(db, id);
       return {
-        full: chunks.flatMap(c => c.events.filter(e => e.type === 2).map(e => ({ id: c.tabId, ts: e.timestamp,
+        full: chunks.flatMap(c => c.events.map((e, i, all) => ({ e, at: all.slice(0, i).findLast(x => x.type === 4)?.data.href })).filter(({ e }) => e.type === 2).map(({ e, at }) => ({ id: c.tabId, ts: e.timestamp, at,
           early: JSON.stringify(e).includes('Shipment report'), final: JSON.stringify(e).includes('Final schedule') }))),
         routes: steps.filter(s => s.kind === 'spa').map(s => ({ id: s.tabId, ts: s.ts })),
         leaked: /test-input-echo|test-typed-echo/.test(JSON.stringify(chunks)),
@@ -98,7 +98,10 @@ try {
   const route = saved.routes.find(r => r.id === tabs.useful);
   assert.ok(route.ts > opening.full[0].ts);
   const final = saved.full.find(f => f.id === tabs.useful && f.final);
-  assert.ok(final.ts >= route.ts);
+  // The step is stamped by the browser and the checkpoint by the page, some milliseconds apart either way. What belongs
+  // together is told by the recording itself: the address written with the checkpoint is the one the step went to.
+  assert.ok(Math.abs(final.ts - route.ts) < 1000, `${final.ts - route.ts} ms apart`);
+  assert.equal(final.at, base + 'next');
   console.log('PASS the replacement body has its own checkpoint on the real route clock');
   const viewer = await b.ctx.page(pageUrl('viewer.html?session=' + sessionId));
   await poll(() => viewer.evaluate(() => !!window.__abx?.stage && !document.body.classList.contains('loading-tabs')), 'Studio');

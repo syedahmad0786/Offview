@@ -48,7 +48,7 @@ function waitNotice(cancel) {
   notice.className = 'xbar';
   notice.setAttribute('aria-label', 'Waiting video export');
   notice.innerHTML = `<div class="xbar-head"><b>Video export is waiting</b></div>
-    <div class="xbar-foot"><div class="xbar-status" role="status">Open the Aside window; export will continue. Studio will select this recording’s tab if needed.</div>
+    <div class="xbar-foot"><div class="xbar-status" role="status">Show the browser window containing Offview Studio; export will continue. Studio will select this recording’s tab if needed.</div>
     <button class="btn btn-sm" type="button">Cancel export</button></div>`;
   notice.querySelector('button').addEventListener('click', cancel);
   document.body.append(notice);

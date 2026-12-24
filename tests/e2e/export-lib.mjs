@@ -11,6 +11,19 @@ import { chromium } from 'playwright';
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
+export async function savedViewer(ctx, worker, dump) {
+  const page = await ctx.newPage();
+  try {
+    await page.goto(new URL('settings.html', worker.url()).href);
+    const id = await page.evaluate(async fixture => {
+      const { openDB, importDump } = await import('/db.js');
+      const db = await openDB();
+      try { return await importDump(db, fixture); } finally { db.close(); }
+    }, dump);
+    return new URL(`viewer.html?session=${encodeURIComponent(id)}`, worker.url()).href;
+  } finally { await page.close(); }
+}
+
 export function installExportWindowHook(extensionCopy, hook) {
   const htmlPath = path.join(extensionCopy, 'export.html');
   const html = fs.readFileSync(htmlPath, 'utf8');
@@ -55,7 +68,7 @@ export async function serve(sessionFile) {
   return { server, base: `http://127.0.0.1:${server.address().port}` };
 }
 
-// dpr 2 makes a 1920x1080 window a 3840x2160 surface, like the 4K laptop in acceptance round 1.
+// dpr 2 makes a 1920x1080 window a 3840x2160 surface, like a 4K laptop.
 export async function launch({ dpr = 1 } = {}) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'abx-export-prof-'));
   const args = ['--auto-accept-this-tab-capture', '--window-size=1920,1080', '--screen-info={0,0 1920x1080}'];
@@ -84,7 +97,17 @@ export async function unfoldExport(p) {
   await p.evaluate(() => { for (const s of document.querySelectorAll('#insExport [data-fold] > summary')) { if (s.parentElement.open) s.click(); s.click(); } });
 }
 
-// Opens the Export tab and picks the options. o: { kind, format, speed, cut | skip, captions, camera, layout, range: 'all' | {from, to} (fractions) }
+// A fresh profile opens the Library's welcome tab a moment after the extension starts, and that tab takes the front.
+// Waits until it has opened, then puts the given page in front: a Studio behind another tab exports in the background.
+export async function frontAfterInstall(p) {
+  const ctx = p.context(), url = new URL('/library.html?welcome=1', p.url()).href;
+  const welcome = ctx.pages().find((x) => x.url() === url) || await ctx.waitForEvent('page', { predicate: (x) => x.url() === url, timeout: 15000 });
+  await welcome.waitForLoadState('load');
+  await p.bringToFront();
+  await p.waitForFunction(async () => (await chrome.tabs.getCurrent()).active);
+}
+
+// Opens the Export tab and picks the options. o: { kind, format, speed, cut | skip, captions, camera, layout, blur, range: 'all' | {from, to} (fractions) }
 export async function startExport(p, o) {
   if (o.range && o.range !== 'all') await p.evaluate((r) => { const s = window.__abx; const m = s.model; s.tl.setSelection({ from: m.playStart + (m.end - m.playStart) * r.from, to: m.playStart + (m.end - m.playStart) * r.to }); }, o.range);
   else await p.evaluate(() => window.__abx.tl.setSelection(null));
@@ -109,13 +132,22 @@ export async function startExport(p, o) {
     const el = await p.$(`[data-opt="${k}"]`);
     if (el && (await el.isChecked()) !== o[k]) await el.evaluate((i) => { i.checked = !i.checked; i.dispatchEvent(new Event('change')); });
   }
+  if (o.blur != null) await p.$eval('#xdBlur', (i, on) => { if (i.checked !== on) { i.checked = on; i.dispatchEvent(new Event('change')); } }, o.blur);
   await p.evaluate(() => { window.__abxLastExport = null; });
   // the file can be saved before finishExport is called (a quick partial save)
   p.__abxDownload = null;
   p.once('download', (d) => { p.__abxDownload = d; });
   const t = Date.now();
   // the export runs in a window of its own (extension/export.html)
-  p.__abxPopup = p.context().waitForEvent('page', { predicate: (w) => /export\.html/.test(w.url()), timeout: 20000 }).catch(() => null);
+  // Asked for again and again: a new window can be announced before it has its address.
+  const before = new Set(p.context().pages());
+  p.__abxPopup = (async () => {
+    for (const until = Date.now() + (o.windowMs || 20000); Date.now() < until; await new Promise((r) => setTimeout(r, 50))) {
+      const w = p.context().pages().find((x) => !before.has(x) && /export\.html/.test(x.url()));
+      if (w) return w;
+    }
+    return null;
+  })();
   await p.click('[data-go]');
   return t;
 }
@@ -141,6 +173,27 @@ export async function finishExport(p, outDir, t0, { timeoutMs = 900000, mem = nu
   return { file, info, ms: Date.now() - t0, timedOut: Date.now() >= end };
 }
 
+// A person's export that Studio hands to the offscreen background renderer (the default one-click route):
+// waits for Studio to report "background", for the job to settle, and copies out the file the browser downloaded.
+// sw: the extension's service worker (a Playwright Worker). Returns { file, info } like finishExport.
+export async function finishBackgroundExport(p, sw, outDir, { timeoutMs = 600000 } = {}) {
+  await p.waitForFunction(() => window.__abxLastExport?.status === 'background', null, { timeout: 30000 });
+  const id = await p.evaluate(() => window.__abxLastExport.job);
+  const end = Date.now() + timeoutMs;
+  let job;
+  while (Date.now() < end) {
+    job = (await sw.evaluate(async () => (await chrome.storage.local.get('abxExportJobs')).abxExportJobs || [])).find((x) => x.id === id);
+    if (job && !['queued', 'running', 'delivering'].includes(job.status)) break;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  if (job?.status !== 'done') return { file: null, info: job || null };
+  const item = (await sw.evaluate(() => chrome.downloads.search({ orderBy: ['-startTime'] })))[0];
+  if (!item || item.state !== 'complete' || !item.exists) return { file: null, info: { ...job, download: item || null } };
+  const file = path.join(outDir, 'background-' + Date.now() + '-' + path.basename(item.filename));
+  await fs.promises.copyFile(item.filename, file);
+  return { file, info: job };
+}
+
 export function ffprobe(file) {
   const j = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-count_frames', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name,width,height,r_frame_rate,avg_frame_rate,nb_frames,nb_read_frames,duration:format=duration', '-of', 'json', file], { encoding: 'utf8' }));
   const s = j.streams[0] || {};
@@ -149,6 +202,15 @@ export function ffprobe(file) {
 }
 
 // Mean luma (0..255) of every frame, and the indices of black ones (YAVG under the threshold).
+// A clean export writes a still picture once and leaves it up. The frames of its grid on which each stored picture
+// starts, and how many grid frames the video lasts. Throws when a picture does not lie on the grid.
+export function gridFrames(file, fps) {
+  const { packets } = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'packet=pts_time,duration_time', '-of', 'json', file], { encoding: 'utf8', maxBuffer: 256 << 20 }));
+  const starts = packets.map((p) => Number(p.pts_time) * fps);
+  for (const [i, at] of starts.entries()) if (Math.abs(at - Math.round(at)) > 0.02) throw new Error(`Picture ${i} of ${path.basename(file)} is off the frame grid: ${at}`);
+  return { starts: starts.map(Math.round), frames: Math.round(starts.at(-1) + Number(packets.at(-1).duration_time) * fps) };
+}
+
 export function lumaScan(file, black = 24) {
   const out = execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-vf', 'signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-', '-f', 'null', '-'], { encoding: 'utf8', maxBuffer: 1 << 28 });
   const y = [...out.matchAll(/YAVG=([\d.]+)/g)].map((m) => Number(m[1]));

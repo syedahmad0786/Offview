@@ -3,8 +3,10 @@
 // "All tabs" lane with every step; the tab lanes come back on demand (cb.onExpand).
 import { esc, fmtTime, fmtTimecode } from './core/format.js';
 import { taskLabel, studioOnly, asideDisclosure } from './core/conversation.js';
+import { chatLane } from './core/chat-lane.js';
 import { actorId, agentLanes } from './core/agent-lanes.js';
 import { stepText, isMinorStep, upperBound, DENS_MS } from './core/session.js';
+import { ownCommand, terminalLabel, terminalLanes } from './core/terminal.js';
 import { icon } from './ui/icons.js';
 import { faviconHtml } from './stage/stage.js';
 import { failedText, gapLabel } from './core/lane-health.js';
@@ -46,7 +48,8 @@ export class Timeline {
   attr(t) { return this.cb.attrText ? this.cb.attrText(t) : String(t ?? ''); }
 
   get span() { return Math.max(1, this.v1 - this.v0); }
-  width() { return this.e.view.clientWidth || 1; }
+  // Read once per drawing: asked for every mark and on every tick, it made the browser lay out the page each time.
+  width() { return this.W ||= this.e.view.clientWidth || 1; }
   x(t) { return ((t - this.v0) / this.span) * this.width(); }
   t(x) { return this.v0 + (x / this.width()) * this.span; }
   clampView() {
@@ -152,9 +155,12 @@ export class Timeline {
     if (this.changes.length) chat.push({ changes: true });
     if (this.problems.length) chat.push({ problems: true });
     if (!this.m.tabs.length) return chat;
-    if (this.collapsed) return [...chat, { all: true }];
-    const active = this.m.tabs.filter((t) => !t.idle), idle = this.m.tabs.filter((t) => t.idle);
-    const rows = [...chat, ...active.map((t) => ({ tab: t }))];
+    const shells = terminalLanes(this.m.terminals).map(terminal => ({ terminal }));
+    if (this.collapsed) return [...chat, ...shells, { all: true }];
+    // the chat's own page is the first tab lane, whether or not anyone touched it
+    const talk = this.chatTab = chatLane(this.m)?.tabId, shown = (t) => !t.idle || t.tabId === talk;
+    const active = this.m.tabs.filter(shown).sort((a, b) => Number(b.tabId === talk) - Number(a.tabId === talk)), idle = this.m.tabs.filter((t) => !shown(t));
+    const rows = [...chat, ...active.map((t) => ({ tab: t })), ...shells];
     if (idle.length) {
       rows.push({ group: true, tabs: idle });
       if (this.idleOpen) for (const t of idle) rows.push({ tab: t, idle: true });
@@ -168,6 +174,8 @@ export class Timeline {
       ? `<button class="tl-lab chat-row" data-actor="${r.agent.id}" aria-pressed="${this.agentId === r.agent.id}" style="padding-left:${12 + Math.min(r.agent.depth, 4) * 12}px" title="Show ${r.agent.name} in chat and Trace">${icon(r.agent.parentId ? 'list-tree' : 'message-square', 16)}<span class="nm">${r.agent.name}</span></button>`
       : r.chat
       ? `<button class="tl-lab chat-row" title="The conversation between the person and the agent">${icon('message-square', 16)}<span class="nm">${taskLabel(this.m.chat)}</span></button>`
+      : r.terminal
+      ? `<button class="tl-lab term-row" title="What the agent’s commands printed">${icon('square-terminal', 16)}<span class="nm">${terminalLabel(r.terminal)}</span></button>`
       : r.changes
       ? `<button class="tl-lab change-row" title="Review file changes in Trace">${icon('file-text', 16)}<span class="nm">Code changes</span> ${this.changes.length}</button>`
       : r.problems
@@ -176,12 +184,13 @@ export class Timeline {
       ? `<button class="tl-lab all-row" aria-expanded="false" aria-controls="tlBody" title="Show a lane per tab">${icon('chevron-up', 16, 'chev')}<span class="nm">All tabs · ${this.m.tabs.length}</span></button>`
       : r.group
       ? `<button class="tl-lab grp-row" data-row="${i}" aria-expanded="${this.idleOpen}">${icon('chevron-down', 16, 'chev')}<span class="nm">Idle tabs · ${r.tabs.length}</span></button>`
-      : `<button class="tl-lab" data-tab="${r.tab.tabId}" title="${esc(this.attr(r.tab.title || r.tab.name))}">${faviconHtml(r.tab)}<span class="nm">${this.html(r.tab.name)}</span>${r.tab.life.some(s => s.kind === 'interrupted' || s.reason === 'interrupted' || s.reason === 'damaged') ? icon('triangle-alert', 16) : r.tab.life.some(s => s.kind === 'frozen' || s.kind === 'discarded') ? icon('snowflake', 16) : ''}</button>`).join('');
+      : `<button class="tl-lab" data-tab="${r.tab.tabId}" title="${esc(this.attr(r.tab.title || r.tab.name))}">${r.tab.tabId === this.chatTab ? icon('message-square', 16) : faviconHtml(r.tab)}<span class="nm">${r.tab.tabId === this.chatTab ? 'Chat page' : this.html(r.tab.name)}</span>${r.tab.life.some(s => s.kind === 'interrupted' || s.reason === 'interrupted' || s.reason === 'damaged') ? icon('triangle-alert', 16) : r.tab.life.some(s => s.kind === 'frozen' || s.kind === 'discarded') ? icon('snowflake', 16) : ''}</button>`).join('');
     this.rowsCache = rows;
     this.render();
   }
 
   render() {
+    this.W = 0;
     const W = this.width();
     if (!W) return;
     const rows = this.rowsCache;
@@ -190,6 +199,7 @@ export class Timeline {
     for (const r of rows) {
       if (r.all) { html += this.allLaneHtml(W); continue; }
       if (r.chat) { html += this.chatLaneHtml(W, r.agent); continue; }
+      if (r.terminal) { html += this.terminalLaneHtml(W, r.terminal); continue; }
       if (r.problems || r.changes) { html += this.eventLaneHtml(W, r.changes); continue; }
       const tabs = r.group ? r.tabs : [r.tab];
       let inner = '';
@@ -228,6 +238,17 @@ export class Timeline {
   }
 
   // The Conversation track: a ring per message (the person's in the accent colour, the one in force filled); a click jumps there.
+  terminalLaneHtml(W, lane) {
+    let html = '';
+    for (const t of lane.runs) {
+      const end = t.end ?? this.m.end;
+      if (end < this.v0 || t.start > this.v1) continue;
+      const a = Math.max(0, this.x(t.start)), b = Math.min(W, this.x(end));
+      const label = `${fmtTime(Math.max(0, t.start - this.m.start))}: ${this.attr((ownCommand(t.cmd) || t.cmd || 'Command').split('\n')[0].slice(0, 120))}${t.code ? ` (exit ${t.code})` : ''}`;
+      html += `<button class="tl-run${t.code ? ' failed' : ''}" data-at="${t.start}" style="left:${a}px;width:${Math.max(4, b - a)}px" tabindex="-1" aria-label="${esc(label)}" title="${esc(label)}"></button>`;
+    }
+    return `<div class="tl-lane term-row">${html}</div>`;
+  }
   chatLaneHtml(W, agent) {
     let html = '', lastX = -Infinity;
     const start = agent?.start ?? agent?.first;
@@ -357,6 +378,8 @@ export class Timeline {
 
   setSelection(sel) {
     if (sel && this.m.session?.trim) sel = { from: Math.max(this.m.start, sel.from), to: Math.min(this.m.end, sel.to) };
+    // the hold after the recorded end is only played: there is nothing in it to keep, cut or export
+    if (sel && this.m.recordedTo != null) sel = { from: sel.from, to: Math.min(this.m.recordedTo, sel.to) };
     if (sel && sel.to - sel.from < 300) sel = null;
     this.sel = sel;
     this.renderSel();
@@ -371,6 +394,7 @@ export class Timeline {
       const b = e.target.closest('.tl-lab');
       if (!b) return;
       if (b.dataset.actor) this.cb.onAgent(Number(b.dataset.actor));
+      else if (b.classList.contains('term-row')) this.cb.onTerminal?.();
       else if (b.classList.contains('chat-row')) this.cb.onChat?.();
       else if (b.classList.contains('problem-row')) this.cb.onProblem?.();
       else if (b.classList.contains('change-row')) this.cb.onChange?.(0);
@@ -398,7 +422,7 @@ export class Timeline {
       }
       if (mk) { const s = this.m.steps[Number(mk.dataset.i)]; this.cb.onStep(s); drag = null; return; }
       const t = clampT(evT(e));
-      if (onRuler || e.shiftKey) { drag = { kind: 'select', from: t }; this.setSelection(null); return; }
+      if (onRuler || e.shiftKey) { drag = { kind: 'select', from: t, x: e.clientX, click: !!onRuler && !e.shiftKey }; if (!drag.click) this.setSelection(null); return; }
       drag = { kind: 'scrub' };
       this.cb.onSeek(t, true);
     });
@@ -412,15 +436,17 @@ export class Timeline {
       this.hover(e, t);
       if (!drag) return;
       if (drag.kind === 'scrub') this.cb.onSeek(t, true);
-      else if (drag.kind === 'select') { const a = Math.min(drag.from, t), b = Math.max(drag.from, t); this.sel = { from: a, to: b }; this.renderSel(); }
+      else if (drag.click && Math.abs(e.clientX - drag.x) < 4) return; // a hand is never quite still in a click
+      else if (drag.kind === 'select') { drag.click = false; const a = Math.min(drag.from, t), b = Math.max(drag.from, t); this.sel = { from: a, to: b }; this.renderSel(); }
       else if (drag.kind === 'handle') {
         const s = { ...this.sel };
         if (drag.which === 'in') s.from = Math.min(t, s.to - 300); else s.to = Math.max(t, s.from + 300);
         this.sel = s; this.renderSel();
       }
     });
-    const end = () => {
+    const end = (e) => {
       if (!drag) return;
+      if (drag.click) { if (e.type === 'pointerup') this.cb.onSeek(drag.from, false); drag = null; return; }
       if (drag.kind === 'scrub') this.cb.onSeek(this.T, false);
       if (drag.kind === 'select' || drag.kind === 'handle') this.setSelection(this.sel);
       drag = null;

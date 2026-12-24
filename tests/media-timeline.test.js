@@ -3,12 +3,15 @@ import assert from 'node:assert/strict';
 import { buildReplayOverview } from '../extension/core/session.js';
 import { buildMediaTimeline, publicTimeline, sheetTimes } from '../extension/core/media-timeline.js';
 import { screenStep } from '../extension/core/screen-steps.js';
+import { applyDirection, directStory, storyboard } from '../extension/core/story.js';
+import { lane, step, timeline } from './fixtures/story/timelines.mjs';
+import { compileEdit } from '../extension/core/edit-list.js';
 
 // A 30 s recording: mail (acts at 2, 5 and 22 s, with a note and a mark), a screen lane, shop (acts at 12 and 15 s),
 // a verified-blank page, a page that failed to load and a page nobody touched.
 const T0 = 1_800_000_000_000;
 const TABS = [
-  { tabId: 1, url: 'https://mail.example.com/inbox?u=jane', title: 'Inbox - jane@corp.test', status: 'live' },
+  { tabId: 1, url: 'https://mail.example.com/inbox?u=jane', title: 'Inbox - jane@corp.com', status: 'live' },
   { tabId: 2, url: 'https://shop.example.com/cart', title: 'Shop cart', status: 'live' },
   { tabId: 3, url: 'https://blank.example.com/', title: 'Blank page', status: 'live' },
   { tabId: 4, url: 'https://broken.example.com/', title: 'Broken page', status: 'live', errorOnly: true },
@@ -24,9 +27,9 @@ function fixture({ empty = [3], screens = true, steps = null, activity = null, t
     { tabId: 5, t0: T0 + 10000, t1: T0 + 25000, firstFull: T0 + 10001 },
   ].filter((p) => tabs.some((t) => t.tabId === p.tabId));
   const list = steps || [
-    st(1, 1000, 'note', 'Task', { text: 'Write to jane@corp.test' }),
+    st(1, 1000, 'note', 'Task', { text: 'Write to jane@corp.com' }),
     st(1, 2000, 'click', 'Compose'),
-    st(1, 5000, 'click', 'Send to jane@corp.test'),
+    st(1, 5000, 'click', 'Send to jane@corp.com'),
     st(1, 6000, 'marker', 'agent: sending'),
     st(2, 12000, 'click', 'Buy'),
     st(2, 15000, 'click', 'Checkout'),
@@ -183,7 +186,7 @@ test('an activity scan marks the timeline scanned; capture gaps become lane gaps
 test('publicTimeline passes every text through R.text and replaces step text on private sites', () => {
   calls.length = 0;
   const { tl } = fixture({ steps: [
-    st(1, 2000, 'click', 'Send to jane@corp.test'),
+    st(1, 2000, 'click', 'Send to jane@corp.com'),
     st(1, 3000, 'type', 'Card number', { url: 'https://bank.example.com/pay' }),
     st(2, 12000, 'click', 'Buy'),
     st(2, 13000, 'select', 'Size'),
@@ -214,7 +217,7 @@ test('publicTimeline never returns tab ids, URLs, page titles or the raw step ob
   const { tl } = fixture();
   const pub = publicTimeline(tl, { R, isPrivate });
   const json = JSON.stringify(pub);
-  for (const bad of ['tabId', '"url"', '"step"', 'https://', '?u=jane', 'Inbox - ', 'Shop cart', 'Blank page', 'PowerShell', 'jane@corp.test']) assert.ok(!json.includes(bad), bad);
+  for (const bad of ['tabId', '"url"', '"step"', 'https://', '?u=jane', 'Inbox - ', 'Shop cart', 'Blank page', 'PowerShell', 'jane@corp.com']) assert.ok(!json.includes(bad), bad);
   for (const l of pub.lanes) assert.deepEqual(Object.keys(l), ['lane', 'kind', 'site', 'fromMs', 'toMs', 'openToMs', 'firstPageMs', 'steps', 'idle', 'viewable', 'inCut', 'private', 'blankMs', 'flags']);
   for (const s of pub.scenes) assert.deepEqual(Object.keys(s), ['scene', 'lane', 'site', 'fromMs', 'toMs', 'steps']);
   for (const s of pub.steps) assert.deepEqual(Object.keys(s), ['i', 't', 'lane', 'kind', 'text']);
@@ -352,4 +355,55 @@ test('for the director: a lane stays open until its tab closes or the recording 
   assert.deepEqual(tl.lanes.map((l) => [l.toMs, l.openToMs]), [[17500, 30000], [5001, 20000], [12001, 30000]]);
   assert.deepEqual(tl.busy, [{ lane: 1, fromMs: 15300, toMs: 19000 }], 'the last click keeps its 1.5 s after it');
   assert.deepEqual(publicTimeline(tl, { R, isPrivate: () => false }).lanes.map((l) => l.openToMs), [30000, 20000, 30000]);
+});
+
+test('the walkthrough leaves out the time in which a page had failed to load, as Studio says', () => {
+  const steps = [
+    st(1, 1000, 'nav', 'first page'),
+    st(1, 1100, 'loaderror', '429', { status: 429 }),
+    st(1, 9000, 'nav', 'first page again'),
+    st(1, 12000, 'click', 'Heading'),
+    st(1, 20000, 'nav', 'missing page'),
+    st(1, 20100, 'loaderror', '404', { status: 404 }),
+    st(1, 25000, 'nav', 'back'),
+    st(1, 27000, 'click', 'Other heading'),
+  ];
+  const { tl } = fixture({ screens: false, tabs: TABS.slice(0, 1), empty: [], steps });
+  assert.deepEqual(tl.lanes[0].failed, [{ fromMs: 1100, toMs: 9000 }, { fromMs: 20100, toMs: 25000 }]);
+  const open = publicTimeline(tl, { R, isPrivate: () => false });
+  const shown = (clips) => clips.map((c) => [c.from, c.to]);
+  const clear = (clips) => clips.length > 0 && clips.every((c) => open.lanes[0].failed.every((x) => c.to <= x.fromMs || c.from >= x.toMs));
+  for (const waits of ['auto', 'cut', 'fast', 'keep']) {
+    const story = directStory(open, { waits });
+    assert.deepEqual(story.errors, []);
+    assert.equal(story.why.length, story.edit.segments.length);
+    const clips = story.edit.segments.filter((s) => !s.card);
+    assert.ok(clear(clips), waits + ' ' + JSON.stringify(shown(clips)));
+    assert.ok(clips.some((c) => c.from <= 12000 && c.to > 12000) && clips.some((c) => c.from <= 27000 && c.to > 27000), 'the work itself stays');
+  }
+  // a failure in the middle of one beat: two clips, one beat, and the storyboard's own order is accepted again
+  const middle = timeline({ lanes: [lane(1, 'app.example.com', { failed: [{ fromMs: 3000, toMs: 5500 }] })], steps: [1200, 4000, 7000, 9000].map((t) => step(t, 1, 'Clicked ' + t)) });
+  const cut = directStory(middle);
+  assert.deepEqual(cut.edit.segments, [{ from: 500, to: 3000, lane: 1 }, { from: 5500, to: 10500, lane: 1 }]);
+  assert.deepEqual([cut.why.map((w) => w.code), cut.shots], [['open', 'continue'], [{ beat: 'b1' }, {}]]);
+  const { sequence } = storyboard(middle).board.cut;
+  assert.equal(sequence.length, 1);
+  const again = applyDirection({ offviewDirection: 1, sequence }, middle);
+  assert.deepEqual([again.errors, again.edit.segments], [[], cut.edit.segments]);
+  // the wait between two beats, played because a direction keeps the waits, leaves it out too; a clip asked for by its times does not
+  const between = timeline({ lanes: [lane(1, 'app.example.com', { failed: [{ fromMs: 3500, toMs: 6500 }] })], steps: [step(1200, 1, 'Clicked A'), step(12000, 1, 'Clicked B')] });
+  const directed = (sequence) => applyDirection({ offviewDirection: 1, waits: 'keep', sequence }, between).edit.segments.map((s) => [s.from, s.to]);
+  assert.deepEqual(directed(['b1', 'b2']), directStory(between, { waits: 'keep' }).edit.segments.map((s) => [s.from, s.to]));
+  assert.deepEqual(directed(['b1', 'b2']), [[500, 2700], [2700, 3500], [6500, 11300], [11300, 13500]]);
+  assert.deepEqual(directed([{ from: 3000, to: 6000, lane: 1 }]), [[3000, 6000]]);
+  // the recorded order of an agent's task follows the same rule
+  const task = compileEdit({ offviewEdit: 1, cards: { task: true } }, { ...open, conversation: [{ t: 0, role: 'person', text: 'Look it up', src: 'aside', task: 1 }, { t: 29000, role: 'agent', text: 'Done', src: 'aside', task: 1 }] });
+  assert.deepEqual(task.errors, []);
+  assert.ok(clear(task.items.filter((i) => i.kind === 'clip')), JSON.stringify(shown(task.items.filter((i) => i.kind === 'clip'))));
+  // a tab whose last page failed keeps the pages before it
+  const last = fixture({ screens: false, tabs: [{ ...TABS[0], loadError: { status: 404, at: T0 + 20100 } }], empty: [], steps: steps.slice(0, 6) }).tl.lanes[0];
+  assert.deepEqual([last.viewable, last.flags, last.failed.at(-1)], [true, [], { fromMs: 20100, toMs: 30000 }]);
+  // a recording of nothing but a failed page still has a walkthrough
+  const only = fixture({ screens: false, tabs: TABS.slice(0, 1), empty: [], steps: [st(1, 100, 'loaderror', '500', { status: 500 }), st(1, 12000, 'click', 'Reload')] }).tl;
+  assert.equal(directStory(publicTimeline(only, { R, isPrivate: () => false }), {}).ok, true);
 });

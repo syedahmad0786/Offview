@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ffprobe, memSampler } from './export-lib.mjs';
+import { ffprobe, memSampler, frontAfterInstall } from './export-lib.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const ext = path.join(root, 'extension');
@@ -238,6 +238,7 @@ try {
   watch(x, 'viewer2');
   await x.goto(E2('viewer.html?session=' + encodeURIComponent(sessionId)));
   await x.waitForFunction(() => window.__abx && window.__abx.model && window.__abx.stage && !window.__abx.rest && !document.body.classList.contains('loading-tabs'), null, { timeout: 30000 });
+  await frontAfterInstall(x);
   const from = Math.max(scr.start, pageTab.start) + 1000, to = from + 3000;
   await x.evaluate(({ from, to }) => window.__abx.tl.setSelection({ from, to }), { from, to });
   await x.click('#export');
@@ -254,7 +255,7 @@ try {
     const el = await x.$(`[data-opt="${k}"]`);
     if (el && await el.isChecked()) await el.evaluate((i) => { i.checked = false; i.dispatchEvent(new Event('change')); });
   }
-  await x.evaluate(() => { window.__abxLastExport = null; });
+  await x.evaluate(() => { window.__abxExportInStudio = true; window.__abxLastExport = null; });
   const dlP = x.waitForEvent('download', { timeout: 180000 });
   const winP = ctx.waitForEvent('page', { predicate: (w) => /export\.html/.test(w.url()), timeout: 20000 });
   await x.click('[data-go]');

@@ -1,5 +1,8 @@
+import '../shared/sanitize.js';
 import { changeReader } from './code-changes.js';
 import { helperActor } from './agent-lanes.js';
+import { rowParts } from './agent-parts.js';
+import { phraseNamed, readableCopy } from './export-privacy.js';
 
 // The conversation lane: what the person and the agent said to each other while the agent worked in the
 // recorded tabs. Pure: no DOM, no chrome APIs and no Node APIs, so the service worker, Studio, the agent router and
@@ -8,8 +11,8 @@ import { helperActor } from './agent-lanes.js';
 // A message is stored as a step row of kind 'chat' (the recording's step store, so it is journalled, sealed and
 // backed up with the recording): { tabId: 0, ts, kind: 'chat', role: 'person'|'agent', intent?, text, src, mid }.
 // The replay model keeps chat out of model.steps (no cut, caption or SOP step is made from it) and lists it as
-// model.chat instead. Text is scrubbed of typed values when written and blurred like other step text when read.
-export const CHAT_MAX = 4000;            // characters kept per message
+// model.chat instead.
+export const CHAT_MAX = 100000;
 export const CHAT_IMPORT_MAX = 500;      // messages per chat.import request
 export const CHAT_PER_RECORDING = 5000;  // messages one recording keeps
 export const CHAT_ROLES = Object.freeze(['person', 'agent']);
@@ -66,10 +69,35 @@ export function messageText(c, depth = 0) {
   return '';
 }
 
-const clean = (t) => String(t ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+const CUT = '… [cut]';
 export function chatText(t) {
-  const s = clean(t);
-  return s.length > CHAT_MAX ? s.slice(0, CHAT_MAX - 1).trimEnd() + '…' : s;
+  const s = String(t ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');
+  if (!s.trim()) return '';
+  return s.length > CHAT_MAX ? s.slice(0, CHAT_MAX - CUT.length).replace(/[\uD800-\uDBFF]$/, '') + CUT : s;
+}
+
+// What gives control of a browser or a task never enters a recording, whoever says it (shared/sanitize.js).
+export const hideAccess = (text) => globalThis.ABX.sanitize.hideAccess(text);
+
+const original = Symbol('Studio text');
+export function protectedStep(row, studio = false) {
+  if (typeof row?.maskedText !== 'string' || (row.kind !== 'chat' && row.kind !== 'note')) return row;
+  const { maskedText, ...step } = row;
+  if (studio) step[original] = row.text;
+  step.text = maskedText;
+  return step;
+}
+
+export function studioWords(row, blur) {
+  return !blur && row?.[original] != null ? { ...row, text: row[original] } : row;
+}
+
+// The same words for an export without blur, which never carries what may be a secret.
+const saidWords = (row, session, named) => row?.[original] != null ? { ...row, text: readableCopy(row[original], row.text, session, named) } : row;
+export function saidModel(model) {
+  const named = phraseNamed([...(model.steps || []), ...(model.chat || [])].map(row => row?.[original] ?? row?.text), model.session?.agents);
+  const done = new Map(), once = row => { if (!done.has(row)) done.set(row, saidWords(row, model.session, named)); return done.get(row); };
+  return { ...model, ...Object.fromEntries(['steps', 'act', 'chat', 'said'].filter(k => Array.isArray(model[k])).map(k => [k, model[k].map(once)])) };
 }
 
 // One record of any supported shape -> { role, text, at?, t?, kind? } or null (not a conversation turn).
@@ -105,11 +133,13 @@ function fromMapping(m) {
 //   [00:01:05] Agent: Opened Gmail                                offset from the start of the recording
 //   **User:** text  /  User: text                                 no time
 // Lines that do not start a message continue the one before.
-const LINE = /^\s*(?:\[([^\]]{1,40})\]\s*)?(?:\*\*)?([A-Za-z][A-Za-z ]{0,20}?)(?:\*\*)?\s*:\s*(?:\*\*)?\s?(.*)$/;
+const LINE = /^\s*(?:\[([^\]]{1,40})\]\s*)?(?:\*\*)?([A-Za-z][A-Za-z ]{0,20}?)(?:\*\*)?\s*:(?:\*\*)?[ \t]?(.*)$/;
 function fromText(s) {
   const out = [];
   let cur = null, skipping = false;
-  for (const line of s.split(/\r?\n/)) {
+  let separator = '';
+  for (const line of s.split(/(\r?\n)/)) {
+    if (line === '\n' || line === '\r\n') { separator = line; continue; }
     const m = LINE.exec(line);
     const role = m ? chatRole(m[2]) : null;
     // a system or tool turn ends the message before it and is left out with whatever follows it
@@ -129,7 +159,7 @@ function fromText(s) {
       const at = stamp && off == null ? chatTime(stamp.replace(' ', 'T')) ?? chatTime(stamp) : null;
       if (off != null) cur.t = off;
       else if (at != null) cur.at = at;
-    } else if (cur && !skipping) cur.text += '\n' + line;
+    } else if (cur && !skipping) cur.text += separator + line;
   }
   if (cur) out.push(cur);
   return out.map((x) => (x ? { ...x, text: chatText(x.text) } : null)).filter((x) => x === null || x.text);
@@ -166,7 +196,7 @@ export function parseTranscript(input) {
         try { list.push(...fromValue(JSON.parse(l))); } catch (e) { list.push(null); }
       }
       format = 'jsonl';
-    } else { list = fromText(s); format = 'text'; }
+    } else { list = fromText(input.replace(/^\uFEFF/, '')); format = 'text'; }
   } else { list = fromValue(input); format = 'json'; }
   const messages = list.filter(Boolean);
   return { messages, skipped: list.length - messages.length, format };
@@ -237,8 +267,8 @@ export function maskChat(chat, session) {
     if (!m || (m.kind !== undefined && m.kind !== 'chat')) return m;
     const { change, ...visible } = m;
     if (!hidden) return visible;
-    const { mid, pw, trace, actor, ...rest } = visible;
-    return { ...rest, ...(actor && { actor: { id: actor.id, parentId: actor.parentId, kind: actor.kind } }), text: CHAT_HIDDEN };
+    const { mid, pw, trace, actor, files, [original]: words, ...rest } = visible;
+    return { ...rest, ...(files && { files: files.map(f => ({ kind: f.kind })) }), ...(actor && { actor: { id: actor.id, parentId: actor.parentId, kind: actor.kind } }), text: CHAT_HIDDEN };
   });
 }
 // A saved edit version (core/media-db.js edits row) made before the conversation was hidden still holds the words
@@ -383,11 +413,13 @@ export function chatOf(steps, trim = null, includeTrace = false, session = null)
   const readChange = changeReader();
   const linked = steps?.some(s => isChat(s) && s.opening && taskRow(s) && s.role === 'person');
   const list = (steps || []).filter((s) => isChat(s) && (includeTrace || s.intent !== 'trace') && Number.isFinite(s.ts) && (!trim || (s.ts >= trim.from && s.ts <= trim.to)) && chatRole(s.role) && s.text)
+    .map(s => protectedStep(s))
     .filter(s => !linked || s.src !== 'post' || s.role !== 'person' || s.intent !== 'instruction')
     .map((s) => ({ ts: s.ts, role: chatRole(s.role), intent: s.intent === 'trace' ? 'trace' : chatIntent(s.intent), text: String(s.text), ...(s.agent ? { agent: String(s.agent) } : {}), ...(Number.isSafeInteger(s.task) && s.task > 0 ? { task: s.task } : {}), src: s.src || 'post',
+      ...(s[original] != null && { [original]: s[original] }),
       ...(s.actor && { actor: helperActor(s, s.src) }),
       ...(!includeTrace && s.change && codingRow(s) && s.intent === 'action' && s.role === 'agent' && { change: readChange(s.change) }),
-      ...(includeTrace && s.trace && { trace: s.trace }) }))
+      ...(includeTrace && s.trace && { trace: s.trace }), ...rowParts(s) }))
     .sort((a, b) => a.ts - b.ts);
   const visible = [];
   for (const m of list) {

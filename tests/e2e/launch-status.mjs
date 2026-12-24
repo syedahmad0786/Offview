@@ -66,16 +66,16 @@ test('agent: keyboard status reports state without changing the command editor',
   assert.deepEqual(await page.evaluate(() => window.calls), [{ cmd: 'status', args: {}, agent: undefined }]);
 });
 
-test('agent: start explains that no scope claims nothing, old tabs enter only by id, and fixed URL matching; submits exact arguments', async (t) => {
+test('agent: start explains that no scope claims nothing, open tabs are never taken, and fixed URL matching; submits exact arguments', async (t) => {
   const page = await agentPage(t);
   await page.goto(base + 'agent.html');
   const cmd = page.locator('#cmd');
   await cmd.selectOption('start');
   await page.getByText('Recording scope options', { exact: true }).click({ timeout: 1200 });
-  // the default changed again after the live privacy incident (regression, 11 Dec): an agent's start with no scope takes
-  // no tab by itself, and a tab that was open before the start enters only by its id
+  // the default changed: an agent's start with no scope takes
+  // no tab by itself, and a tab that was open before the start is never taken
   assert.equal(await page.getByText(/records nothing by itself/).first().isVisible(), true);
-  assert.equal(await page.getByText(/never taken unless you name its id/).first().isVisible(), true);
+  assert.equal(await page.getByText(/open before the start is never taken/).first().isVisible(), true);
   assert.equal(await page.getByText(/this page's tab group|all eligible tabs/).count(), 0);
   assert.equal(await page.getByText(/stays in the recording if it navigates away/).isVisible(), true);
   const args = { scope: 'urls', urls: ['mail.google.com'] };

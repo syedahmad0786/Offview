@@ -4,6 +4,8 @@
 //  - encodeEvents: stringify a batch once, replacing large strings by "\u0000abx:<hash>" references
 //  - resolveJson: put the blob text back into a stored JSON string (read path)
 //  - createQueue: per-page send queue (seq, ack, resend, 32 MB bound with a gap step)
+//  - createFieldWatch: which form fields hold another value than the recording shows
+//  - createScrollSampler: when each scrolled panel of a page is written, under one limit for all of them
 //  - PRESETS / captureConfig: quality presets and the capture options derived from settings
 (function (root) {
   'use strict';
@@ -168,9 +170,11 @@
     };
   }
 
-  // Quality presets (REVIEW 8.3). Times in ms; idleAfterMs 0 = no idle throttling.
-  const PLAYERS = ['video', 'audio', 'iframe[src*="youtube.com/embed"]', 'iframe[src*="youtube-nocookie.com/embed"]', 'iframe[src*="player.vimeo.com"]'];
-  const ADS = ['iframe[src*="doubleclick"]', 'iframe[id^="google_ads"]'];
+  // Quality presets. Times in ms; idleAfterMs 0 = no idle throttling.
+  // Frames of these other sites only, by the start of their address: a page must not be able to hide a frame of its own.
+  const framesOf = (...sites) => sites.flatMap((s) => ['https:', 'http:', ''].map((p) => 'iframe[src^="' + p + '//' + s + '"]'));
+  const PLAYERS = ['video', 'audio', ...framesOf('www.youtube.com/embed/', 'www.youtube-nocookie.com/embed/', 'player.vimeo.com/')];
+  const ADS = framesOf('googleads.g.doubleclick.net/', 'securepubads.g.doubleclick.net/', 'ad.doubleclick.net/');
   const PRESETS = Object.freeze({
     lite: Object.freeze({ mousemove: 150, scroll: 300, idleAfterMs: 3000, tickMs: 8000, flushMs: 6000, checkoutMs: 20 * 60000, block: PLAYERS.concat(ADS), slimDOM: 'all' }),
     balanced: Object.freeze({ mousemove: 100, scroll: 200, idleAfterMs: 5000, tickMs: 4000, flushMs: 3000, checkoutMs: 15 * 60000, block: PLAYERS.slice(), slimDOM: 'all' }),
@@ -194,18 +198,22 @@
     const preset = PRESETS[s.quality] || PRESETS.balanced;
     const block = preset.block.slice();
     if (s.recordIframes === false) block.push('iframe');
+    // The capture library leaves out, masks or ignores elements with a class of its own naming. A page could give itself
+    // that class, so each capture uses a name no page can know, and nothing is ever given it.
+    const nobody = 'off-' + [...crypto.getRandomValues(new Uint32Array(4))].map((n) => n.toString(36)).join('');
     const record = {
-      sampling: { mousemove: preset.mousemove, scroll: preset.scroll, input: 'last' },
+      blockClass: nobody,
+      ignoreClass: nobody,
+      maskTextClass: nobody,
+      sampling: { mousemove: preset.mousemove, scroll: preset.scroll, ...(c.strict && { input: 'last' }) },
       checkoutEveryNms: preset.checkoutMs,
       slimDOMOptions: preset.slimDOM,
       inlineStylesheet: true,
       inlineImages: false,
       collectFonts: false,
       recordCanvas: !!s.recordCanvas,
-      maskAllInputs: true, // typed text is always masked (stored settings are ignored)
-      // Text typed into rich editors (Gmail compose, Slack, Notion) lives in contenteditable DOM, not in
-      // inputs, so their text is masked too. Strict privacy blocks them outright (see below).
-      maskTextSelector: EDITABLE,
+      maskAllInputs: !!c.strict,
+      maskInputOptions: { password: true },
     };
     if (c.strict) {
       const blur = s.blur || {};
@@ -218,6 +226,85 @@
     }
     if (block.length) record.blockSelector = block.join(', ');
     return { preset, record };
+  }
+
+  // Form fields whose value, tick or choice the page's own script sets. The recorder runs in a script world of its own, where the
+  // page's assignments to .value or .checked fire no event and reach no setter, so the values are read back and compared with
+  // what the recording shows. touch() marks a field someone typed into: those are compared at every look. All others
+  // wait until the time a whole pass took has been repaid (at most a twentieth of the time, never more often than
+  // every FIELDS_MIN_MS, unless an action asks for a look), so a page with thousands of fields stays cheap.
+  const FIELDS_MIN_MS = 900;
+  const TOGGLE = /^(?:checkbox|radio)$/;
+  // a list with several choices is left out: the capture library's input event holds one
+  const NOT_FOLLOWED = /^(?:button|file|hidden|image|reset|select-multiple|submit)$/;
+  const isToggle = (el) => el.localName === 'input' && TOGGLE.test(el.type);
+  // An input event names a choice by its value, which the replay gives to the first option that has it. Where the
+  // chosen option is a later one with the same value and nothing says the replay shows another value, it is left alone.
+  const sharesValue = (el) => el.localName === 'select' && [...el.options].findIndex((o) => o.value === el.value) !== el.selectedIndex;
+  const stateOf = (el) => (isToggle(el) ? el.checked : el.value);
+  function createFieldWatch(opts) {
+    const clock = (opts && opts.clock) || (() => performance.now());
+    let shown = new Map(); // field -> the value (a tick: true or false) the recording shows, undefined when that is not known
+    const touched = new Set();
+    let allAt = 0, repaidAt = 0;
+    return {
+      get size() { return shown.size; },
+      has(el) { return shown.has(el); },
+      reset() { shown = new Map(); allAt = repaidAt = 0; },
+      note(el, value) { if (!NOT_FOLLOWED.test(el.type)) shown.set(el, value); },
+      sync(el) { if (shown.has(el)) shown.set(el, stateOf(el)); },
+      touch(el) { if (shown.has(el)) touched.add(el); },
+      // [field, what an input event says of it] for every field looked at that shows something else in the recording
+      changed(all, action) {
+        const began = clock();
+        const whole = all === true || began >= (action ? repaidAt : allAt);
+        const out = [];
+        for (const el of whole ? shown.keys() : touched) {
+          if (!el.isConnected || !shown.has(el)) { shown.delete(el); touched.delete(el); continue; }
+          if (el.type === 'password' || NOT_FOLLOWED.test(el.type)) continue; // the type may have changed since it was noted
+          const state = stateOf(el);
+          if (state === shown.get(el)) continue;
+          if (shown.get(el) === undefined && sharesValue(el)) shown.set(el, state);
+          else out.push([el, { text: typeof state === 'string' ? state : el.value, isChecked: state === true }]);
+        }
+        if (whole) { const end = clock(); repaidAt = end + (end - began) * 20; allAt = Math.max(end + FIELDS_MIN_MS, repaidAt); }
+        return out;
+      },
+    };
+  }
+
+  // One limit for all panels of a document and the page itself: every waitMs the panel that scrolled last is written.
+  // A panel that has come to rest since is written then too, so each one's final position is kept while a page that
+  // scrolls many panels without pause still adds one event every waitMs. write(panel) reads the position itself.
+  function createScrollSampler({ waitMs, write, now = () => Date.now(), later = setTimeout, cancel = clearTimeout }) {
+    const waiting = new Map(); // panel -> when it scrolled last, the latest at the end
+    let writtenAt = -Infinity, timer = null;
+    function look() {
+      timer = null;
+      const t = now(), due = [];
+      let left = waiting.size;
+      for (const [panel, at] of waiting) if (!--left || t - at >= waitMs / 2) due.push(panel);
+      writtenAt = t;
+      for (const panel of due) { waiting.delete(panel); write(panel); }
+      if (waiting.size) timer = later(look, waitMs);
+    }
+    return {
+      scrolled(panel) {
+        const t = now();
+        waiting.delete(panel);
+        waiting.set(panel, t);
+        if (timer !== null) return;
+        if (t - writtenAt >= waitMs || t < writtenAt) look();
+        else timer = later(look, waitMs - (t - writtenAt));
+      },
+      // what still waits is written now
+      flush() {
+        const due = [...waiting.keys()];
+        waiting.clear();
+        for (const panel of due) write(panel);
+      },
+      stop() { if (timer !== null) cancel(timer); timer = null; waiting.clear(); },
+    };
   }
 
   // Region of interest for the replay camera: the nearest meaningful container of an action's target (never the
@@ -271,7 +358,7 @@
     return clipRect(node.getBoundingClientRect(), v.innerWidth, v.innerHeight);
   }
 
-  const api = { BLOB_PREFIX, BLOB_MIN, CSS_MIN, hash53, blobHash, encodeEvents, refsIn, resolveJson, createQueue, PRESETS, captureConfig, regionOf, regionAgain, waitingWork };
+  const api = { BLOB_PREFIX, BLOB_MIN, CSS_MIN, hash53, blobHash, encodeEvents, refsIn, resolveJson, createQueue, createFieldWatch, createScrollSampler, PRESETS, captureConfig, regionOf, regionAgain, waitingWork };
   root.ABX = root.ABX || {};
   root.ABX.rec = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

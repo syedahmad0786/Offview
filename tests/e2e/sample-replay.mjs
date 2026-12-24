@@ -33,18 +33,18 @@ await p.goto(url);
 await p.waitForFunction(() => window.__abx && window.__abx.model && window.__abx.stage && !window.__abx.rest && !document.body.classList.contains('loading-tabs'), null, { timeout: 20000 });
 const m = await p.evaluate(() => ({ tabs: window.__abx.model.tabs.length, steps: window.__abx.model.steps.length, dur: window.__abx.model.end - window.__abx.model.start }));
 check('sample loads: 3 tabs, steps, 1:14+', m.tabs === 3 && m.steps >= 20 && m.dur > 70000, JSON.stringify(m));
-// F11: the Director frame takes most of the stage at every size, and lanes show activity density
+// The Director frame takes most of the stage at every size, and lanes show activity density
 const fill = [];
 for (const [w, h] of [[1280, 800], [1920, 1080], [3840, 2160], [1440, 900]]) {
   await p.setViewportSize({ width: w, height: h }); await p.waitForTimeout(500);
   fill.push(await p.evaluate(([w, h]) => { const st = document.getElementById('stage').getBoundingClientRect(); const fr = document.querySelector('.tile.is-main .tile-frame').getBoundingClientRect(); return { size: w + 'x' + h, frame: Math.round(fr.width) + 'x' + Math.round(fr.height), share: +(fr.width * fr.height / (st.width * st.height)).toFixed(2) }; }, [w, h]));
 }
-check('stage: Director frame fills at least 40% of the stage from 1280 px to 4K (F11)', fill.every((f) => f.share >= 0.4), JSON.stringify(fill));
-// the timeline opens collapsed to one lane (round 3); the per-tab lanes are one click away
+check('stage: Director frame fills at least 40% of the stage from 1280 px to 4K', fill.every((f) => f.share >= 0.4), JSON.stringify(fill));
+// the timeline opens collapsed to one lane; the per-tab lanes are one click away
 await p.evaluate(() => { if (window.__abx.tl.collapsed) document.getElementById('tlToggle').click(); });
 await p.waitForTimeout(300);
 const dn = await p.evaluate(() => [...document.querySelectorAll('.tl-lane[data-tab]')].map((l) => l.querySelectorAll('.dn').length));
-check('timeline: every lane shows activity density marks (F11)', dn.length === 3 && dn.every((n) => n > 0), dn.join(','));
+check('timeline: every lane shows activity density marks', dn.length === 3 && dn.every((n) => n > 0), dn.join(','));
 await p.evaluate(() => { const s = window.__abx; s.mainSeen = new Set(); const st = s.stage; const f = st.frame.bind(st); st.frame = (...a) => { const r = f(...a); if (st.mainId != null) s.mainSeen.add(st.mainId); return r; }; });
 await p.click('[data-s="8"]');
 await p.locator('[data-s="8"]').blur();

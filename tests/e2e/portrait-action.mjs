@@ -38,15 +38,16 @@ for (const [i, name] of ['Venus', 'Mars'].entries()) {
 }
 
 function decode(file, portrait) {
-  const [w, h] = portrait ? [270, 480] : [320, 180];
+  const [w, h] = portrait ? [270, 480] : [412, 232];
   const frames = execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-vf', `scale=${w}:${h}`, '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], { maxBuffer: 96 << 20 });
   const stride = w * h * 3;
   const answers = [], starts = [], widths = [], callouts = [];
   for (let offset = 0; offset < frames.length; offset += stride) {
     const frame = offset / stride;
-    const row = portrait ? 162 : 61;
+    // the row crosses the button above its label; the landscape page sits between light margins, which are not the button
+    const row = portrait ? 162 : 99, edge = portrait ? 16 : 68;
     const white = [];
-    for (let x = 16; x < w - 16; x++) {
+    for (let x = edge; x < w - edge; x++) {
       const p = offset + (row * w + x) * 3;
       if (Math.min(frames[p], frames[p + 1], frames[p + 2]) > 198) white.push(x);
     }
@@ -79,7 +80,7 @@ function decode(file, portrait) {
 const browser = await mediaBrowser({ name: id, dumps: [dump], agent: 'aside' });
 try {
   const { ctx } = browser;
-  const direct = await browser.cli('direct', id, '--session-key', key, '--wait', { timeout: 120000 });
+  const direct = await browser.cli('direct', id, '--session-key', key, '--zoom', 'false', '--wait', { timeout: 120000 });
   assert.equal(direct.status, 'done');
   const studio = await ctx.page(pageUrl(`viewer.html?session=${id}`));
   await poll(() => studio.evaluate(() => !!window.__abx?.stage && !document.body.classList.contains('loading-tabs')), 'Studio');
@@ -92,7 +93,10 @@ try {
   await studio.evaluate(() => document.querySelector('[data-fmt="9x16"]').click());
   await studio.evaluate(() => document.querySelector('[data-length="walkthrough"]').click());
   await poll(() => studio.evaluate(() => window.__abx.stage.o.format === '9x16' && !window.__abx.stage.o.camera && !document.querySelector('#insExport [data-go]').disabled), 'Vertical with camera off');
-  await studio.evaluate(() => document.querySelector('#insExport [data-go]').click());
+  await studio.evaluate(() => {
+    window.__abxExportInStudio = true;
+    document.querySelector('#insExport [data-go]').click();
+  });
   const portrait = await poll(() => ctx.downloads[0]?.file, 'Studio download', 120000);
   if (process.argv[2]) {
     await mkdir(process.argv[2], { recursive: true });

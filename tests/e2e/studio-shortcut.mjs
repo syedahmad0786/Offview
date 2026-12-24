@@ -4,6 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { poll } from './agent-video-browser.mjs';
 
 if (process.argv[2] !== '--xvfb-child') {
   const run = spawnSync('xvfb-run', ['-a', process.execPath, fileURLToPath(import.meta.url), '--xvfb-child'], { stdio: 'inherit' });
@@ -65,24 +66,24 @@ try {
   await page.bringToFront();
   await page.waitForFunction(() => document.hasFocus());
   pressShortcut();
-  const started = await settings.waitForFunction(async () => {
+  const started = await poll(() => sw.evaluate(async () => {
     const { afrState } = await chrome.storage.local.get('afrState');
     return afrState?.recording && afrState;
-  }, null, { timeout: 8000 }).then((h) => h.jsonValue());
+  }), 'shortcut start', 8000);
   assert.equal(started.via, 'shortcut');
   assert.ok(started.sessionId);
   assert.equal(await settings.evaluate(() => chrome.action.getPopup({})), `chrome-extension://${extId}/popup.html`);
   console.log('PASS native Alt+Shift+R starts recording without changing the toolbar popup');
 
   pressShortcut();
-  await settings.waitForFunction(async (id) => {
+  await poll(() => sw.evaluate(async (id) => {
     const { afrState } = await chrome.storage.local.get('afrState');
     return afrState?.sessionId === id && afrState.recording === false;
-  }, started.sessionId, { timeout: 8000 });
-  await settings.waitForFunction(async () => {
+  }, started.sessionId), 'shortcut stop', 8000);
+  await poll(() => settings.evaluate(async () => {
     const { entries } = await chrome.runtime.sendMessage({ cmd: 'diag.export' });
     return entries?.some((e) => e.type === 'recording.stop' && e.via === 'shortcut');
-  }, null, { timeout: 8000 });
+  }), 'shortcut stop diagnostic', 8000);
   console.log('PASS native Alt+Shift+R stops the same session via the shortcut');
 } finally {
   await browser?.close();

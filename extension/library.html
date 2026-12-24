@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="ui/tokens.css">
 <link rel="stylesheet" href="ui/base.css">
 <link rel="stylesheet" href="ui/shell.css">
+<link rel="stylesheet" href="ui/export-jobs.css">
 <link rel="stylesheet" href="library.css">
 </head>
 <body>
@@ -24,14 +25,20 @@
   </div>
   <div class="shell-actions">
     <button class="btn btn-primary" type="button" id="import"></button>
-    <input type="file" id="import-file" accept=".json,application/json" hidden>
+    <input type="file" id="import-file" accept=".json,.offview,application/json" hidden>
     <button class="btn btn-ghost btn-icon" type="button" id="help" aria-label="Keyboard shortcuts" data-tip="Keyboard shortcuts  ?"></button>
   </div>
 </header>
 <main id="main" class="lb-main" tabindex="-1">
   <div id="safe" class="lb-safe"></div>
+  <div id="upgrade" class="lb-safe"></div>
+  <p id="agent-library" class="lb-agent" hidden></p>
   <div id="welcome"></div>
   <div id="live"></div>
+  <section class="lb-exports hidden" id="exports-block" aria-labelledby="exports-h" hidden>
+    <h2 id="exports-h">Exports</h2>
+    <ul class="xj-list" id="exports"></ul>
+  </section>
   <div id="content" aria-busy="true"></div>
 </main>
 <footer class="lb-foot" id="foot"></footer>

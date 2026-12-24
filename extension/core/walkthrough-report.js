@@ -84,6 +84,10 @@ export function cardAnchors(compiled, story) {
   });
 }
 
+export const NO_EXCEPTIONS = 'No capture gaps, missing frames or held frames reported by the renderer. This checks rendered sources only.';
+export const GAVE_WAY = 'Rebuilt page for a real picture that could not be had';
+export const footageLine = (label, e) => `- ${label}${e.reason === 'loading' ? ' while loading' : ''} · lane ${e.lane} · V ${range(e.outFromMs, e.outToMs)} · R sample ${reportTime(e.srcMs)}`;
+
 export function videoMap(map, render, { video, sidecar, partial, anchors }) {
   const plain = map.presentation === 'plain';
   const lines = ['## Video map', '',
@@ -100,10 +104,10 @@ export function videoMap(map, render, { video, sidecar, partial, anchors }) {
   lines.push('', '### Footage exceptions', '');
   for (const r of map.unfinishedReloads || []) lines.push(`- Reload without a saved page before Stop · lane ${r.lane} · R ${reportTime(r.t)} · not shown`);
   for (const g of map.gaps || []) lines.push(`- Recording gap · lane ${g.lane} · R ${range(g.fromMs, g.toMs)}`);
-  for (const [label, entries] of [['Missing', render.omitted], ['Held frame', render.held]]) {
-    for (const e of entries || []) lines.push(`- ${label}${e.reason === 'loading' ? ' while loading' : ''} · lane ${e.lane} · V ${range(e.outFromMs, e.outToMs)} · R sample ${reportTime(e.srcMs)}`);
+  for (const [label, entries] of [['Missing', render.omitted], ['Held frame', render.held], [GAVE_WAY, render.gaveWay]]) {
+    for (const e of entries || []) lines.push(footageLine(label, e));
   }
   for (const e of render.obscured || []) lines.push(`- Text obscured by privacy masks · lane ${e.lane} · V ${reportTime(e.outMs)}`);
-  if (!map.unfinishedReloads?.length && !map.gaps?.length && !render.omitted?.length && !render.held?.length && !render.obscured?.length) lines.push('No capture gaps, missing frames or held frames reported by the renderer. This checks rendered sources only.');
+  if (!map.unfinishedReloads?.length && !map.gaps?.length && !render.omitted?.length && !render.held?.length && !render.obscured?.length) lines.push(NO_EXCEPTIONS);
   return lines.join('\n') + '\n';
 }

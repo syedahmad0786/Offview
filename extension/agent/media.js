@@ -13,11 +13,13 @@ import { loadingNotice, obscuredNotice } from './recording-alert.js';
 import { videoMap } from '../core/walkthrough-report.js';
 
 export const MEDIA_PORT = 'abx-media';
+// The caller name agent/jobs.mjs uses for the render of a walkthrough job. It decides only where the files go.
+export const EXPORT_JOB_AGENT = 'offview-export';
 const PAGE = 'media.html';
 // What a result says when the video went to the browser's downloads because no bridge is installed. Information, not an error.
 const NO_BRIDGE = Object.freeze({ connected: false, code: 'no_bridge',
   message: 'The command-line bridge is not installed, so the browser downloaded the video. It is in the browser\'s download folder under video.name.',
-  hint: 'With the bridge ("node agent/install.mjs", once) the result carries the file path, and the clip list and the guide are written beside the video.' });
+  hint: 'With the bridge ("node agent/offview.mjs install", once) the result carries the file path, and the clip list and the guide are written beside the video.' });
 const SOP_INLINE = 200000;
 
 // deps: browser (chrome), prepare(id) -> sourceRevision of a stopped, saved recording (throws AgentError),
@@ -98,6 +100,8 @@ export function createMediaRunner(deps) {
           try {
             if (await browser.offscreen.hasDocument?.()) {
               const existing = await browser.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] });
+              // a person's background export (core/export-queue.js) keeps its page: this job uses an inactive tab
+              if (existing.some(c => c.documentUrl?.split(/[?#]/)[0] === browser.runtime.getURL('export-host.html'))) throw new Error('The offscreen page is exporting.');
               if (existing.some(c => c.documentUrl === browser.runtime.getURL('screen/share.html'))) {
                 const idle = await browser.runtime.sendMessage({ share: 'yield' });
                 if (!idle?.released) throw new Error('The offscreen page is sharing a window.');
@@ -204,14 +208,16 @@ export function createMediaRunner(deps) {
   }
 
   // ---------- timeline ----------
-  async function timeline(session, owner, signal, pageOnly = false, plain = false, fps = 15) {
+  async function timeline(session, owner, signal, pageOnly = false, plain = false, fps = 15, covered = true) {
     if (!session.endedAt) return deps.liveTimeline(session.id);
     const base = await jobBase(session.id);
+    if (!covered) base.privacy = { ...base.privacy, covered: false };
     if (plain) await deps.checkPlain?.(session.id);
+    const kind = owner?.person === true && pageOnly && !plain ? 'studioTimeline' : 'timeline';
     const hit = timelines.get(session.id);
-    if (hit?.revision === base.revision && hit.pageOnly === pageOnly && hit.plain === plain && hit.fps === fps) return hit.timeline;
-    const { timeline: tl } = await work('timeline', owner, { ...base, pageOnly, plain, fps }, { deadlineMs: L.scanMs, queueMs: L.stillQueueMs, signal });
-    timelines.set(session.id, { revision: base.revision, timeline: tl, pageOnly, plain, fps });
+    if (hit?.revision === base.revision && hit.kind === kind && hit.pageOnly === pageOnly && hit.plain === plain && hit.fps === fps && hit.covered === covered) return hit.timeline;
+    const { timeline: tl } = await work(kind, owner, { ...base, pageOnly, plain, fps }, { deadlineMs: L.scanMs, queueMs: L.stillQueueMs, signal });
+    timelines.set(session.id, { revision: base.revision, kind, timeline: tl, pageOnly, plain, fps, covered });
     while (timelines.size > 4) timelines.delete(timelines.keys().next().value);
     return tl;
   }
@@ -239,7 +245,7 @@ export function createMediaRunner(deps) {
   }
   const bridge = () => {
     const channel = deps.files?.();
-    if (!channel?.connected()) throw new AgentError('unavailable', 'Rendering to a file needs the Offview command-line bridge.', 'Install it once with "node agent/install.mjs" and reload Offview. Without it, use the video command, which asks the browser to download the file.');
+    if (!channel?.connected()) throw new AgentError('unavailable', 'Rendering to a file needs the Offview command-line bridge.', 'Install it once with "node agent/offview.mjs install" and reload Offview. Without it, use the video command, which asks the browser to download the file.');
     return channel;
   };
 
@@ -252,12 +258,19 @@ export function createMediaRunner(deps) {
     if (!download) bridge();
     prune();
     const base = await jobBase(spec.session.id);
+    if (spec.ownerRender) {
+      await deps.checkPlain?.(spec.session.id);
+      if (base.revision !== spec.session.sourceRevision) throw new AgentError('conflict', 'The approved recording changed. Review it again.');
+      base.ownerRender = true;
+    }
     if (spec.plain) await deps.checkPlain?.(spec.session.id);
+    if (spec.covered === false) base.privacy = { ...base.privacy, covered: false };
     // Exports or Agent control went off while this render was still being prepared (its timeline, its edit): it never starts.
     if (spec.since != null && spec.since !== stops) throw stopped;
     const recording = spec.session.id;
     const record = { jobId: null, id: recording, edit: spec.edit || null, owner: spec.owner, pageOnly: spec.pageOnly === true, status: 'queued', progress: 0, queuedAt: now(), task: null, result: null, error: null, endedAt: null };
     const report = spec.walkthrough?.report;
+    const target = spec.owner?.agent === EXPORT_JOB_AGENT ? 'job' : undefined;
     if (spec.plain) record.presentation = 'plain';
     if (spec.walkthrough?.tabCounts) {
       record.tabCounts = spec.walkthrough.tabCounts;
@@ -265,7 +278,7 @@ export function createMediaRunner(deps) {
     }
     if (spec.walkthrough && (spec.plain || record.tabCounts)) record.warnings = spec.walkthrough.warnings;
     const fileName = name => report || spec.plain ? `walkthrough-${record.jobId}${name.slice(name.lastIndexOf('.'))}` :
-      record.pageOnly ? name.replace('.', `-${record.jobId}.`) : name;
+      record.pageOnly || spec.ownerRender ? name.replace('.', `-${record.jobId}.`) : name;
     // The video is streamed to the bridge while it is packaged, but its file is only put in place as the last step,
     // after the sidecar and the SOP: a job that is cancelled or runs out of time at any point leaves no video.
     let transfer = null, stop = null, sop = null, committing = false;
@@ -289,7 +302,7 @@ export function createMediaRunner(deps) {
             if (m.size > L.fileBytes) throw new Error('The video is larger than the file limit.');
             await sop;   // the guide is ready before the transfer opens, so the open transfer never waits on it
             halted();
-            transfer = await bridge().open(recording, fileName(mediaNames.video(spec.edit)), m.size);
+            transfer = await bridge().open(recording, fileName(mediaNames.video(spec.edit)), m.size, target);
             return { ok: true };
           }
           if (!transfer) throw new Error('No file is open.');
@@ -310,7 +323,7 @@ export function createMediaRunner(deps) {
       const notices = [notice, obscuredNotice(r.obscured)].filter(Boolean);
       if (notices.length) {
         record.notice = notice;
-        record.warnings = [...spec.walkthrough.warnings, ...notices];
+        record.warnings = [...(spec.walkthrough?.warnings || []), ...notices];
         sop = sop.then(guide => guide && guide.replace(/^(?:# [^\n]+\n+)?/, heading => `${heading}> ${notices.join('\n> ')}\n\n`));
       }
       const sidecarName = fileName(mediaNames.sidecar(spec.edit));
@@ -358,10 +371,10 @@ export function createMediaRunner(deps) {
           guideName = `sop-edit-${spec.edit}-${tag}.md`;
           halted();
         }
-        const sopFile = guide ? await putFile(channel, recording, guideName, guide.data, guide.bytes) : null;
+        const sopFile = guide ? await putFile(channel, recording, guideName, guide.data, guide.bytes, target) : null;
         halted();
         const side = textBase64(JSON.stringify(map, null, 1));
-        const sidecar = await putFile(channel, recording, sidecarName, side.data, side.bytes);
+        const sidecar = await putFile(channel, recording, sidecarName, side.data, side.bytes, target);
         halted();
         const open = transfer;
         transfer = null;
@@ -414,7 +427,7 @@ export function createMediaRunner(deps) {
   }
 
   return {
-    limits: L, timeline, stills, saveImage, render, view,
+    limits: L, prepare: deps.prepare, timeline, stills, saveImage, render, view,
     rendering: id => [...jobs.values()].some(job => job.id === id && !job.endedAt),
     bridgeConnected: () => !!deps.files?.()?.connected(),
     job(jobId) { prune(); return jobs.get(jobId) || null; },
@@ -428,5 +441,12 @@ export function createMediaRunner(deps) {
     // A render command reads this before its first check and passes it as spec.since.
     stops: () => stops,
     state: () => ({ page: mode, active: active?.task.kind || null, queued: queue.length, jobs: jobs.size }),
+    // A person's background export needs the offscreen page: an idle media page closes now instead of after its timer.
+    async releaseIdle() {
+      if (active || queue.length || opening) return false;
+      if (mode) await closePage();
+      else await closing;
+      return true;
+    },
   };
 }

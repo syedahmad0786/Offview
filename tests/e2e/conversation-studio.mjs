@@ -57,6 +57,9 @@ try {
   const p = await openViewer(ctx, base, errors);
   await p.waitForFunction(() => !window.__abx.rest && !document.body.classList.contains('loading-tabs'), null, { timeout: 60000 });
 
+  await p.click('#blur'); // Studio starts with blur off
+  assert.equal(await p.getAttribute('#blur', 'aria-pressed'), 'true');
+
   // Studio: the conversation pane on the left, the Conversation track on the timeline
   assert.equal(await p.locator('#conv').isVisible(), true);
   assert.equal(await p.locator('.vm.conv-on').count(), 1, 'a recording with messages opens the pane');
@@ -127,10 +130,12 @@ try {
 
   // video, 16:9, with the conversation
   const seen = new Set();
-  const peek = async () => { const w = await p.__abxPopup; for (let i = 0; i < 200 && w && !w.isClosed(); i++) { const t = await w.evaluate(() => document.querySelector('.chat-rail')?.textContent || '').catch(() => ''); if (t) seen.add(t); await new Promise((res) => setTimeout(res, 150)); } };
+  let rendering = false;
+  const peek = async () => { const w = await p.__abxPopup; for (rendering = true; rendering && w && !w.isClosed();) { const t = await w.evaluate(() => document.querySelector('.chat-rail')?.textContent || '').catch(() => ''); if (t) seen.add(t); await new Promise((res) => setTimeout(res, 150)); } };
   t0 = await startExport(p, { kind: 'video', format: '16x9', speed: 4, skip: true });
   const peeking = peek();
   r = await finishExport(p, out, t0, { timeoutMs: 600000 });
+  rendering = false;
   await peeking;
   assert.equal(r.info?.status, 'done', JSON.stringify(r.info));
   const withChat = r.file;
@@ -141,10 +146,10 @@ try {
   assert.ok(seen.size >= 2 && /Look up how Chrome/.test(all) && /Also add delivery/.test(all), [...seen].map((x) => x.slice(0, 80)).join(' | '));
   assert.match(all, /Done\. Chrome is the Google build/, 'the closing answer reaches the video');
   for (const raw of RAW) assert.ok(!all.includes(raw), 'the video panel never holds ' + raw);
-  // the empty lower part of the panel, the gap between the page and the panel, the left edge of the page, the backdrop
+  // the empty lower part of the panel, the gap between the page and the panel, an empty strip of the page beside its labels (backdrop when there is no panel), the backdrop
   const railWith = region(v1, 5, [1600, 790, 240, 70]);
   const gapWith = region(v1, 5, [1345, 200, 36, 600]);
-  const pageLeftWith = region(v1, 5, [100, 400, 60, 300]);
+  const pageLeftWith = region(v1, 5, [260, 400, 44, 300]);
   const bgWith = region(v1, 5, [8, 300, 40, 500]);
   ok('16:9 video: the conversation panel follows the replay (' + seen.size + ' states), text blurred');
 
@@ -160,7 +165,7 @@ try {
   assert.ok(near(railWith, [255, 255, 255], 6), 'a white panel on the right: ' + railWith);
   assert.ok(!near(railWithout, [255, 255, 255], 10), 'no panel with the setting off, only the backdrop: ' + railWithout + ' (backdrop ' + bg + ')');
   assert.ok(near(gapWith, bgWith, 6), 'the backdrop shows between the page and the panel, so neither covers the other: ' + gapWith + ' vs ' + bgWith);
-  assert.ok(near(pageLeftWith, [255, 255, 255], 12) && near(region(v2, 5, [100, 400, 60, 300]), bg, 6), 'the page moved left to make room: ' + pageLeftWith);
+  assert.ok(near(pageLeftWith, [255, 255, 255], 12) && near(region(v2, 5, [260, 400, 44, 300]), bg, 6), 'the page moved left to make room: ' + pageLeftWith);
   for (const s of [1, 5, 12]) execFileSync('ffmpeg', ['-v', 'error', '-y', '-ss', String(s), '-i', v1, '-frames:v', '1', path.join(out, 'with-chat-' + s + 's.png')]);
   execFileSync('ffmpeg', ['-v', 'error', '-y', '-ss', '5', '-i', v2, '-frames:v', '1', path.join(out, 'no-chat-5s.png')]);
   ok('the setting turns the panel off (right edge ' + railWithout + ' vs ' + railWith + ', background ' + bg + ')');

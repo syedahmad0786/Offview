@@ -1,6 +1,6 @@
-// Studio header, command menu, keyboard model and Undo (regression, plan slice A), in real Chromium with the unpacked
+// Studio header, command menu, keyboard model and Undo, in real Chromium with the unpacked
 // extension and the sample recording imported into its database (so rename, blur and trim reach the service worker).
-// Checks: the header holds six controls (Recordings and title, Director|Grid, 16:9|9:16, Blur, Cmd/Ctrl+K, Export) and nothing it used to hold is lost (each moved entry is a command);
+// Checks: the header holds six controls (Recordings and title, Director|Grid|Task, 16:9|9:16, Blur, Cmd/Ctrl+K, Export) and nothing it used to hold is lost (each moved entry is a command);
 // Cmd/Ctrl+K opens a searchable command menu that runs by keyboard and gives focus back; J K L work in both cases;
 // ] hides and shows the steps pane (remembered); blur an element, rename and trim apply at once with a toast and
 // Undo (button or Ctrl+Z) and no confirm dialog, and a trim undone inside its window removes nothing.
@@ -47,8 +47,8 @@ try {
   const header = await v.evaluate(() => [...document.querySelectorAll('header.appbar :is(button, a[href], input)')]
     .filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; })
     .map((e) => e.id || e.getAttribute('aria-label') || e.textContent.trim()));
-  const expected = ['Offview Studio: recordings', 'Recordings', 'name', 'mDirector', 'mGrid', '16:9', '9:16', 'blur', 'blurMenu', 'cmdkOpen', 'export'];
-  check('header: logo, Recordings, title, Director|Grid, 16:9|9:16, Blur (with its options), Cmd/Ctrl+K and Export, nothing else', JSON.stringify(header) === JSON.stringify(expected), header);
+  const expected = ['Offview Studio: recordings', 'Recordings', 'name', 'mDirector', 'mGrid', 'mTask', '16:9', '9:16', 'blur', 'blurMenu', 'cmdkOpen', 'export'];
+  check('header: logo, Recordings, title, Director|Grid|Task, 16:9|9:16, Blur (with its options), Cmd/Ctrl+K and Export, nothing else', JSON.stringify(header) === JSON.stringify(expected), header);
   check('header: the recording sources, shortcut, blur-an-element and Edits buttons are gone from it', await v.evaluate(() => !document.querySelector('#help, #blurTool') && document.querySelector('#accounting').classList.contains('hidden') && getComputedStyle(document.querySelector('#edits')).display === 'none'));
   const meta = await v.locator('#meta').innerText();
   check('header meta reads length · tabs · steps', /^1:1\d · 3 tabs · \d+ steps$/.test(meta), meta);
@@ -181,21 +181,41 @@ try {
   await v.waitForTimeout(3500);
   const untrimmed = await session();
   check('Undo inside the window removes nothing', !untrimmed.trim && await v.evaluate(() => !document.querySelector('#trimDialog[open]') && /Trim to selection/.test(document.querySelector('#trimSel')?.textContent || '')), untrimmed.trim);
+  // a busy machine can take over two seconds until the pointer is there: a longer window, and a wait longer than that
+  await v.evaluate(() => { window.__abx.trimUndoMs = 7000; });
   await v.click('#trimSel');
   await v.locator('.toast--action', { hasText: 'Trimming' }).hover();
-  await v.waitForTimeout(4000);
+  await v.waitForTimeout(8500);
   const held = await session();
   check('the trim waits while the pointer rests on its Undo toast', !held.trim && await v.evaluate(() => !document.querySelector('#trimDialog[open]')), held.trim);
+  const trimToast = v.locator('.toast--action', { hasText: 'Trimming' }), resting = await trimToast.boundingBox();
+  let pushed = null;
+  for (let k = 0; k < 9; k++) {
+    await v.evaluate(() => { window.__abx.toast('Something else was saved'); });
+    await v.waitForTimeout(950);
+    pushed ??= await trimToast.boundingBox();
+  }
+  const waiting = async () => !(await session()).trim && await v.evaluate(() => !document.querySelector('#trimDialog[open]'));
+  check('and when other toasts push it away from under the pointer', pushed.y < resting.y - 20 && await waiting(), { from: resting.y, to: pushed.y });
   await v.mouse.move(5, 400);
   await v.evaluate(() => document.activeElement?.blur());
   await v.keyboard.press('e');
   await v.waitForSelector('#insExport[data-open]', { timeout: 10000 });
   const said = await v.evaluate(() => [...document.querySelectorAll('.toast')].some((t) => /Trim cancelled/.test(t.textContent)));
-  await v.waitForTimeout(3500);
+  await v.waitForTimeout(8500);
   const cancelled = await session();
   check('opening Export cancels a trim still in its window; nothing is removed', said && !cancelled.trim && await v.evaluate(() => !document.querySelector('#trimDialog[open]')), { said, trim: cancelled.trim });
   await v.keyboard.press('Escape');
   await v.waitForFunction(() => !document.querySelector('#insExport[data-open]'));
+  await v.evaluate(() => { window.__abx.trimUndoMs = 2500; });
+  await v.click('#trimSel');
+  await v.evaluate(() => { const until = performance.now() + 4000; while (performance.now() < until); });
+  await v.waitForTimeout(600);
+  const frozen = await waiting();
+  await v.evaluate(() => document.activeElement?.blur());
+  await v.keyboard.press('Control+z');
+  await v.waitForTimeout(3000);
+  check('time in which the page could not answer is not taken from the Undo window', frozen && await waiting());
   // out of order: an older rename's Undo does not undo a newer one
   await v.locator('#name').fill('First name'); await v.locator('#name').press('Enter');
   await v.waitForFunction(() => document.title.startsWith('First name'));

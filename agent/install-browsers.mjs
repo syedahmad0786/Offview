@@ -34,6 +34,10 @@ function locations(b, platform, home, env) {
   };
 }
 
+export function browserProfile(id, { home = os.homedir(), env = process.env, platform = process.platform } = {}) {
+  return locations(browsers[id], platform, home, env).profile;
+}
+
 function windowsKeys(id) {
   if (id === 'brave') return ['HKCU\\Software\\BraveSoftware\\Brave-Browser\\NativeMessagingHosts', WIN_KEYS.chrome];
   if (id === 'vivaldi') return [WIN_KEYS.chrome];

@@ -1,8 +1,8 @@
 // Optional usage analytics in a real browser (core/telemetry.js, core/telemetry-sender.js). Every request Chromium
 // makes to a non-loopback host goes through a logging proxy started here (--proxy-server; loopback bypasses it), and
-// the analytics host is pointed at a local stub (abxTelemetryTestHost), so the real PostHog is never reached.
+// the fixture intercepts the worker's batch fetch and sends it to a local stub, never to PostHog.
 //   A  off (the default): record, stop, export an SOP and a video; no request leaves the machine, nothing is stored
-//   B  on (Settings > Usage data, or the Settings message when that switch is absent): the stub gets allow-listed
+//   B  on (Settings > Usage data): the stub gets allow-listed
 //      batches only, with no URL, host, port, title, typed value or recording id, and "What was sent" matches them
 //   C  off again: the install id is deleted, nothing waits, and a further recording sends nothing
 //   node tests/e2e/telemetry.mjs
@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { payloadProblem, STATE_KEY, LOG_KEY, TEST_HOST_KEY } from '../../extension/core/telemetry.js';
+import { payloadProblem, STATE_KEY, LOG_KEY, HOST, PATH } from '../../extension/core/telemetry.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const ext = path.join(root, 'extension');
@@ -120,7 +120,7 @@ try {
     return viewer;
   }
   async function exportFrom(viewer, kind) {
-    await viewer.evaluate(() => { window.__abxLastExport = null; });
+    await viewer.evaluate(() => { window.__abxExportInStudio = true; window.__abxLastExport = null; });
     await viewer.click('#export');
     await viewer.waitForSelector('#insExport[data-open]');
     await viewer.click('[data-kind="' + kind + '"]');
@@ -131,23 +131,13 @@ try {
     await viewer.waitForFunction(() => window.__abxLastExport, null, { timeout: 60000 }).catch(() => {});
     return viewer.evaluate(() => (window.__abxLastExport || {}).status);
   }
-  // Settings > Usage data when the switch is there; otherwise the same message Settings sends
   async function setSwitch(on) {
     const toggle = settings.locator('#usage input[role=switch]');
-    if (await toggle.count()) {
-      await settings.reload();
-      await settings.waitForFunction(() => /^(On|Off)\./.test(document.querySelector('#usage [role=status]')?.textContent || ''));
-      const id = await toggle.getAttribute('id');
-      const label = settings.locator('#usage label[for="' + id + '"]');
-      await label.scrollIntoViewIfNeeded();
-      if (await toggle.isChecked() !== on) await label.click();
-      for (let i = 0; i < 50 && (await status()).enabled !== on; i++) await sleep(100);
-      await settings.waitForFunction((want) => document.querySelector('#usage [role=status]')?.textContent.startsWith(want ? 'On.' : 'Off.'), on, { timeout: 5000 });
-      return 'Settings switch';
-    }
-    const r = await send({ cmd: 'telemetry', set: on });
-    if (r && r.error) throw new Error('telemetry set: ' + r.error);
-    return 'Settings message';
+    await settings.reload();
+    await settings.waitForFunction(() => /^(On|Off)\./.test(document.querySelector('#usage [role=status]')?.textContent || ''));
+    const label = settings.locator('#usage label[for="' + await toggle.getAttribute('id') + '"]');
+    if (await toggle.isChecked() !== on) await label.click();
+    await settings.waitForFunction((want) => document.querySelector('#usage [role=status]')?.textContent.startsWith(want ? 'On.' : 'Off.'), on, { timeout: 5000 });
   }
 
   // ---------- A. off (the default) ----------
@@ -156,6 +146,8 @@ try {
     s0.enabled === false && s0.installId === null && s0.sent.length === 0 && s0.waiting === 0, s0);
   check('A: the analytics host is PostHog (no test host set)', s0.host === 'https://us.i.posthog.com', s0.host);
   const viewerA = await record();
+  const denied = await viewerA.evaluate(() => chrome.runtime.sendMessage({ cmd: 'telemetry', set: true }));
+  check('A: a non-Settings extension page cannot opt in', !!denied.error && !(await status()).enabled);
   const sopA = await exportFrom(viewerA, 'sop');
   check('A: the SOP export finished', sopA === 'done', sopA);
   const videoA = await exportFrom(viewerA, 'video');
@@ -171,12 +163,20 @@ try {
     !(kA[STATE_KEY] && kA[STATE_KEY].installId) && !(LOG_KEY in kA) && !JSON.stringify(kA).includes('installId'), kA[STATE_KEY]);
 
   // ---------- B. on ----------
-  await settings.evaluate(([k, v]) => chrome.storage.local.set({ [k]: v }), [TEST_HOST_KEY, STUB]);
-  for (let i = 0; i < 30 && (await status()).host !== STUB; i++) await sleep(100);
-  check('B: the analytics host is the local stub before the switch is turned on', (await status()).host === STUB, (await status()).host);
-  const how = await setSwitch(true);
+  await sw.evaluate(([batch, stub]) => {
+    const original = self.fetch.bind(self);
+    self.fetch = (url, init) => original(url === batch ? stub : url, init);
+  }, [HOST + PATH, STUB + PATH]);
+  await settings.evaluate(() => chrome.storage.local.set({ abxTelemetryTestHost: 'http://127.0.0.1:1' }));
+  check('B: a stored test preference cannot change the destination', (await status()).host === HOST);
+  await settings.evaluate(() => {
+    const toggle = document.querySelector('#tel-on');
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  check('B: a synthetic Settings event does not opt in', !(await status()).enabled);
+  await setSwitch(true);
   const sOn = await status();
-  console.log('     switched on through the ' + how);
   check('B: the switch is on, with a random v4 install id, from the panel',
     sOn.enabled === true && sOn.inert === false && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(sOn.installId || '') && sOn.changedFrom === 'panel', sOn);
   const viewerB = await record();
@@ -222,7 +222,7 @@ try {
   check('B: no body has the page URL, host, port, title, typed value or recording id (' + recordingIds.length + ' id(s) checked)', leaks.length === 0 && recordingIds.length > 0, { leaks, recordingIds });
   check('B: the proxy still saw nothing', proxied.length === 0, proxied);
   check('B: status().sent lists exactly the bodies the stub got, verbatim',
-    sB.sent.length === posts.length && sB.sent.every((s, i) => s.body === posts[i].body && s.url === STUB + '/batch/' && s.status === 200),
+    sB.sent.length === posts.length && sB.sent.every((s, i) => s.body === posts[i].body && s.url === HOST + PATH && s.status === 200),
     { sent: sB.sent.map((s) => [s.url, s.status, s.body.length]), stub: posts.map((r) => r.body.length) });
   check('B: nothing is left waiting', sB.waiting === 0, sB.waiting);
   if (await settings.locator('#usage').count() && await settings.locator('#usage input[role=switch]').count()) {
@@ -239,6 +239,8 @@ try {
   check('C: the install id is deleted from chrome.storage.local', kC[STATE_KEY] && kC[STATE_KEY].enabled === false && !('installId' in kC[STATE_KEY]), kC[STATE_KEY]);
   const stubBefore = stubbed.length;
   const viewerC = await record();
+  const off = await viewerC.evaluate(() => chrome.runtime.sendMessage({ cmd: 'telemetry', set: false }));
+  check('C: a non-Settings extension page can opt out directly', off.enabled === false);
   await viewerC.close();
   await sleep(8000);
   const sC = await status();

@@ -1,10 +1,11 @@
-// The select-and-restore fallback (regression contract): only when the background renderer fails its checks does the
+// The select-and-restore fallback: only when the background renderer fails its checks does the
 // worker select Studio, and only in the focused window the person is looking at. Studio is a background tab next to
 // the person's tab; a test fault blanks the background renderer's read-back, so its privacy check fails. The worker
 // then selects Studio once (no window focus), the video comes by native paint with surface "selected", and the
 // person's tab is selected again. Second case: the same failing background render with the window minimized ends in
 // waiting_for_visibility with no tab selection and no download.
 // Usage: node tests/e2e/agent-video-select.mjs   (starts its own Xvfb + openbox, like the other agent video suites)
+import { workerURL } from './worker-url.mjs';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { cp, mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
@@ -54,7 +55,7 @@ try {
     }
   });
   ctx = await nativeBrowser(profile, extension, dir);
-  await poll(async () => (await ctx.targets()).some(t => t.url === pageUrl('sw.js')), 'extension service worker');
+  await poll(async () => (await ctx.targets()).some(t => t.url === workerURL), 'extension service worker');
   const settings = await ctx.page(pageUrl('settings.html#agent'));
   await wait(settings, () => !!document.querySelector('#agent-on'), 'agent consent toggle');
   await settings.evaluate(async dump => {
@@ -126,7 +127,7 @@ try {
   const minimized = await cliJson(env, ['video', id, '--timeout', '120'], 130000);
   assertStarted(minimized, id, 'background');
   const waiting = await settle(() => cliJson(env, ['video-status', id, minimized.jobId]));
-  assert.deepEqual(waiting, { id, jobId: minimized.jobId, status: 'waiting_for_visibility', message: 'Open the Aside window; export will continue' });
+  assert.deepEqual(waiting, { id, jobId: minimized.jobId, status: 'waiting_for_visibility', message: 'Show the browser window containing Offview Studio; export will continue' });
   await delay(1500);
   const p2 = await probe();
   assert.deepEqual(p2.activated, [], 'no tab selection in a minimized window');

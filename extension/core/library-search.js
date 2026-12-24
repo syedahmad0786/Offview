@@ -1,4 +1,6 @@
 import '../shared/words.js';
+import '../shared/given-names.js';
+import '../shared/place-names.js';
 import '../shared/detect.js';
 import '../shared/privacy.js';
 import { agentTrace, sourceLabel } from './agent-trace.js';
@@ -6,14 +8,17 @@ import { asideSpans } from './aside-display.js';
 import { chatHidden } from './conversation.js';
 import { exportPrivacyIssue } from './export-privacy.js';
 import { privateModel, stepText } from './session.js';
+import { handWords } from './studio-page.js';
 import { blurOptions, sessionSelfTerms, sessionSiteWords } from './studio-sop.js';
 import { pageSource } from './trace-facts.js';
+import { validTime } from './format.js';
 
 const { detect, privacy } = globalThis.ABX;
 const visits = new Set(['open', 'visit', 'nav', 'spa']);
 const masked = /•+|\[(?:email|name|phone|number|card|address|amount|id|secret|handle|ip|typed|hidden|local file)\]/gi;
 
 export function groupOf(ts, now = Date.now()) {
+  if (!validTime(ts)) return 'Earlier';
   const today = new Date(now);
   today.setHours(0, 0, 0, 0);
   const days = (today.getTime() - ts) / 86400000;
@@ -30,6 +35,7 @@ const dateFormats = [{ day: 'numeric', month: 'long', year: 'numeric' }, { month
   { weekday: 'long' }, { hour: '2-digit', minute: '2-digit' }].map(opts => new Intl.DateTimeFormat([], opts));
 
 function dates(ts) {
+  if (!validTime(ts)) return '';
   const d = new Date(ts);
   return [groupOf(ts), ...dateFormats.map(f => f.format(d)), d.toISOString().slice(0, 10)].join(' ');
 }
@@ -69,7 +75,7 @@ export function recordingDocument(model, settings = {}, key = null) {
   const issue = exportPrivacyIssue(session, { typed });
   if (issue) throw new Error(issue.message);
   const opts = blurOptions(settings, { typed, self: sessionSelfTerms(model, detect), site: sessionSiteWords(model, detect) });
-  opts.terms = [...opts.terms, ...(session.blurNodes || []).map(b => b.text).filter(Boolean)];
+  opts.terms = [...opts.terms, ...(session.blurNodes || []).map(b => b.text).filter(Boolean), ...handWords(session)];
   const clean = text => conceal(text, opts);
   const privateUrls = new Map();
   const safe = privateModel(model, url => {

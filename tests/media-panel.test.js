@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { panelAt, panelKey, PANEL_RECENT } from '../extension/core/media-chat.js';
-import { W, H, AREA, AREA_BESIDE, PANEL, placement, rebase, wrap, paintFrame, paintCard, paintTask } from '../extension/media/paint.js';
+import { W, H, AREA, AREA_BESIDE, PANEL, FILM, filmInset, context, placement, rebase, wrap, wrapList, paintFrame, paintCard, paintTask } from '../extension/media/paint.js';
 
 function canvas() {
   const drawn = { text: [], images: [], rects: [], outlines: [] };
@@ -156,7 +156,7 @@ test('the frame with the panel: the page takes the room on the left, the convers
   // a page that cannot be drawn still has the conversation beside it
   const o = canvas();
   await paintFrame(o, { coverage: 'omitted', site: '', lane: 1, time: '0:09' }, { chat });
-  assert.ok(o.drawn.text.some((t) => t.t === 'CONVERSATION') && o.drawn.text.some((t) => /could not be drawn safely/.test(t.t)));
+  assert.ok(o.drawn.text.some((t) => t.t === 'CONVERSATION') && o.drawn.text.some((t) => /^No picture for this moment$/.test(t.t)));
   const e = canvas();
   await paintFrame(e, { coverage: 'page', scene, site: 'a.test', lane: 1, time: '0:00' }, { chat: { ask: null, recent: [] } });
   assert.ok(e.drawn.text.some((t) => t.t === 'The conversation starts here.'));
@@ -174,4 +174,88 @@ test('blur boxes and zoom rectangles keep to the same part of the page when the 
   const a = placement(1280, 720, cam), b = placement(1280, 720, cam, 4, AREA_BESIDE);
   assert.equal(a.scale, b.scale);
   assert.ok(Math.abs((a.view.x - a.page.x) / a.page.w - (b.view.x - b.page.x) / b.page.w) < 1e-9);
+});
+
+test('a video is 1920 × 1080: the same picture drawn larger, the card as high as its page, and words for people', async () => {
+  assert.deepEqual([FILM.width, FILM.height], [1920, 1080]);
+  // a larger canvas is the same layout, scaled once in context(); a canvas of the layout's own size is not scaled
+  const scaled = [];
+  const big = { width: 1920, height: 1080, getContext: () => ({ setTransform: (...m) => scaled.push(m) }) };
+  context(big);
+  context({ width: W, height: H, getContext: () => ({ setTransform: (...m) => scaled.push(m) }) });
+  assert.deepEqual(scaled, [[1.5, 0, 0, 1.5, 0, 0], [1, 0, 0, 1, 0, 0]]);
+
+  // a browser window of 1280 × 632 beside the conversation: 866 wide is 427.6 high, so the card loses 66 at each end
+  assert.equal(filmInset(1280 / 632, true), 66);
+  assert.equal(filmInset(1280 / 632, false), 0, 'without the panel such a page fills the height');
+  assert.equal(filmInset(16 / 9, true), 36);
+  assert.equal(filmInset(4 / 3, true), 0);
+  assert.equal(filmInset(0, true), 0, 'no page drawn yet: the card keeps its full height');
+
+  const scene = { image: {}, width: 1280, height: 632, scrolling: true };
+  const chat = { ask: { t: 200, role: 'person', intent: 'instruction', text: 'Which is newest?' }, recent: [] };
+  const frame = { coverage: 'page', scene, site: 'www.python.org', lane: 1, time: '0:02' };
+  const video = { shape: 1280 / 632, name: 'Compare three language releases' };
+  const v = canvas(), a = canvas();
+  await paintFrame(v, frame, { chat, video, zoom: { z: 1.5, cx: 640, cy: 300 } });
+  await paintFrame(a, frame, { chat, zoom: { z: 1.5, cx: 640, cy: 300 } });
+  // the page fills the card from under its head to its lower edge
+  const [x, y, w, h] = v.drawn.images[0];
+  assert.deepEqual([x, y, Math.round(w), Math.round(h)], [AREA_BESIDE.x, AREA_BESIDE.y + 66, 866, 428]);
+  assert.deepEqual(a.drawn.images[0].slice(0, 2), [AREA_BESIDE.x, AREA_BESIDE.y], 'a picture for an agent is as before');
+  // the head: the site and the time, and the lane's number only for an agent
+  const words = (c) => c.drawn.text.map((t) => t.t);
+  assert.ok(words(v).includes('0:02') && !words(v).some((t) => /Lane/.test(t)), JSON.stringify(words(v)));
+  assert.ok(words(a).some((t) => /^Lane 1  ·  0:02$/.test(t)));
+  // what an agent is told in words, a person sees in the picture
+  assert.ok(!words(v).some((t) => /^Zoom |^Scrolling$/.test(t)));
+  assert.ok(words(a).includes('Zoom 1.5×') && words(a).includes('Scrolling'));
+  // the task's name stands above the card, where the shorter card leaves room
+  const name = v.drawn.text.find((t) => t.t === video.name);
+  assert.ok(name && name.y < 38 + 66 && name.y > 38, JSON.stringify(name));
+  assert.ok(!words(a).includes(video.name));
+  // the conversation is as high as the card
+  const panel = v.drawn.rects.find((r) => r[0] === PANEL.x);
+  assert.deepEqual(panel, [PANEL.x, PANEL.y + 66, PANEL.w, PANEL.h - 132]);
+  // a moment without a picture keeps the same card, so the film does not jump
+  const gap = canvas();
+  await paintFrame(gap, { coverage: 'omitted', site: '', lane: 1, time: '0:03' }, { chat, video });
+  assert.deepEqual(gap.drawn.rects.find((r) => r[0] === PANEL.x), panel);
+  assert.ok(words(gap).includes('No picture for this moment'));
+});
+
+test('a card keeps a list as a list: every item on a line of its own, further lines under its words', () => {
+  const ANSWER = 'Python 3.15.3 and Go 1.27.5 are the newest stable versions, each read from the project\'s own download page. • Python: python.org/downloads • Go: go.dev/dl • Not found: the Node.js version. Its download link did not answer within 30 seconds, and the front page shows no version number.';
+  const ctx = measured(10);
+  const lines = wrapList(ctx, ANSWER, 600, 12);
+  assert.ok(!lines.cut);
+  const starts = lines.map((line, i) => [line.startsWith('• '), lines.indent[i]]);
+  assert.deepEqual(lines.filter((l) => l.startsWith('• ')).map((l) => l.split(':')[0]), ['• Python', '• Go', '• Not found']);
+  assert.ok(lines[0].startsWith('Python 3.15.3') && !lines.slice(0, 2).some((l) => l.includes('•')), 'the words before the list are the paragraph above it');
+  const third = lines.findIndex((l) => l.startsWith('• Not found'));
+  assert.ok(lines.length > third + 1 && starts.slice(third + 1).every(([item, indent]) => !item && indent === 20), 'the further lines of an item stand under its words: ' + JSON.stringify(starts));
+  assert.ok(starts.slice(0, third + 1).every(([, indent]) => indent === 0));
+  assert.ok(lines.every((line, i) => (line.length * 10 + lines.indent[i]) <= 600), 'no line is wider than its room');
+  wholeWords(lines, ANSWER);
+  // no room for the whole list: the text ends with the painter's mark, inside the lines it was given
+  const short = wrapList(ctx, ANSWER, 600, 4);
+  assert.ok(short.cut && short.length <= 4 && short.indent.length === short.length, JSON.stringify(short));
+  assert.ok(/[.…]$/.test(short.at(-1)));
+  // text without a list is wrapped as it always was
+  assert.deepEqual([...wrapList(ctx, ASK, 600, 6)], [...wrap(ctx, ASK, 600, 6)]);
+  assert.equal(wrapList(ctx, ASK, 600, 6).indent, undefined);
+  // on the card itself
+  const card = canvas();
+  paintCard(card, { role: 'chapter', title: 'Result', text: ANSWER });
+  const body = card.drawn.text.filter((t) => t.size <= 26 && t.t !== 'CHAPTER');
+  assert.deepEqual(body.filter((t) => t.t.startsWith('• ')).map((t) => t.x), [120, 120, 120]);
+  assert.ok(body.some((t) => t.x > 120), 'a further line of an item is drawn further in');
+  assert.equal(new Set(body.map((t) => t.y)).size, body.length, 'one line per row');
+});
+
+test('a picture without a site is headed "Protected page" only where the page was protected', async () => {
+  const head = async (frame) => { const c = canvas(); await paintFrame(c, { lane: 1, time: '0:09', ...frame }); return c.drawn.text.find((t) => t.size === 26 && t.y < 100)?.t; };
+  assert.equal(await head({ coverage: 'masked', site: '' }), 'Protected page');
+  assert.equal(await head({ coverage: 'omitted', site: '' }), 'Recorded site');
+  assert.equal(await head({ coverage: 'omitted', site: 'go.dev', omission: 'loading' }), 'go.dev');
 });

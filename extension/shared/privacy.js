@@ -6,7 +6,6 @@
 
   const REPLAY_OFFLINE_DEFAULT = true;
   const DEFAULT_SETTINGS = Object.freeze({
-    maskAllInputs: true,       // input/textarea/select values recorded as asterisks; passwords are always masked
     recordCanvas: false,       // rrweb canvas recording (heavy on charts that redraw)
     saveImages: true,          // "Save pictures and fonts": the bytes of the pictures and fonts a recorded page loaded
     fidelity: 1,
@@ -25,7 +24,7 @@
     strictSites: [],           // patterns that are always captured in strict mode
     privateSites: [],          // "Blur all text on this site": the user's own patterns
     privateSuggested: true,    // ... plus the suggested mail, messaging and banking sites (PRIVATE_SUGGESTED)
-    blur: { enabled: true, amounts: false, names: true, terms: [] }, // replay-time blur (reversible)
+    blur: { enabled: false, amounts: false, names: true, terms: [] }, // replay-time blur (reversible); 1.0.0 stored true, which stays
     openViewerOnStop: true,
     recordScreen: false,       // Record also opens the capture window to add a screen or app (video lane)
     screenQuality: 'standard', // screen lanes: 'standard' (10 fps, up to 4K) | 'light' (5 fps, up to 1440p)
@@ -62,7 +61,7 @@
     },
   ]);
 
-  // Mail, messaging and banking sites suggested for "Blur all text on this site" (REVIEW 8.9, round 3). Exports
+  // Mail, messaging and banking sites suggested for "Blur all text on this site". Exports
   // blur every text node and image on them by default; the viewer stays detector-based unless switched.
   const PRIVATE_SUGGESTED = Object.freeze([
     'mail.google.com', 'outlook.live.com', 'outlook.office.com', 'outlook.office365.com', 'mail.yahoo.com', 'mail.proton.me',
@@ -149,6 +148,16 @@
     return null;
   }
 
+  function capturePolicy(s, url, strict) {
+    const relevant = patterns => patterns.map(normalizePattern).filter(p => p && patternMatches(p.split('/')[0], url));
+    const strictSites = relevant(s.strictSites);
+    return {
+      exclusions: relevant(effectivePatterns(s)), privateSites: relevant(s.privateSites), privateSuggested: s.privateSuggested,
+      strictPrivacy: !!s.strictPrivacy, strictSites, recordCanvas: !!s.recordCanvas, saveImages: s.saveImages,
+      blur: { names: s.blur.names !== false, terms: strict || s.strictPrivacy || strictSites.length ? s.blur.terms.filter(t => typeof t === 'string') : [] },
+    };
+  }
+
   function withDefaults(saved) {
     const s = Object.assign({}, DEFAULT_SETTINGS, saved || {});
     s.cleanup = Object.assign({}, DEFAULT_SETTINGS.cleanup, (saved && saved.cleanup) || {});
@@ -159,11 +168,12 @@
     s.privateSuggested = s.privateSuggested !== false;
     s.studioAmounts = typeof s.studioAmounts === 'boolean' ? s.studioAmounts : saved?.blur?.amounts !== false;
     s.blur = Object.assign({}, DEFAULT_SETTINGS.blur, (saved && saved.blur) || {});
+    if (typeof saved?.blur?.enabled !== 'boolean') s.blur.unset = true; // nobody ever stored it: only the start (core/studio-page.js blurOn)
     s.blur.terms = Array.isArray(s.blur.terms) ? s.blur.terms.slice() : [];
     if (!['lite', 'balanced', 'full'].includes(s.quality)) s.quality = 'balanced';
     if (!['standard', 'light'].includes(s.screenQuality)) s.screenQuality = 'standard';
     s.recordScreen = s.recordScreen === true;
-    s.maskAllInputs = true;
+    delete s.maskAllInputs;
     s.saveImages = s.saveImages !== false;
     s.fidelity = 1;
     s.captureStyles = s.captureStyles !== false;
@@ -180,28 +190,87 @@
 
   // Query parameters that commonly carry secrets; their values are replaced before a URL is stored.
   const SECRET_PARAMS = /^(access_?token|id_?token|refresh_?token|token|code|key|api_?key|secret|client_secret|password|passwd|pwd|auth|authorization|session|sessionid|sid|sig|signature|otp|state)$/i;
-  function redactUrl(url) {
+  // The same on the pages of a sign-in (Google's and others').
+  const SIGN_IN_PARAMS = /^(rapt|code_?challenge|code_?verifier|(client_)?assertion|saml_?(request|response|art)|relay_?state|wresult|wctx|nonce|jwt|id_token_hint|logout_token|device_code|user_code|request_uri|(login|auth|session|csrf|xsrf|bearer|oauth)_?token|oauth_(verifier|signature|nonce)|session_?state)$/i;
+  // Names that are ordinary words too: "part" and "ticket" only with a long run of letters and digits (a ticket also by
+  // the prefix of a sign-in service), a login hint only with an address.
+  const longRun = value => (value.match(/[a-z0-9]{16,}/gi) || []).some(run => /\d/.test(run) && /[a-z]/i.test(run));
+  const secretName = (name, value) => SECRET_PARAMS.test(name) || SIGN_IN_PARAMS.test(name) || (/^(part|ticket)$/i.test(name) && longRun(value)) ||
+    (/^ticket$/i.test(name) && /^(ST|PT|PGT|TGT)-/.test(value)) || (/^login_?hint$/i.test(name) && /[^\s@]@[^\s@]/.test(value));
+  // Also a name written as a list ("token[]", "token[0]") and one after a semicolon ("a;token").
+  function secretParam(name, value) {
+    const own = name.slice(name.lastIndexOf(';') + 1), list = own.endsWith(']') ? own.indexOf('[') : -1;
+    return secretName(list > 0 ? own.slice(0, list) : own, value);
+  }
+  // An address inside a value ("continue=...") is cleaned like the address itself, one that cannot be read as text.
+  function cleanParam(name, value, origin, depth) {
+    if (secretParam(name, value)) return 'redacted';
+    if (depth < 4 && /^(?:https?:\/\/|\/(?!\/))\S*[?#]/i.test(value)) {
+      const base = value[0] === '/' ? origin : '';
+      value = redactUrl(base + value, depth + 1).slice(base.length) || value;
+    }
+    return cleanText(value);
+  }
+  // name=value after ? & ; # (or at the start of a text without spaces inside), up to the next & ; # or space.
+  function cleanPairs(text) {
+    const pair = /(^\s*|[?&;#])([^?&;#=\s]+)=/g, stop = /[&;#\s]|$/g, sentence = /\S\s+\S/.test(text);
+    let out = '', at = 0;
+    for (let m; (m = pair.exec(text));) {
+      const from = pair.lastIndex, [value] = /^[^&;#\s]*/.exec(text.slice(from, from + 500)); // enough to know a secret by
+      if (!value || (sentence && !/[?&;#]/.test(m[1])) || !secretParam(m[2], value)) continue;
+      out += text.slice(at, from) + 'redacted';
+      stop.lastIndex = from;
+      at = pair.lastIndex = stop.exec(text).index;
+    }
+    return out + text.slice(at);
+  }
+  // "name": "value" and "name": 123 in JSON.
+  const cleanJson = text => text.replace(/"([^"\\]{1,40})"(\s*:\s*)("[^"\\]*(?:\\.[^"\\]*)*"?|[\w.+-]+)/g, (all, name, colon, value) =>
+    /^(?:"?"|null|true|false)$/.test(value) || !secretParam(name, value) ? all : `"${name}"${colon}"redacted"`);
+  // An address that is not read as one: without a scheme, after a space, or up to three times encoded once more.
+  function cleanText(value) {
+    let out = value;
+    for (let text = value, i = 0; i < 4 && /[=%:]/.test(text); i++) {
+      const clean = cleanJson(cleanPairs(text));
+      if (clean !== text) out = clean;
+      text = clean.replace(/(?:%[0-9a-f]{2})+/gi, run => { try { return decodeURIComponent(run); } catch { return run; } });
+      if (text === clean) break;
+    }
+    return out;
+  }
+  // "/signin;token=..." in a path.
+  const cleanPath = path => path.replace(/;([^;=/?]+)=([^;/?]+)/g, (all, name, value) => secretParam(name, value) ? ';' + name + '=redacted' : all);
+  // -> the parameters with their values cleaned, null when nothing had to be
+  function cleanParams(params, origin, depth) {
+    let changed = false;
+    const list = [...params].map(([name, value]) => {
+      const clean = cleanParam(name, value, origin, depth);
+      if (clean !== value) changed = true;
+      return [name, clean];
+    });
+    return changed ? new URLSearchParams(list).toString() : null;
+  }
+  function redactUrl(url, depth = 0) {
     let u;
     try { u = new URL(url); } catch { return ''; }
     if (u.protocol === 'data:' || u.protocol === 'blob:') return u.protocol;
     let changed = false;
-    for (const k of [...u.searchParams.keys()]) {
-      if (SECRET_PARAMS.test(k)) { u.searchParams.set(k, 'redacted'); changed = true; }
-    }
+    const query = cleanParams(u.searchParams, u.origin, depth);
+    if (query != null) { u.search = query; changed = true; }
+    const path = cleanPath(u.pathname);
+    if (path !== u.pathname) { u.pathname = path; changed = true; }
     if (u.username || u.password) { u.username = ''; u.password = ''; changed = true; }
     // OAuth implicit flows put tokens in the fragment: #access_token=...&state=...
     if (u.hash && u.hash.includes('=')) {
       const h = u.hash.slice(1);
       const lead = h.match(/^[^?&]*\?/) ? h.slice(0, h.indexOf('?') + 1) : '';
-      const hp = new URLSearchParams(h.slice(lead.length));
-      let hc = false;
-      for (const k of [...hp.keys()]) if (SECRET_PARAMS.test(k)) { hp.set(k, 'redacted'); hc = true; }
-      if (hc) { u.hash = '#' + lead + hp.toString(); changed = true; }
+      const fragment = cleanParams(new URLSearchParams(h.slice(lead.length)), u.origin, depth), route = cleanPath(lead);
+      if (fragment != null || route !== lead) { u.hash = '#' + route + (fragment ?? h.slice(lead.length)); changed = true; }
     }
     return changed ? u.toString() : url;
   }
 
-  const api = { DEFAULT_SETTINGS, PRESETS, PRIVATE_SUGGESTED, normalizePattern, patternMatches, effectivePatterns, excludedBy, strictFor, privateFor, withDefaults, redactUrl, SETTINGS_KEY: 'abxSettings' };
+  const api = { DEFAULT_SETTINGS, PRESETS, PRIVATE_SUGGESTED, normalizePattern, patternMatches, effectivePatterns, excludedBy, strictFor, privateFor, capturePolicy, withDefaults, redactUrl, SETTINGS_KEY: 'abxSettings' };
   root.ABX = root.ABX || {};
   root.ABX.privacy = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

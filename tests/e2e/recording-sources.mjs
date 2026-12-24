@@ -148,6 +148,7 @@ try {
     const page = await b.newPage({ viewport: { width: 1280, height: 720 } });
     try {
       await openRecording(page, () => dense);
+      await page.click('#blur'); // Studio starts with blur off
       const summary = page.getByText('Agent markers (3)', { exact: true });
       const button = label => page.locator('#markerJump').getByRole('button', { name: label, exact: false });
       const assertSelected = async (label) => {

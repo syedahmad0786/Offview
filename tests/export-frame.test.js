@@ -1,4 +1,4 @@
-// The export frame geometry Studio's preview and the video composition share (regression, plan slice B).
+// The export frame geometry Studio's preview and the video composition share.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -55,4 +55,11 @@ test('the conversation panel takes a column on the right in 16:9 and a band unde
   assert.ok(tall.frame.y + tall.frame.h <= tall.rail.y - tall.pad * 0.5 + 1e-6);
   assert.ok(tall.rail.y + tall.rail.h <= 1920 - tall.pad - tall.capH);
   assert.equal(exportFrameLayout(1920, 1080, {}).rail, null);
+});
+
+test('Plain fills the video with the page, and never leaves an edge of a pixel', () => {
+  const frame = (W, H, w, h) => { const f = exportFrameLayout(W, H, { plain: true, src: { w, h } }).frame; return [f.x, f.y, f.w, f.h]; };
+  assert.deepEqual(frame(1280, 632, 1280, 633), [0, 0, 1280, 633]);
+  assert.deepEqual(frame(1920, 1080, 1280, 720), [0, 0, 1920, 1080]);
+  assert.deepEqual(frame(1920, 1080, 1280, 800), [0, 0, 1920, 1080], 'another shape keeps all of the page');
 });

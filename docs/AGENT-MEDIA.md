@@ -5,7 +5,7 @@ ChatGPT desktop app, Aside tasks) can look at a recording, get its video and gui
 non-destructive edits that Offview renders. Everything stays on the computer: the stdio MCP server, the native
 bridge and local files. Nothing here changes a recording.
 
-- [What an agent can do](#what-an-agent-can-do) · [How each client attaches](#how-each-client-attaches) · [Commands](#commands) · [Edit list](#edit-list) · [Files](#files) · [Limits](#limits) · [Privacy and ownership](#privacy-and-ownership) · [How it works](#how-it-works) · [Open source used and not used](#open-source-used-and-not-used) · [Out of scope](#out-of-scope)
+- [What an agent can do](#what-an-agent-can-do) · [How each client attaches](#how-each-client-attaches) · [Commands](#commands) · [Edit list](#edit-list) · [Files](#files) · [Limits](#limits) · [Privacy and ownership](#privacy-and-ownership) · [How it works](#how-it-works) · [Other software used and not used](#other-software-used-and-not-used) · [Out of scope](#out-of-scope)
 
 ## What an agent can do
 
@@ -103,7 +103,7 @@ is as before.
 ```json
 { "id": "…", "redacted": true, "renderer": "page-layout",
   "frames": [{ "t": 15000, "lane": 1, "site": "mail.example.com", "coverage": "page", "width": 1280, "height": 720,
-               "mime": "image/jpeg", "bytes": 148211, "sha256": "…", "path": "~/Offview exports/media/<id>/frames/t000015000-l1-w1280.jpg" }] }
+               "mime": "image/jpeg", "bytes": 148211, "sha256": "…", "path": "/home/me/Offview exports/media/<id>/frames/t000015000-l1-w1280.jpg" }] }
 ```
 
 - `coverage` is `page` (the page as the protected renderer draws it), `masked` (a site the person keeps private:
@@ -128,7 +128,7 @@ is as before.
 ```json
 { "jobId": "…", "status": "done", "id": "…", "edit": 3,
   "video":   { "path": "…/media/<id>/video-edit-3.mp4", "bytes": 8123456, "sha256": "…", "mime": "video/mp4",
-               "durationMs": 94200, "frames": 1413, "fps": 15, "width": 1280, "height": 720 },
+               "durationMs": 94200, "frames": 1413, "fps": 15, "width": 1920, "height": 1080 },
   "sidecar": { "path": "…/media/<id>/video-edit-3.json", "bytes": 5310, "sha256": "…" },
   "sop":     { "path": "…/media/<id>/sop.md", "bytes": 2210, "sha256": "…" },
   "omittedMs": 0, "omitted": [], "renderMs": 41200, "renderer": "page-layout" }
@@ -300,7 +300,7 @@ Files already delivered (above), downloads and the portable JSON are outside Off
 | Frames | 4 per call, 1280 px wide at most (320 at least), JPEG | `bad_request` |
 | Contact sheet | 24 tiles, 6 columns | `bad_request` |
 | Frame and sheet time | 20 s per call | `timeout`; nothing is left running |
-| Render length | 30 minutes of output; 15 or 30 fps; 1280×720 | `bad_request` naming the length, with a hint to cut or speed up |
+| Render length | 30 minutes of output; 15 or 30 fps; 1920×1080 (a plain walkthrough: 1280×720) | `bad_request` naming the length, with a hint to cut or speed up |
 | Render time | 30 minutes of work; a waiting job expires after 10 minutes | The job ends `failed` with `timeout` |
 | Memory | Pages are read in two-minute windows per lane, at most two replayed pages are held, one canvas per replayed page, an encoder queue of 2 frames, video written to disk in pieces. The render document closes 30 s after the last job | |
 | Busy machine | The renderer yields between frames, and pauses while the browser reports critical CPU pressure (up to 5 minutes in total per job) | The job's status says `paused` |
@@ -326,10 +326,12 @@ Files already delivered (above), downloads and the portable JSON are outside Off
   that is read back before it is used. A recording whose typed-text protection cannot be verified is refused. More
   than half of a render omitted means no file. There is no unblurred picture or video for agents, with or without
   the raw setting.
-- **Prices and amounts follow the person's setting on every agent surface**: frames, sheets, renders,
-  the agent video and step text (`show`, `recording.get`) blur them only when Settings > Privacy > Advanced > Prices and
-  amounts is on; with Strict privacy they were replaced when the page was recorded. Off by default, so the same price
-  reads the same in a frame, a video and the step text.
+- **Prices and amounts follow the recording's blur choice on every agent surface**: frames,
+  sheets, renders, `stop --export walkthrough`, the agent video and step text (`show`, `recording.get`) blur them as
+  Studio's own export of that recording does. A recording takes Settings > Privacy > Advanced > Prices and amounts (on
+  by default) when it starts; the owner can turn Amounts off for that recording in Studio's Blur menu. An amount the
+  owner chose to blur keeps amount detection on, and agents never get Studio's per-item reveals. With Strict privacy
+  amounts were replaced when the page was recorded. Agent pictures and videos also always scan for company names.
 - **What is new in exposure.** A picture an agent looks at is sent to that agent's model provider, like the step
   text it already reads. Page text that the detectors do not flag is readable in frames. That is why "Agents can
   view frames" is its own switch.
@@ -377,8 +379,9 @@ flowchart LR
     held at once, and a page whose content did not change is not serialised or decoded again.
   - `text-rows` (the protected scene and layout modules that make the fallback agent video): used when the page
     layout cannot run at all, for example when the browser does not decode a serialised page into readable pixels.
-- `extension/media/paint.js` draws the 1280×720 composition around that picture: header, pointer, blur boxes, zoom,
-  captions and cards.
+- `extension/media/paint.js` draws the composition around that picture: header, pointer, blur boxes, zoom,
+  captions and cards. It is laid out for 1280×720, the size of a frame and of a contact sheet; a video is the same
+  composition drawn at 1920×1080.
 - Video is encoded with WebCodecs H.264 into the existing fragmented MP4 spool on the browser's private disk, then
   sent to the host in acknowledged pieces. The host hashes while it writes and renames the file into place at the end.
 - Cost of the page layout, measured on Linux with 4 cores on a synthetic 10-tab, 10-minute recording whose pages
@@ -389,7 +392,7 @@ flowchart LR
   replaced every 32 pictures). Decoded in the media page itself, which is what happens where that page does not
   start, the same render took 52 s and peaked at 1.2 GB. Real sites cost more per changed page than this fixture.
 
-## Open source used and not used
+## Other software used and not used
 
 Licences were read from each project's LICENSE file on 11 December 2026.
 
@@ -402,7 +405,7 @@ Licences were read from each project's LICENSE file on 11 December 2026.
 | mediabunny | MPL-2.0 | Not vendored. It would let Offview cut an existing MP4 without re-rendering; measured to work in an extension page (766 KB). Edits here render from the recording, which is exact and keeps privacy at the source, so it is not needed yet |
 | mp4box.js | BSD-3-Clause | Not needed for the same reason |
 | ffmpeg.wasm, libav.js, Etro | GPL or LGPL | Not usable |
-| Remotion, Twick | Not open source | Not usable |
+| Remotion, Twick | Licence does not allow this use | Not usable |
 
 No new vendored code. The MP4 writer is the one Offview already ships (`lib/afr-mp4.js`, MIT).
 
