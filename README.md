@@ -26,7 +26,7 @@ The line says that agents on this computer may start their own recorded browser 
 
 **The idea in 20 seconds:**
 
-[<img src="https://raw.githubusercontent.com/syedahmad0786/Offview/main/docs/launch/hook.jpg" alt="Play the 20-second video. The picture shows a person’s feed on the left and the agent’s own browser on the right, with the words “Your agent works in the background”." width="800">](https://github.com/syedahmad0786/Offview/releases/download/v1.1.0/offview-hook-20s-wide-1920x1080.mp4)
+[<img src="https://raw.githubusercontent.com/syedahmad0786/Offview/main/docs/launch/hook.jpg" alt="Play the 20-second video. The picture shows a phone with a social feed in front of the tabs that an agent has open, such as Trello, Wikipedia and YouTube." width="800">](https://github.com/syedahmad0786/Offview/releases/download/v1.1.0/offview-hook-20s-wide-1920x1080.mp4)
 
 **The launch film** (1:00):
 
