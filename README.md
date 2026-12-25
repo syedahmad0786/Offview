@@ -1,5 +1,7 @@
 # <img src="https://raw.githubusercontent.com/syedahmad0786/Offview/main/docs/offview.svg" alt="Offview" width="220">
 
+**You scroll. Your agent works in the background. Everything still gets recorded.**
+
 Offview records an agent’s browser work and chat in the background so you can watch what happened without keeping a screen open.
 
 ![The Task view playing at double speed. Messages appear at the left while the main agent and two subagents work in the tabs beside them.](https://raw.githubusercontent.com/syedahmad0786/Offview/main/docs/launch/task.gif)
@@ -22,25 +24,25 @@ The line says that agents on this computer may start their own recorded browser 
 
 ## Watch a task
 
-**The launch film** (1:00, no sound):
+**The idea in 20 seconds:**
+
+[<img src="https://raw.githubusercontent.com/syedahmad0786/Offview/main/docs/launch/hook.jpg" alt="Play the 20-second video. The picture shows a person’s feed on the left and the agent’s own browser on the right, with the words “Your agent works in the background”." width="800">](https://github.com/syedahmad0786/Offview/releases/download/v1.1.0/offview-hook-20s-wide-1920x1080.mp4)
+
+**The launch film** (1:00):
 
 [<img src="https://raw.githubusercontent.com/syedahmad0786/Offview/main/docs/launch/launch-film.jpg" alt="Play the launch film. The picture shows a wall of browser tabs that agents work in, with the words “Your agents, meanwhile”." width="800">](https://github.com/syedahmad0786/Offview/releases/download/v1.1.0/offview-launch-film.mp4)
 
-**The whole way, from the first sentence to the exported video** (1:24, no sound):
+**The whole way, from the first sentence to the exported video** (1:24):
 
 [<img src="https://raw.githubusercontent.com/syedahmad0786/Offview/main/docs/launch/video-poster.png" alt="Play the walkthrough video. The picture shows Studio with the conversation, two tabs, and the list of steps of a sample task." width="800">](https://github.com/syedahmad0786/Offview/releases/download/v1.1.0/offview-walkthrough.mp4)
 
 A person gives Claude Code one sentence. The agent and its subagent find a room and train times without opening a window. Then Studio plays the recording, covers names and amounts, and saves it as a video. The task, the pages, and the agent’s answers are made up for this film. It also shows terminal output, which is recorded only if you allow it.
 
-**Longer recordings, without a story around them** (no sound):
+**Studio in use** (1:40), explained by a computer voice. It plays the recording of an agent that plans a coffee ad.
 
-- **A real task at four times the speed** (3:25). A main agent and its subagents research, write, and set up a video channel. Parts with private details are blurred or cut out.
+[<img src="https://raw.githubusercontent.com/syedahmad0786/Offview/main/docs/launch/raw-studio.jpg" alt="Play the Studio recording. The picture shows Studio with the conversation, two tabs, the list of steps, and the timeline below." width="800">](https://github.com/syedahmad0786/Offview/releases/download/v1.1.0/offview-raw-studio.mp4)
 
-  [<img src="https://raw.githubusercontent.com/syedahmad0786/Offview/main/docs/launch/raw-task.jpg" alt="Play the task recording. The picture shows the Task view: the conversation at the left, a document and a channel page in the middle, and the agents at the right." width="800">](https://github.com/syedahmad0786/Offview/releases/download/v1.1.0/offview-raw-task-4x.mp4)
-
-- **Studio in use** (1:40). It plays the recording of an agent that plans a coffee ad.
-
-  [<img src="https://raw.githubusercontent.com/syedahmad0786/Offview/main/docs/launch/raw-studio.jpg" alt="Play the Studio recording. The picture shows Studio with the conversation, two tabs, the list of steps, and the timeline below." width="800">](https://github.com/syedahmad0786/Offview/releases/download/v1.1.0/offview-raw-studio.mp4)
+Original music. Computer voice: [Kokoro](https://github.com/hexgrad/kokoro) (Apache-2.0).
 
 ## What you get
 
@@ -61,7 +63,7 @@ A person gives Claude Code one sentence. The agent and its subagent find a room 
 ## How it works
 
 1. **You give your agent a task** and the line above.
-2. **The agent works in a browser that Offview opens for it.** It has no window, so your screen stays yours. In Aside, the agent works in the Aside you already use.
+2. **The agent works in Aside or in Offview’s own Chromium.** Offview was built for Aside, where the agent works in the Aside you already use. For other agents, Offview opens its own Chromium in the background. It has no window, so your screen stays yours.
 3. **Offview records the task:** each page, click, and typed word, and the tabs’ video. The conversation is saved with it.
 4. **Stop saves it** in Offview’s Library on this computer. Nothing is uploaded, and the agent gives you the recording ID.
 5. **You watch it in Studio,** or ask the agent for a file to share.
@@ -87,9 +89,9 @@ A video without blur shows everything the page showed, including a code or card 
 
 | Agent | How it starts | Conversation | Tried so far |
 | --- | --- | --- | --- |
+| Aside | Say **“offview this”** | Read from the task, if you allow it | A real task of 18 minutes with 6 subagents on Windows 11 |
 | Claude Code | Uses the installed skill | Read from its own log | Real tasks with subagents on Windows 11; on Linux with scripted answers |
 | Codex | Uses the installed skill | Read from its own log | Real program on Windows and Linux, with scripted answers |
-| Aside | Say **“offview this”** | Read from the task, if you allow it | A real task of 18 minutes with 6 subagents on Windows 11 |
 | Grok Build | Paste the line that install prints | The agent posts it | Real program on Windows and Linux, with scripted answers |
 | Other agents with a shell | Paste the line that install prints | The agent posts it | Grok in Cursor on a Mac: a real task on three pages |
 
