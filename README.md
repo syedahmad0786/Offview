@@ -46,12 +46,12 @@ A person gives Claude Code one sentence. The agent and its subagent find a room 
 
 - **The whole task in one view.** The conversation is on one side, the open tabs are beside it, and each subagent Offview can identify is its own part. Everything plays on one timeline. Click a step or a message to jump there, or click a subagent to follow only its work.
 
-  <img src="https://raw.githubusercontent.com/syedahmad0786/Offview/main/docs/launch/subagents.png" alt="The Task view after a click on the subagent “Add the teas”: its own instruction and steps at the left, its own tab beside them, and all three agents at the right." width="800">
+  <img src="https://raw.githubusercontent.com/syedahmad0786/Offview/main/docs/launch/follow-any.jpg" alt="Four of the seven agents of one real task, each in its own window: research on YouTube, Roman concrete on Wikipedia, a four-week plan in Trello, and the finished Fieldnote logo. The words read “Seven agents. One recording. Follow any.”" width="800">
 
 - **Real video of every tab.** In the browser Offview opens, all tabs are filmed at the same time on a computer with four or more processors. With two or three processors, one tab at a time has video and the others take turns; a recorded web chat keeps that one place for itself. With one processor no tab is filmed: you get rebuilt pages, with single still pictures at most. Small cloud machines often have only one. A very busy computer films less, too. The tab the agent works in has up to 10 pictures a second, the others about one. The recording says where it shows video, a still picture, a rebuilt page, or a gap.
 - **A short walkthrough.** One video with the request, the work that matters, and the answer. Long waits are left out.
 
-  <img src="https://raw.githubusercontent.com/syedahmad0786/Offview/main/docs/launch/walkthrough.png" alt="One picture from a walkthrough video. The agent clicks “Add to basket” in the sample shop; the conversation is at the right and the step is written below." width="800">
+  <img src="https://raw.githubusercontent.com/syedahmad0786/Offview/main/docs/launch/client-video.jpg" alt="A walkthrough video at the step “The channel is live”, with the YouTube channel an agent set up. In front of it, an illustrated chat: a client asks “Done what?” and the answer is the video." width="800">
 
 - **Files for every use.** One video per tab, a video of the whole task, an offline web page, a written guide, a skill for other agents, or the complete recording. The complete recording is always the unblurred original.
 - **One library.** Recordings made in Offview’s own browser stay together on this computer. Studio opens without an account.
