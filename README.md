@@ -22,17 +22,17 @@ The line says that agents on this computer may start their own recorded browser 
 
 ## Watch a task
 
-**The launch film** (1:00, no sound):
+**The launch film** (1:00):
 
 [<img src="https://raw.githubusercontent.com/syedahmad0786/Offview/main/docs/launch/launch-film.jpg" alt="Play the launch film. The picture shows a wall of browser tabs that agents work in, with the words “Your agents, meanwhile”." width="800">](https://github.com/syedahmad0786/Offview/releases/download/v1.1.0/offview-launch-film.mp4)
 
-**The whole way, from the first sentence to the exported video** (1:24, no sound):
+**The whole way, from the first sentence to the exported video** (1:24):
 
 [<img src="https://raw.githubusercontent.com/syedahmad0786/Offview/main/docs/launch/video-poster.png" alt="Play the walkthrough video. The picture shows Studio with the conversation, two tabs, and the list of steps of a sample task." width="800">](https://github.com/syedahmad0786/Offview/releases/download/v1.1.0/offview-walkthrough.mp4)
 
 A person gives Claude Code one sentence. The agent and its subagent find a room and train times without opening a window. Then Studio plays the recording, covers names and amounts, and saves it as a video. The task, the pages, and the agent’s answers are made up for this film. It also shows terminal output, which is recorded only if you allow it.
 
-**Longer recordings, without a story around them** (no sound):
+**Two longer recordings,** explained by a computer voice:
 
 - **A real task at four times the speed** (3:25). A main agent and its subagents research, write, and set up a video channel. Parts with private details are blurred or cut out.
 
@@ -41,6 +41,8 @@ A person gives Claude Code one sentence. The agent and its subagent find a room 
 - **Studio in use** (1:40). It plays the recording of an agent that plans a coffee ad.
 
   [<img src="https://raw.githubusercontent.com/syedahmad0786/Offview/main/docs/launch/raw-studio.jpg" alt="Play the Studio recording. The picture shows Studio with the conversation, two tabs, the list of steps, and the timeline below." width="800">](https://github.com/syedahmad0786/Offview/releases/download/v1.1.0/offview-raw-studio.mp4)
+
+Original music. Computer voice: [Kokoro](https://github.com/hexgrad/kokoro) (Apache-2.0).
 
 ## What you get
 
