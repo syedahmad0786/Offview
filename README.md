@@ -38,15 +38,9 @@ The line says that agents on this computer may start their own recorded browser 
 
 A person gives Claude Code one sentence. The agent and its subagent find a room and train times without opening a window. Then Studio plays the recording, covers names and amounts, and saves it as a video. The task, the pages, and the agent’s answers are made up for this film. It also shows terminal output, which is recorded only if you allow it.
 
-**Two longer recordings,** explained by a computer voice:
+**Studio in use** (1:40), explained by a computer voice. It plays the recording of an agent that plans a coffee ad.
 
-- **A real task at four times the speed** (3:25). A main agent and its subagents research, write, and set up a video channel. Parts with private details are blurred or cut out.
-
-  [<img src="https://raw.githubusercontent.com/syedahmad0786/Offview/main/docs/launch/raw-task.jpg" alt="Play the task recording. The picture shows the Task view: the conversation at the left, a document and a channel page in the middle, and the agents at the right." width="800">](https://github.com/syedahmad0786/Offview/releases/download/v1.1.0/offview-raw-task-4x.mp4)
-
-- **Studio in use** (1:40). It plays the recording of an agent that plans a coffee ad.
-
-  [<img src="https://raw.githubusercontent.com/syedahmad0786/Offview/main/docs/launch/raw-studio.jpg" alt="Play the Studio recording. The picture shows Studio with the conversation, two tabs, the list of steps, and the timeline below." width="800">](https://github.com/syedahmad0786/Offview/releases/download/v1.1.0/offview-raw-studio.mp4)
+[<img src="https://raw.githubusercontent.com/syedahmad0786/Offview/main/docs/launch/raw-studio.jpg" alt="Play the Studio recording. The picture shows Studio with the conversation, two tabs, the list of steps, and the timeline below." width="800">](https://github.com/syedahmad0786/Offview/releases/download/v1.1.0/offview-raw-studio.mp4)
 
 Original music. Computer voice: [Kokoro](https://github.com/hexgrad/kokoro) (Apache-2.0).
 
@@ -69,7 +63,7 @@ Original music. Computer voice: [Kokoro](https://github.com/hexgrad/kokoro) (Apa
 ## How it works
 
 1. **You give your agent a task** and the line above.
-2. **The agent works in a browser that Offview opens for it.** It has no window, so your screen stays yours. In Aside, the agent works in the Aside you already use.
+2. **The agent works in Aside or in Offview’s own Chromium.** Offview was built for Aside, where the agent works in the Aside you already use. For other agents, Offview opens its own Chromium in the background. It has no window, so your screen stays yours.
 3. **Offview records the task:** each page, click, and typed word, and the tabs’ video. The conversation is saved with it.
 4. **Stop saves it** in Offview’s Library on this computer. Nothing is uploaded, and the agent gives you the recording ID.
 5. **You watch it in Studio,** or ask the agent for a file to share.
@@ -95,9 +89,9 @@ A video without blur shows everything the page showed, including a code or card 
 
 | Agent | How it starts | Conversation | Tried so far |
 | --- | --- | --- | --- |
+| Aside | Say **“offview this”** | Read from the task, if you allow it | A real task of 18 minutes with 6 subagents on Windows 11 |
 | Claude Code | Uses the installed skill | Read from its own log | Real tasks with subagents on Windows 11; on Linux with scripted answers |
 | Codex | Uses the installed skill | Read from its own log | Real program on Windows and Linux, with scripted answers |
-| Aside | Say **“offview this”** | Read from the task, if you allow it | A real task of 18 minutes with 6 subagents on Windows 11 |
 | Grok Build | Paste the line that install prints | The agent posts it | Real program on Windows and Linux, with scripted answers |
 | Other agents with a shell | Paste the line that install prints | The agent posts it | Grok in Cursor on a Mac: a real task on three pages |
 
