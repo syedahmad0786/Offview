@@ -1,5 +1,7 @@
 # <img src="https://raw.githubusercontent.com/syedahmad0786/Offview/main/docs/offview.svg" alt="Offview" width="220">
 
+**You scroll. Your agent works in the background. Everything still gets recorded.**
+
 Offview records an agent’s browser work and chat in the background so you can watch what happened without keeping a screen open.
 
 ![The Task view playing at double speed. Messages appear at the left while the main agent and two subagents work in the tabs beside them.](https://raw.githubusercontent.com/syedahmad0786/Offview/main/docs/launch/task.gif)
