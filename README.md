@@ -1,4 +1,4 @@
-# Offview
+# <img src="https://raw.githubusercontent.com/syedahmad0786/Offview/main/docs/offview.svg" alt="Offview" width="220">
 
 Offview records an agent’s browser work and chat in the background so you can watch what happened without keeping a screen open.
 
@@ -22,11 +22,25 @@ The line says that agents on this computer may start their own recorded browser 
 
 ## Watch a task
 
+**The launch film** (1:00, no sound):
+
+[<img src="https://raw.githubusercontent.com/syedahmad0786/Offview/main/docs/launch/launch-film.jpg" alt="Play the launch film. The picture shows a wall of browser tabs that agents work in, with the words “Your agents, meanwhile”." width="800">](https://github.com/syedahmad0786/Offview/releases/download/v1.1.0/offview-launch-film.mp4)
+
 **The whole way, from the first sentence to the exported video** (1:24, no sound):
 
 [<img src="https://raw.githubusercontent.com/syedahmad0786/Offview/main/docs/launch/video-poster.png" alt="Play the walkthrough video. The picture shows Studio with the conversation, two tabs, and the list of steps of a sample task." width="800">](https://github.com/syedahmad0786/Offview/releases/download/v1.1.0/offview-walkthrough.mp4)
 
 A person gives Claude Code one sentence. The agent and its subagent find a room and train times without opening a window. Then Studio plays the recording, covers names and amounts, and saves it as a video. The task, the pages, and the agent’s answers are made up for this film. It also shows terminal output, which is recorded only if you allow it.
+
+**Longer recordings, without a story around them** (no sound):
+
+- **A real task at four times the speed** (3:25). A main agent and its subagents research, write, and set up a video channel. Parts with private details are blurred or cut out.
+
+  [<img src="https://raw.githubusercontent.com/syedahmad0786/Offview/main/docs/launch/raw-task.jpg" alt="Play the task recording. The picture shows the Task view: the conversation at the left, a document and a channel page in the middle, and the agents at the right." width="800">](https://github.com/syedahmad0786/Offview/releases/download/v1.1.0/offview-raw-task-4x.mp4)
+
+- **Studio in use** (1:40). It plays the recording of an agent that plans a coffee ad.
+
+  [<img src="https://raw.githubusercontent.com/syedahmad0786/Offview/main/docs/launch/raw-studio.jpg" alt="Play the Studio recording. The picture shows Studio with the conversation, two tabs, the list of steps, and the timeline below." width="800">](https://github.com/syedahmad0786/Offview/releases/download/v1.1.0/offview-raw-studio.mp4)
 
 ## What you get
 
